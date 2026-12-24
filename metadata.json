@@ -1,0 +1,6 @@
+{
+  "name": "KineForm",
+  "description": "Application d'entraînement musculaire et cardio avec synchronisation de balances connectées Bluetooth (Renpho, Weight Watchers), suivi avant/après et bibliothèque d'exercices par groupe musculaire.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

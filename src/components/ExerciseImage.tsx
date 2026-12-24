@@ -1,0 +1,82 @@
+import { useEffect, useState } from 'react';
+import { Camera } from 'lucide-react';
+import type { Exercise } from '../types';
+import { getImageFromDb } from '../lib/photoDb';
+import { MuscleIcon } from './MuscleIcon';
+
+interface ExerciseImageProps {
+  exercise: Exercise;
+  className?: string;
+  compact?: boolean;
+  onAttachPhoto?: () => void;
+}
+
+export function ExerciseImage({ exercise, className = '', compact = false, onAttachPhoto }: ExerciseImageProps) {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(
+    exercise.imageUrl && !exercise.imageUrl.startsWith('idb:') ? exercise.imageUrl : null
+  );
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    const raw = exercise.imageUrl;
+    if (!raw) {
+      setResolvedUrl(null);
+      return;
+    }
+    if (!raw.startsWith('idb:')) {
+      setResolvedUrl(raw);
+      return;
+    }
+    let active = true;
+    const key = raw.slice(4);
+    getImageFromDb(key).then((dataUrl) => {
+      if (active) setResolvedUrl(dataUrl);
+    });
+    return () => {
+      active = false;
+    };
+  }, [exercise.imageUrl]);
+
+  if (resolvedUrl && !failed) {
+    return (
+      <img
+        src={resolvedUrl}
+        alt={exercise.frenchName}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`w-full h-full object-contain select-none ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`w-full h-full flex flex-col items-center justify-center bg-[#F1F4FB] text-[#6B7280] select-none ${
+        compact ? 'p-1' : 'p-4 gap-2'
+      } ${className}`}
+    >
+      <MuscleIcon group={exercise.muscleGroup} size={compact ? 28 : 68} className="opacity-85" />
+      {!compact && (
+        <>
+          <span className="text-xs font-medium text-[#4B5563] text-center">{exercise.equipment}</span>
+          {onAttachPhoto && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAttachPhoto();
+              }}
+              className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#DC3B2A] hover:underline cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Ajouter une photo
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

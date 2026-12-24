@@ -1,0 +1,130 @@
+export type MuscleGroup =
+  | 'pectoraux'
+  | 'biceps'
+  | 'triceps'
+  | 'dos'
+  | 'epaules'
+  | 'abdos'
+  | 'quadriceps'
+  | 'ischio-jambiers'
+  | 'hanches';
+
+export type EquipmentType =
+  | 'Machine Smith'
+  | 'Barre'
+  | 'Haltères'
+  | 'Machine guidée'
+  | 'Poulie'
+  | 'Élastique'
+  | 'Poids du corps';
+
+export interface MuscleGroupMeta {
+  id: MuscleGroup;
+  label: string;
+  shortLabel: string;
+  iconSrc?: string; // Extracted anatomical icon when available
+}
+
+export interface Exercise {
+  id: string;
+  name: string;
+  frenchName: string;
+  muscleGroup: MuscleGroup;
+  secondaryMuscles: string[];
+  equipment: EquipmentType;
+  imageUrl?: string; // Static extracted asset (/assets/exercises/...) or custom IndexedDB key prefixed with idb:
+  difficulty: 'Débutant' | 'Intermédiaire' | 'Avancé';
+  instructions: string[];
+  tips: string[];
+  isCustom?: boolean;
+  isFromUserScreenshot?: boolean;
+  lastPerformedAt?: string;
+}
+
+export type SetType = 'warmup' | 'working' | 'dropset' | 'failure';
+
+export interface WorkoutSet {
+  id: string;
+  weightKg: number;
+  reps: number;
+  completed: boolean;
+  type: SetType;
+}
+
+export interface WorkoutExerciseLog {
+  id: string;
+  exerciseId: string;
+  sets: WorkoutSet[];
+  note?: string;
+}
+
+export interface WorkoutSession {
+  id: string;
+  name: string;
+  startedAt: string; // ISO
+  endedAt: string; // ISO
+  durationSec: number;
+  exercises: WorkoutExerciseLog[];
+  totalVolumeKg: number;
+  notes?: string;
+}
+
+export type CardioActivity =
+  | 'Course à pied'
+  | 'Vélo'
+  | 'Rameur'
+  | 'Tapis incliné'
+  | 'Elliptique'
+  | 'Marche rapide'
+  | 'HIIT'
+  | 'Corde à sauter';
+
+export interface CardioSession {
+  id: string;
+  activity: CardioActivity;
+  date: string; // ISO
+  durationSec: number;
+  distanceKm?: number;
+  calories?: number;
+  avgHeartRate?: number;
+  inclinePct?: number;
+  notes?: string;
+}
+
+export interface WeightEntry {
+  id: string;
+  date: string; // ISO
+  weightKg: number;
+  bodyFatPct?: number;
+  muscleMassKg?: number;
+  waterPct?: number;
+  visceralFat?: number;
+  bmrKcal?: number;
+  boneMassKg?: number;
+  source: 'manual' | 'bluetooth-renpho' | 'bluetooth-ww' | 'bluetooth-ble' | 'csv-import';
+  deviceName?: string;
+  note?: string;
+}
+
+export type PhotoAngle = 'face' | 'dos' | 'profil-gauche' | 'profil-droit' | 'contraction';
+
+export interface ProgressPhoto {
+  id: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string; // ISO
+  angle: PhotoAngle;
+  weightKg?: number;
+  note?: string;
+  imageId: string; // IndexedDB key
+}
+
+export interface UserProfile {
+  name: string;
+  heightCm: number;
+  targetWeightKg: number;
+  unit: 'kg' | 'lbs';
+  weeklyWorkoutGoal: number;
+  weeklyCardioMinGoal: number;
+}
+
+export type AppTab = 'dashboard' | 'exercises' | 'cardio' | 'scale' | 'photos';
