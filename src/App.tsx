@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bluetooth,
   Camera,
+  Cloud,
+  CloudOff,
   Dumbbell,
   HeartPulse,
   LayoutGrid,
   Plus,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   AppTab,
   CardioSession,
@@ -40,6 +43,43 @@ import { CardioView } from './components/CardioView';
 import { ScaleView } from './components/ScaleView';
 import { PhotosView } from './components/PhotosView';
 import { ActiveWorkoutSheet } from './components/ActiveWorkoutSheet';
+import { GoogleDriveSyncModal } from './components/GoogleDriveSyncModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { AutoUpdateHandler } from './components/AutoUpdateHandler';
+import { ReleaseNotesModal } from './components/ReleaseNotesModal';
+import {
+  clearGoogleAccessToken,
+  initGoogleAuth,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+} from './lib/googleAuth';
+import {
+  buildSyncPayload,
+  deleteSyncFile,
+  downloadSyncPayload,
+  DriveAuthError,
+  findSyncFile,
+  uploadSyncPayload,
+  type DriveFileMeta,
+  type DriveSyncPayload,
+} from './lib/googleDriveSync';
+import { INITIAL_EXERCISES } from './data/exercises';
+
+const DRIVE_PREFS_KEY = 'kineform_drive_prefs_v1';
+
+function readDrivePrefs(): { lastSyncedAt: string | null; autoSync: boolean } {
+  try {
+    const raw = localStorage.getItem(DRIVE_PREFS_KEY);
+    if (!raw) return { lastSyncedAt: null, autoSync: false };
+    const parsed = JSON.parse(raw) as Partial<{ lastSyncedAt: string | null; autoSync: boolean }>;
+    return {
+      lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
+      autoSync: Boolean(parsed.autoSync),
+    };
+  } catch {
+    return { lastSyncedAt: null, autoSync: false };
+  }
+}
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof LayoutGrid }> = [
   { id: 'dashboard', label: 'Tableau', icon: LayoutGrid },
@@ -70,6 +110,20 @@ export default function App() {
   // Subtle toast feedback
   const [toast, setToast] = useState<string | null>(null);
 
+  // Google Drive-only sync state (access token kept strictly in memory)
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleToken, setGoogleToken] = useState<string | null>(null);
+  const [driveSigningIn, setDriveSigningIn] = useState(false);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveRemoteFile, setDriveRemoteFile] = useState<DriveFileMeta | null>(null);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [drivePrefs, setDrivePrefs] = useState<{ lastSyncedAt: string | null; autoSync: boolean }>(
+    () => readDrivePrefs()
+  );
+  const skipAutoSyncRef = useRef(false);
+
   useEffect(() => saveProfile(profile), [profile]);
   useEffect(() => saveExercises(exercises), [exercises]);
   useEffect(() => saveBookmarks(bookmarks), [bookmarks]);
@@ -77,6 +131,26 @@ export default function App() {
   useEffect(() => saveCardio(cardio), [cardio]);
   useEffect(() => saveWeights(weights), [weights]);
   useEffect(() => savePhotos(photos), [photos]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRIVE_PREFS_KEY, JSON.stringify(drivePrefs));
+    } catch {
+      // ignore quota/private mode
+    }
+  }, [drivePrefs]);
+
+  useEffect(() => {
+    return initGoogleAuth(
+      (signedInUser, token) => {
+        setGoogleUser(signedInUser);
+        setGoogleToken(token);
+      },
+      (maybeUser) => {
+        setGoogleUser(maybeUser);
+        setGoogleToken(null);
+      }
+    );
+  }, []);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -196,13 +270,158 @@ export default function App() {
     setPhotos((prev) => prev.filter((p) => p.id !== id));
   };
 
+  const handleDriveError = useCallback((err: unknown) => {
+    if (err instanceof DriveAuthError && err.status === 401) {
+      clearGoogleAccessToken();
+      setGoogleToken(null);
+      setDriveError('Session Google Drive expirée. Veuillez vous reconnecter.');
+      return;
+    }
+    const msg = err instanceof Error ? err.message : 'Erreur lors de la synchronisation Google Drive.';
+    setDriveError(msg);
+  }, []);
+
+  const checkDriveFile = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride || googleToken;
+      if (!token) return;
+      setDriveBusy(true);
+      setDriveError(null);
+      try {
+        const meta = await findSyncFile(token);
+        setDriveRemoteFile(meta);
+      } catch (err) {
+        handleDriveError(err);
+      } finally {
+        setDriveBusy(false);
+      }
+    },
+    [googleToken, handleDriveError]
+  );
+
+  const handleDriveSignIn = async () => {
+    setDriveSigningIn(true);
+    setDriveError(null);
+    try {
+      const { user, accessToken } = await signInWithGoogleDrive();
+      setGoogleUser(user);
+      setGoogleToken(accessToken);
+      await checkDriveFile(accessToken);
+      notify('Connecté à Google Drive.');
+    } catch (err) {
+      handleDriveError(err);
+    } finally {
+      setDriveSigningIn(false);
+    }
+  };
+
+  const handleDriveSignOut = async () => {
+    await signOutGoogleDrive();
+    setGoogleUser(null);
+    setGoogleToken(null);
+    setDriveRemoteFile(null);
+    setDriveError(null);
+    setDrivePrefs((prev) => ({ ...prev, autoSync: false }));
+    notify('Déconnecté de Google Drive.');
+  };
+
+  const handleUploadToDrive = useCallback(async () => {
+    if (!googleToken) return;
+    setDriveBusy(true);
+    setDriveError(null);
+    try {
+      const payload = buildSyncPayload({
+        profile,
+        bookmarks,
+        workouts,
+        cardio,
+        weights,
+        photos,
+        exercises,
+      });
+      const meta = await uploadSyncPayload(googleToken, payload, driveRemoteFile?.id ?? null);
+      setDriveRemoteFile(meta);
+      setDrivePrefs((prev) => ({ ...prev, lastSyncedAt: payload.updatedAt }));
+      notify('Données synchronisées sur Google Drive.');
+    } catch (err) {
+      handleDriveError(err);
+    } finally {
+      setDriveBusy(false);
+    }
+  }, [googleToken, profile, bookmarks, workouts, cardio, weights, photos, exercises, driveRemoteFile, handleDriveError]);
+
+  const handleRestoreFromDrive = async (): Promise<DriveSyncPayload | null> => {
+    if (!googleToken || !driveRemoteFile) return null;
+    setDriveBusy(true);
+    setDriveError(null);
+    try {
+      const payload = await downloadSyncPayload(googleToken, driveRemoteFile.id);
+      skipAutoSyncRef.current = true;
+      setProfile(payload.profile);
+      setBookmarks(Array.isArray(payload.bookmarks) ? payload.bookmarks : []);
+      setWorkouts(Array.isArray(payload.workouts) ? payload.workouts : []);
+      setCardio(Array.isArray(payload.cardio) ? payload.cardio : []);
+      setWeights(Array.isArray(payload.weights) ? payload.weights : []);
+      setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
+      const lastPerf = payload.exerciseLastPerformed || {};
+      const customList = Array.isArray(payload.customExercises) ? payload.customExercises : [];
+      const mergedBuiltIns = INITIAL_EXERCISES.map((ex) =>
+        lastPerf[ex.id] ? { ...ex, lastPerformedAt: lastPerf[ex.id] } : ex
+      );
+      const existingIds = new Set(mergedBuiltIns.map((e) => e.id));
+      const mergedCustom = customList
+        .filter((e) => !existingIds.has(e.id))
+        .map((e) => (lastPerf[e.id] ? { ...e, lastPerformedAt: lastPerf[e.id] } : e));
+      setExercises([...mergedCustom, ...mergedBuiltIns]);
+      setDrivePrefs((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
+      notify('Données restaurées depuis Google Drive.');
+      return payload;
+    } catch (err) {
+      handleDriveError(err);
+      return null;
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDeleteRemoteDrive = async () => {
+    if (!googleToken || !driveRemoteFile) return;
+    setDriveBusy(true);
+    setDriveError(null);
+    try {
+      await deleteSyncFile(googleToken, driveRemoteFile.id);
+      setDriveRemoteFile(null);
+      setDrivePrefs((prev) => ({ ...prev, autoSync: false }));
+      notify('Sauvegarde Google Drive supprimée.');
+    } catch (err) {
+      handleDriveError(err);
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  // Optional debounced auto-sync (only after user enabled it and created a remote file)
+  useEffect(() => {
+    if (!drivePrefs.autoSync || !googleToken || !driveRemoteFile) return;
+    if (skipAutoSyncRef.current) {
+      skipAutoSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handleUploadToDrive();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, bookmarks, workouts, cardio, weights, photos, drivePrefs.autoSync]);
+
   const hasOngoingSession = Boolean(workoutStartedAt);
+  const isDriveConnected = Boolean(googleUser && googleToken);
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
-      {/* Top Bar Contract: [Wordmark] — [5 single-line nav links] — [1 primary action] */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 backdrop-blur-md border-b border-[#E5E9F0]">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+      {/* Top Bar Contract: [Wordmark] — [5 single-line nav links] — [Drive + Install + primary action] */}
+      <header className="sticky top-0 z-30 pt-safe bg-white/95 backdrop-blur-md border-b border-[#E5E9F0]">
+        <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Brand wordmark only */}
           <button
             type="button"
@@ -237,22 +456,46 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Google Drive sync, PWA install & primary action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setDriveModalOpen(true)}
+              title={isDriveConnected ? 'Google Drive connecté' : 'Synchroniser avec Google Drive'}
+              aria-label="Synchronisation Google Drive"
+              className={`h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isDriveConnected
+                  ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7]'
+                  : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F3F4F6]'
+              }`}
+            >
+              {isDriveConnected ? (
+                <Cloud className="w-4 h-4 shrink-0" />
+              ) : (
+                <CloudOff className="w-4 h-4 shrink-0 text-[#6B7280]" />
+              )}
+              <span className="hidden lg:inline">Drive</span>
+            </button>
             <button
               type="button"
               onClick={handleStartWorkout}
-              className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-medium hover:bg-[#1F2937] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 sm:h-10 px-3 sm:px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-medium hover:bg-[#1F2937] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              {hasOngoingSession ? `Séance (${workoutLogs.length})` : 'Nouvelle séance'}
+              <span className="hidden sm:inline">
+                {hasOngoingSession ? `Séance (${workoutLogs.length})` : 'Nouvelle séance'}
+              </span>
+              <span className="sm:hidden">
+                {hasOngoingSession ? `(${workoutLogs.length})` : 'Séance'}
+              </span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-6 md:pb-12">
         {activeTab === 'dashboard' && (
           <DashboardView
             profile={profile}
@@ -315,6 +558,17 @@ export default function App() {
         )}
       </main>
 
+      {/* Subtle version & release notes footer */}
+      <footer className="flex max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-6 justify-end">
+        <button
+          type="button"
+          onClick={() => setReleaseNotesOpen(true)}
+          className="text-xs text-[#6B7280] hover:text-[#111827] transition-colors cursor-pointer font-mono"
+        >
+          KineForm v{__APP_VERSION__} · Nouveautés
+        </button>
+      </footer>
+
       {/* Mobile Bottom Tab Bar (60px height + 56px header = 116px <= 15% cap) */}
       <nav
         aria-label="Navigation mobile"
@@ -355,6 +609,44 @@ export default function App() {
         onFinishWorkout={handleFinishWorkout}
         onDiscardWorkout={handleDiscardWorkout}
       />
+
+      {/* Google Drive Sync Modal */}
+      <GoogleDriveSyncModal
+        isOpen={driveModalOpen}
+        onClose={() => setDriveModalOpen(false)}
+        user={googleUser}
+        hasActiveToken={Boolean(googleToken)}
+        isSigningIn={driveSigningIn}
+        isBusy={driveBusy}
+        remoteFile={driveRemoteFile}
+        lastSyncedAt={drivePrefs.lastSyncedAt}
+        error={driveError}
+        autoSyncEnabled={drivePrefs.autoSync}
+        localSummary={{
+          workouts: workouts.length,
+          cardio: cardio.length,
+          weights: weights.length,
+          bookmarks: bookmarks.length,
+          customExercises: exercises.filter((e) => e.isCustom).length,
+        }}
+        onSignIn={() => void handleDriveSignIn()}
+        onSignOut={() => void handleDriveSignOut()}
+        onCheckRemote={() => void checkDriveFile()}
+        onUploadToDrive={handleUploadToDrive}
+        onRestoreFromDrive={handleRestoreFromDrive}
+        onDeleteRemote={handleDeleteRemoteDrive}
+        onToggleAutoSync={(next) => setDrivePrefs((prev) => ({ ...prev, autoSync: next }))}
+      />
+
+      {/* Release notes & version modal */}
+      <ReleaseNotesModal
+        isOpen={releaseNotesOpen}
+        onClose={() => setReleaseNotesOpen(false)}
+        currentVersion={__APP_VERSION__}
+      />
+
+      {/* Automatic PWA updates & offline status */}
+      <AutoUpdateHandler />
 
       {/* Transient toast notification */}
       {toast && (
