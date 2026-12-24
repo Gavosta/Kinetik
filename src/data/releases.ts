@@ -8,6 +8,19 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: '1.3.0',
+    date: '2026-12-24',
+    title: 'Bibliothèque Mollets complète',
+    added: [
+      'Nouvelle catégorie musculaire Mollets avec son icône anatomique extraite.',
+      '64 exercices Mollets ajoutés avec 63 illustrations nettoyées (et repli propre pour Tibialis anterior).',
+    ],
+    changed: [
+      'Suppression des 77 captures temporaires importées après extraction des exercices.',
+      'Total porté à 712 exercices disponibles dans la bibliothèque.',
+    ],
+  },
+  {
     version: '1.2.0',
     date: '2026-12-24',
     title: 'Hanches, Google Drive & mises à jour automatiques',

@@ -2,6 +2,15 @@
 
 Toutes les versions et modifications notables de **KineForm** sont documentées dans ce fichier.
 
+## [1.3.0] - 2026-12-24
+
+### Ajouts
+- **Bibliothèque Mollets complète** : nouvelle catégorie musculaire **Mollets** avec son icône anatomique et 64 exercices extraits dont 63 illustrations nettoyées (et repli propre pour *Tibialis anterior*).
+
+### Modifications
+- Nettoyage de l'application : suppression des 77 captures temporaires importées après extraction des exercices.
+- La bibliothèque atteint désormais 712 exercices.
+
 ## [1.2.0] - 2026-12-24
 
 ### Ajouts
