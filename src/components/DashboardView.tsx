@@ -12,6 +12,7 @@ import type {
   AppTab,
   CardioSession,
   Exercise,
+  PedometerEntry,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -34,6 +35,7 @@ interface DashboardViewProps {
   exercises: Exercise[];
   workouts: WorkoutSession[];
   cardio: CardioSession[];
+  pedometer: PedometerEntry[];
   weights: WeightEntry[];
   photos: ProgressPhoto[];
   onNavigate: (tab: AppTab) => void;
@@ -46,6 +48,7 @@ export function DashboardView({
   exercises,
   workouts,
   cardio,
+  pedometer,
   weights,
   photos,
   onNavigate,
@@ -75,14 +78,24 @@ export function DashboardView({
 
   const weekly = useMemo(() => {
     const cutoff = Date.now() - 7 * 86400000;
+    const dCutoff = new Date();
+    dCutoff.setHours(0, 0, 0, 0);
+    dCutoff.setDate(dCutoff.getDate() - 6);
+    const cutoffYmd = `${dCutoff.getFullYear()}-${String(dCutoff.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(dCutoff.getDate()).padStart(2, '0')}`;
     const wk = workouts.filter((w) => new Date(w.endedAt).getTime() >= cutoff);
     const cd = cardio.filter((c) => new Date(c.date).getTime() >= cutoff);
+    const pd = pedometer.filter((p) => p.date >= cutoffYmd);
     return {
       workoutCount: wk.length,
       volumeKg: wk.reduce((acc, w) => acc + w.totalVolumeKg, 0),
-      cardioMin: Math.round(cd.reduce((acc, c) => acc + c.durationSec, 0) / 60),
+      cardioMin:
+        Math.round(cd.reduce((acc, c) => acc + c.durationSec, 0) / 60) +
+        pd.reduce((acc, p) => acc + p.durationMin, 0),
     };
-  }, [workouts, cardio]);
+  }, [workouts, cardio, pedometer]);
 
   const recentFeed = useMemo(() => {
     const items: Array<{ id: string; title: string; meta: string; date: string; kind: 'muscu' | 'cardio' }> = [
@@ -119,9 +132,14 @@ export function DashboardView({
           year={viewDate.year}
           month={viewDate.month}
           workouts={workouts}
+          cardio={cardio}
+          pedometer={pedometer}
+          weights={weights}
+          exercises={exercises}
           activeStreakWeeks={weeklySummary.streakWeeks}
           unit={profile.unit}
           onChangeMonth={(year, month) => setViewDate({ year, month })}
+          onStartWorkout={onStartWorkout}
         />
         <MuscleRadarCard
           year={viewDate.year}

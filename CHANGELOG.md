@@ -2,6 +2,64 @@
 
 Toutes les versions et modifications notables de **Kinetik** sont documentées dans ce fichier.
 
+## [1.7.10] - 2026-12-24
+
+### Ajouts
+- **Bouton ON / OFF pour le repos automatique** : dans la séance active, un interrupteur permet d'activer ou de désactiver le chronomètre de repos (choix mémorisé automatiquement).
+
+## [1.7.9] - 2026-12-24
+
+### Ajouts & modifications
+- **Podomètre dans Cardio** : nouvel espace dédié pour saisir le **nombre de pas**, la **durée (minutes)** et la **date**, avec calcul automatique de la distance et des calories brûlées (modifiables manuellement).
+- **Historique podomètre dédié** : gestion séparée avec options **Sélectionner** (suppression multiple avec confirmation), **Modifier** et **Supprimer**.
+- **Cumul journalier & 7 jours** : les **calories brûlées**, la **distance** et le **temps** du podomètre sont ajoutés automatiquement aux totaux du jour, aux indicateurs 7 jours et au graphique de l'onglet Cardio, au Tableau de bord et au détail du calendrier.
+
+## [1.7.8] - 2026-12-24
+
+### Ajouts & modifications
+- **Synchro cardio en temps réel persistante** : maintien automatique de la connexion Bluetooth avec reconnexion auto en cas de coupure et maintien de l'écran actif (Wake Lock) pendant la séance.
+- **Tableau en direct complet** : affichage temps réel des minutes/durée, de la date du jour, des calories, de la distance, du type de cardio, de la résistance/inclinaison et de la **zone d'endurance** (Zones 1 à 5 calculées via FC, MET, puissance, vitesse ou résistance).
+- **Enregistrement enrichi** : sauvegarde automatique du niveau d'endurance, de la vitesse/puissance moyenne, de la résistance et du nom de la machine dans l'historique cardio et le détail du calendrier.
+
+## [1.7.7] - 2026-12-24
+
+### Ajouts
+- **Bluetooth machines cardio** : recherche filtrée dans l'onglet **Cardio** détectant uniquement les machines d'entraînement et capteurs cardio compatibles (services `FTMS 0x1826`, `RSC 0x1814`, `CSC 0x1816`, `CPS 0x1818`, `HRS 0x180D` et marques connues : vélo stationnaire, tapis roulant, rameur, elliptique).
+- **Données en direct & pré-remplissage automatique** : vitesse, distance, fréquence cardiaque moyenne, puissance/cadence, inclinaison, calories et temps écoulé sont lus en temps réel et reportés automatiquement dans la séance.
+
+## [1.7.6] - 2026-12-24
+
+### Modifications
+- **Correctif pesées Bluetooth en double** : une seule pesée est désormais enregistrée tant que vous restez sur la balance (les notifications continues en direct ne créent plus de points répétés sur la courbe ; anti-doublon de 60 s pour un même poids).
+- **Navigation épurée** : l'onglet **Paramètres** affiche uniquement l'icône d'engrenage sur ordinateur et mobile.
+
+## [1.7.5] - 2026-12-24
+
+### Modifications
+- **Règle de streak hebdomadaire** : une semaine compte désormais dans le streak uniquement si au moins **3 séances d'entraînement** ont été effectuées en 7 jours (reflété dans le résumé hebdomadaire et les flammes du calendrier).
+
+## [1.7.4] - 2026-12-24
+
+### Ajouts & modifications
+- **Calendrier interactif & détail de journée** : chaque date est désormais cliquable pour ouvrir un pop-up détaillé affichant les séances de musculation, les exercices et séries réalisés, le cardio et les pesées du jour.
+- **Indicateur des jours sans entraînement** : les jours passés du mois sans séance (musculation ni cardio) sont entourés d'un cercle rouge.
+- **Balance épurée** : masquage du sélecteur `kg / lbs` en doublon dans l'onglet **Balance** (centralisé dans **Paramètres**).
+
+## [1.7.3] - 2026-12-24
+
+### Ajouts & modifications
+- **Nouvel onglet Paramètres** : regroupe le choix d'unité (**kg / lbs**), la **synchronisation Google Drive** (retirée de la barre supérieure pour l'épurer) et la **recherche manuelle de mises à jour** (PWA & dernière release APK Android sur GitHub).
+- **Synchronisation Bluetooth améliorée** : écoute de tous les canaux de données de la balance (en ignorant les services génériques comme *Service Changed* / batterie), signal d'activation `0xFFF2` (QN-Scale / Renpho) et prise en charge de formats supplémentaires.
+- **Historique des pesées** : bouton **Ajouter** intégré directement dans la carte d'historique (en complément de la sélection et suppression multiple).
+
+## [1.7.2] - 2026-12-24
+
+### Ajouts & modifications
+- **Workflow GitHub Release & APK corrigé** : suppression de `cache: npm` (qui faisait échouer l'étape *Setup Node.js* sans `package-lock.json`) et installation compatible `--legacy-peer-deps`.
+- **Versioning automatique** : à chaque mise à jour poussée sur `main`, une nouvelle version `vX.Y.Z` (avec `versionName`/`versionCode` Android synchronisés) et son fichier `Kinetik-vX.Y.Z.apk` sont publiés automatiquement dans GitHub Releases.
+- **Images d'exercices externes (CDN)** : connexion au dépôt `Gavosta/kinetik-assets` via jsDelivr (720 photos `.jpg` chargées à la demande et mises en cache hors ligne) et suppression des 12 `.jpg` inutilisés de `public/assets/muscles/`.
+- **Balance Bluetooth (filtrage & reconnexion)** : la fenêtre d'appairage affiche uniquement les balances connectées (services `0x181D` / `0x181B` / `0xFFF0` / `0xFFE0` / `0xFFB0` et marques connues), avec reconnexion automatique en cas de déconnexion GATT, détection de mise en veille et messages d'erreur clairs en français.
+
 ## [1.7.1] - 2026-12-24
 
 ### Modifications

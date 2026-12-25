@@ -2,18 +2,18 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bluetooth,
   Camera,
-  Cloud,
-  CloudOff,
   Dumbbell,
   HeartPulse,
   LayoutGrid,
   Plus,
+  Settings,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AppTab,
   CardioSession,
   Exercise,
+  PedometerEntry,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -24,6 +24,7 @@ import {
   loadBookmarks,
   loadCardio,
   loadExercises,
+  loadPedometer,
   loadPhotos,
   loadProfile,
   loadWeights,
@@ -31,6 +32,7 @@ import {
   saveBookmarks,
   saveCardio,
   saveExercises,
+  savePedometer,
   savePhotos,
   saveProfile,
   saveWeights,
@@ -56,8 +58,8 @@ const PhotosView = lazy(() =>
 const ActiveWorkoutSheet = lazy(() =>
   import('./components/ActiveWorkoutSheet').then((m) => ({ default: m.ActiveWorkoutSheet }))
 );
-const GoogleDriveSyncModal = lazy(() =>
-  import('./components/GoogleDriveSyncModal').then((m) => ({ default: m.GoogleDriveSyncModal }))
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 const ReleaseNotesModal = lazy(() =>
   import('./components/ReleaseNotesModal').then((m) => ({ default: m.ReleaseNotesModal }))
@@ -98,12 +100,18 @@ function readDrivePrefs(): { lastSyncedAt: string | null; autoSync: boolean } {
   }
 }
 
-const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof LayoutGrid }> = [
+const NAV_ITEMS: Array<{
+  id: AppTab;
+  label: string;
+  shortLabel?: string;
+  icon: typeof LayoutGrid;
+}> = [
   { id: 'dashboard', label: 'Tableau', icon: LayoutGrid },
   { id: 'exercises', label: 'Exercices', icon: Dumbbell },
   { id: 'cardio', label: 'Cardio', icon: HeartPulse },
   { id: 'scale', label: 'Balance', icon: Bluetooth },
   { id: 'photos', label: 'Photos', icon: Camera },
+  { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
 ];
 
 export default function App() {
@@ -115,6 +123,7 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadBookmarks());
   const [workouts, setWorkouts] = useState<WorkoutSession[]>(() => loadWorkouts());
   const [cardio, setCardio] = useState<CardioSession[]>(() => loadCardio());
+  const [pedometer, setPedometer] = useState<PedometerEntry[]>(() => loadPedometer());
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
 
@@ -128,7 +137,6 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Google Drive-only sync state (access token kept strictly in memory)
-  const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
@@ -146,6 +154,7 @@ export default function App() {
   useEffect(() => saveBookmarks(bookmarks), [bookmarks]);
   useEffect(() => saveWorkouts(workouts), [workouts]);
   useEffect(() => saveCardio(cardio), [cardio]);
+  useEffect(() => savePedometer(pedometer), [pedometer]);
   useEffect(() => saveWeights(weights), [weights]);
   useEffect(() => savePhotos(photos), [photos]);
   useEffect(() => {
@@ -256,6 +265,31 @@ export default function App() {
 
   const handleDeleteCardio = (id: string) => {
     setCardio((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleAddPedometer = (entry: PedometerEntry) => {
+    setPedometer((prev) => [entry, ...prev]);
+    notify('Entrée podomètre ajoutée.');
+  };
+
+  const handleUpdatePedometer = (entry: PedometerEntry) => {
+    setPedometer((prev) => prev.map((item) => (item.id === entry.id ? entry : item)));
+    notify('Entrée podomètre modifiée.');
+  };
+
+  const handleDeletePedometer = (id: string) => {
+    setPedometer((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleDeletePedometers = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setPedometer((prev) => prev.filter((item) => !idSet.has(item.id)));
+    notify(
+      `${ids.length} entrée${ids.length > 1 ? 's' : ''} podomètre supprimée${
+        ids.length > 1 ? 's' : ''
+      }.`
+    );
   };
 
   const handleAddWeight = (entry: WeightEntry) => {
@@ -402,6 +436,7 @@ export default function App() {
         bookmarks,
         workouts,
         cardio,
+        pedometer,
         weights,
         photos,
         exercises,
@@ -415,7 +450,7 @@ export default function App() {
     } finally {
       setDriveBusy(false);
     }
-  }, [googleToken, profile, bookmarks, workouts, cardio, weights, photos, exercises, driveRemoteFile, handleDriveError]);
+  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, photos, exercises, driveRemoteFile, handleDriveError]);
 
   const handleRestoreFromDrive = async (): Promise<DriveSyncPayload | null> => {
     if (!googleToken || !driveRemoteFile) return null;
@@ -428,6 +463,9 @@ export default function App() {
       setBookmarks(Array.isArray(payload.bookmarks) ? payload.bookmarks : []);
       setWorkouts(Array.isArray(payload.workouts) ? payload.workouts : []);
       setCardio(Array.isArray(payload.cardio) ? payload.cardio : []);
+      if (Array.isArray(payload.pedometer)) {
+        setPedometer(payload.pedometer);
+      }
       setWeights(Array.isArray(payload.weights) ? payload.weights : []);
       setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
       const lastPerf = payload.exerciseLastPerformed || {};
@@ -479,10 +517,9 @@ export default function App() {
     }, 2500);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, bookmarks, workouts, cardio, weights, photos, drivePrefs.autoSync]);
+  }, [profile, bookmarks, workouts, cardio, pedometer, weights, photos, drivePrefs.autoSync]);
 
   const hasOngoingSession = Boolean(workoutStartedAt);
-  const isDriveConnected = Boolean(googleUser && googleToken);
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
@@ -505,16 +542,24 @@ export default function App() {
           >
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
+              const isSettings = item.id === 'settings';
+              const Icon = item.icon;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  aria-label={isSettings ? item.label : undefined}
+                  title={isSettings ? item.label : undefined}
+                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center ${
                     active ? 'text-[#111827]' : 'text-[#6B7280] hover:text-[#111827]'
                   }`}
                 >
-                  {item.label}
+                  {isSettings ? (
+                    <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.2 : 1.9} />
+                  ) : (
+                    item.label
+                  )}
                   {active && (
                     <span className="absolute left-0 right-0 -bottom-[19px] h-0.5 bg-[#DC3B2A]" />
                   )}
@@ -523,27 +568,9 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Google Drive sync, PWA install & primary action */}
+          {/* Zone 3: PWA install & primary action */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
-            <button
-              type="button"
-              onClick={() => setDriveModalOpen(true)}
-              title={isDriveConnected ? 'Google Drive connecté' : 'Synchroniser avec Google Drive'}
-              aria-label="Synchronisation Google Drive"
-              className={`h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                isDriveConnected
-                  ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7]'
-                  : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F3F4F6]'
-              }`}
-            >
-              {isDriveConnected ? (
-                <Cloud className="w-4 h-4 shrink-0" />
-              ) : (
-                <CloudOff className="w-4 h-4 shrink-0 text-[#6B7280]" />
-              )}
-              <span className="hidden lg:inline">Drive</span>
-            </button>
             <button
               type="button"
               onClick={handleStartWorkout}
@@ -570,6 +597,7 @@ export default function App() {
               exercises={exercises}
               workouts={workouts}
               cardio={cardio}
+              pedometer={pedometer}
               weights={weights}
               photos={photos}
               onNavigate={setActiveTab}
@@ -603,9 +631,20 @@ export default function App() {
             {activeTab === 'cardio' && (
               <CardioView
                 sessions={cardio}
+                pedometer={pedometer}
+                heightCm={profile.heightCm}
+                latestWeightKg={
+                  weights.length > 0
+                    ? [...weights].sort((a, b) => b.date.localeCompare(a.date))[0]?.weightKg
+                    : undefined
+                }
                 weeklyCardioMinGoal={profile.weeklyCardioMinGoal}
                 onAddSession={handleAddCardio}
                 onDeleteSession={handleDeleteCardio}
+                onAddPedometer={handleAddPedometer}
+                onUpdatePedometer={handleUpdatePedometer}
+                onDeletePedometer={handleDeletePedometer}
+                onDeletePedometers={handleDeletePedometers}
               />
             )}
 
@@ -631,6 +670,43 @@ export default function App() {
                 onDeletePhotos={handleDeletePhotos}
               />
             )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                profile={profile}
+                currentVersion={__APP_VERSION__}
+                onChangeUnit={(unit) => {
+                  setProfile((prev) => ({ ...prev, unit }));
+                  notify(`Unité définie sur ${unit === 'kg' ? 'kilogrammes (kg)' : 'livres (lbs)'}.`);
+                }}
+                onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
+                driveProps={{
+                  user: googleUser,
+                  hasActiveToken: Boolean(googleToken),
+                  isSigningIn: driveSigningIn,
+                  isBusy: driveBusy,
+                  remoteFile: driveRemoteFile,
+                  lastSyncedAt: drivePrefs.lastSyncedAt,
+                  error: driveError,
+                  autoSyncEnabled: drivePrefs.autoSync,
+                  localSummary: {
+                    workouts: workouts.length,
+                    cardio: cardio.length,
+                    weights: weights.length,
+                    bookmarks: bookmarks.length,
+                    customExercises: exercises.filter((e) => e.isCustom).length,
+                  },
+                  onSignIn: () => void handleDriveSignIn(),
+                  onSignOut: () => void handleDriveSignOut(),
+                  onCheckRemote: () => void checkDriveFile(),
+                  onUploadToDrive: handleUploadToDrive,
+                  onRestoreFromDrive: handleRestoreFromDrive,
+                  onDeleteRemote: handleDeleteRemoteDrive,
+                  onToggleAutoSync: (next) =>
+                    setDrivePrefs((prev) => ({ ...prev, autoSync: next })),
+                }}
+              />
+            )}
           </Suspense>
         </div>
       </main>
@@ -649,24 +725,29 @@ export default function App() {
       {/* Mobile Bottom Tab Bar (60px height + 56px header = 116px <= 15% cap) */}
       <nav
         aria-label="Navigation mobile"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-safe bg-white/95 backdrop-blur-md border-t border-[#E5E9F0] grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-safe bg-white/95 backdrop-blur-md border-t border-[#E5E9F0] grid grid-cols-6 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
+          const isSettings = item.id === 'settings';
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
+              aria-label={isSettings ? item.label : undefined}
+              title={isSettings ? item.label : undefined}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                 active ? 'text-[#DC3B2A]' : 'text-[#6B7280]'
               }`}
             >
               <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.8} />
-              <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
-                {item.label}
-              </span>
+              {!isSettings && (
+                <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
+                  {item.shortLabel || item.label}
+                </span>
+              )}
             </button>
           );
         })}
@@ -687,35 +768,6 @@ export default function App() {
             unit={profile.unit}
             onFinishWorkout={handleFinishWorkout}
             onDiscardWorkout={handleDiscardWorkout}
-          />
-        )}
-
-        {driveModalOpen && (
-          <GoogleDriveSyncModal
-            isOpen={driveModalOpen}
-            onClose={() => setDriveModalOpen(false)}
-            user={googleUser}
-            hasActiveToken={Boolean(googleToken)}
-            isSigningIn={driveSigningIn}
-            isBusy={driveBusy}
-            remoteFile={driveRemoteFile}
-            lastSyncedAt={drivePrefs.lastSyncedAt}
-            error={driveError}
-            autoSyncEnabled={drivePrefs.autoSync}
-            localSummary={{
-              workouts: workouts.length,
-              cardio: cardio.length,
-              weights: weights.length,
-              bookmarks: bookmarks.length,
-              customExercises: exercises.filter((e) => e.isCustom).length,
-            }}
-            onSignIn={() => void handleDriveSignIn()}
-            onSignOut={() => void handleDriveSignOut()}
-            onCheckRemote={() => void checkDriveFile()}
-            onUploadToDrive={handleUploadToDrive}
-            onRestoreFromDrive={handleRestoreFromDrive}
-            onDeleteRemote={handleDeleteRemoteDrive}
-            onToggleAutoSync={(next) => setDrivePrefs((prev) => ({ ...prev, autoSync: next }))}
           />
         )}
 

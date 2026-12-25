@@ -2,6 +2,7 @@ import { DEFAULT_BOOKMARKED_IDS, INITIAL_EXERCISES } from '../data/exercises';
 import type {
   CardioSession,
   Exercise,
+  PedometerEntry,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -14,6 +15,7 @@ const KEYS = {
   bookmarks: 'kinetik_bookmarks_v1',
   workouts: 'kinetik_workouts_v1',
   cardio: 'kinetik_cardio_v1',
+  pedometer: 'kinetik_pedometer_v1',
   weights: 'kinetik_weights_v1',
   photos: 'kinetik_photos_v1',
 };
@@ -116,6 +118,13 @@ export function loadCardio(): CardioSession[] {
 }
 export function saveCardio(sessions: CardioSession[]): void {
   writeJson(KEYS.cardio, sessions);
+}
+
+export function loadPedometer(): PedometerEntry[] {
+  return readJson<PedometerEntry[]>(KEYS.pedometer, []);
+}
+export function savePedometer(entries: PedometerEntry[]): void {
+  writeJson(KEYS.pedometer, entries);
 }
 
 export function loadWeights(): WeightEntry[] {

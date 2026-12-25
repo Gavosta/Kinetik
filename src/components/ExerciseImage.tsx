@@ -11,9 +11,25 @@ interface ExerciseImageProps {
   onAttachPhoto?: () => void;
 }
 
+const DEFAULT_EXERCISE_IMAGES_BASE_URL =
+  'https://cdn.jsdelivr.net/gh/Gavosta/kinetik-assets@main/exercises/';
+
+const EXERCISE_IMAGES_BASE_URL = (
+  import.meta.env.VITE_EXERCISE_IMAGES_BASE_URL || DEFAULT_EXERCISE_IMAGES_BASE_URL
+).replace(/\/?$/, '/');
+
+function resolveExerciseImageUrl(raw: string): string {
+  if (raw.startsWith('/assets/exercises/')) {
+    return `${EXERCISE_IMAGES_BASE_URL}${raw.slice('/assets/exercises/'.length)}`;
+  }
+  return raw;
+}
+
 export function ExerciseImage({ exercise, className = '', compact = false, onAttachPhoto }: ExerciseImageProps) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(
-    exercise.imageUrl && !exercise.imageUrl.startsWith('idb:') ? exercise.imageUrl : null
+    exercise.imageUrl && !exercise.imageUrl.startsWith('idb:')
+      ? resolveExerciseImageUrl(exercise.imageUrl)
+      : null
   );
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -27,7 +43,7 @@ export function ExerciseImage({ exercise, className = '', compact = false, onAtt
       return;
     }
     if (!raw.startsWith('idb:')) {
-      setResolvedUrl(raw);
+      setResolvedUrl(resolveExerciseImageUrl(raw));
       return;
     }
     let active = true;

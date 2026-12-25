@@ -70,6 +70,9 @@ export function WeeklySummaryCard({ summary, unit, onStartWorkout }: WeeklySumma
             <span className="text-xs font-semibold text-[#F97316] mt-0.5">
               Semaines
             </span>
+            <span className="text-[10px] text-[#6B7280] tabular-nums">
+              {Math.min(summary.count, 3)}/3 cette sem.
+            </span>
           </div>
 
           {/* 3 Metrics */}

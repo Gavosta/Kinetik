@@ -18,12 +18,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -31,39 +32,75 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Read app version
+      - name: Compute release version
         id: version
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          VERSION_CODE=$(node -e "const [M,m,p]=require('./package.json').version.split('.').map(Number); console.log(M*10000+m*100+p);")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-      - name: Check if release already exists
-        id: check_release
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if gh release view "${{ steps.version.outputs.tag }}" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+
+            const parse = (v) => {
+              const m = String(v).trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            };
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            const fmt = (t) => `${t[0]}.${t[1]}.${t[2]}`;
+
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            let target = parse(pkg.version) || [1, 0, 0];
+
+            const existingTagsRaw = execSync("git tag --list \"v*\"", { encoding: "utf8" }).trim();
+            const existingTags = new Set(existingTagsRaw ? existingTagsRaw.split(/\r?\n/) : []);
+
+            let releaseExists = false;
+            try {
+              execSync(`gh release view "v${fmt(target)}"`, { stdio: "ignore" });
+              releaseExists = true;
+            } catch {}
+
+            if (process.env.REF_TYPE === "tag" && parse(process.env.REF_NAME)) {
+              target = parse(process.env.REF_NAME);
+            } else if (existingTags.has(`v${fmt(target)}`) || releaseExists) {
+              let maxVer = target;
+              for (const tag of existingTags) {
+                const parsed = parse(tag);
+                if (parsed && cmp(parsed, maxVer) > 0) maxVer = parsed;
+              }
+              target = [maxVer[0], maxVer[1], maxVer[2] + 1];
+            }
+
+            const version = fmt(target);
+            const code = target[0] * 10000 + target[1] * 100 + target[2];
+
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=v${version}\ncode=${code}\n`);
+            console.log(`Release version: v${version} (versionCode ${code})`);
+          '
+
+      - name: Sync package.json version for build
+        run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
 
       - name: Install dependencies & build web app
         run: |
-          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
           npm run build
 
       - name: Setup Capacitor Android project
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
-          # Sync Android versionName & versionCode from package.json
+          # Sync Android versionName & versionCode from computed release version
           sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.version.outputs.code }}/" android/app/build.gradle
           sed -i -E "s/versionName \"[^\"]+\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
 
@@ -79,11 +116,16 @@ jobs:
         run: |
           node -e '
             const fs = require("fs");
+            const { execSync } = require("child_process");
             const ver = process.argv[1];
             const md = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
             const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
             const match = md.match(re);
-            const body = match ? match[1].trim() : `Release ${ver} de Kinetik avec APK Android.`;
+            let body = match ? match[1].trim() : "";
+            if (!body) {
+              const lastCommit = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim();
+              body = `### Modifications\n- ${lastCommit || `Mise à jour ${ver} de Kinetik.`}`;
+            }
             fs.writeFileSync("RELEASE_NOTES.md", `${body}\n\n---\n📦 **Fichier Android** : \`Kinetik-v${ver}.apk\`\n`);
           ' "${{ steps.version.outputs.version }}"
 
@@ -101,4 +143,5 @@ jobs:
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
+          make_latest: true
           files: Kinetik-${{ steps.version.outputs.tag }}.apk

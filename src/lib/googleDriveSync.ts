@@ -1,6 +1,7 @@
 import type {
   CardioSession,
   Exercise,
+  PedometerEntry,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -19,6 +20,7 @@ export interface DriveSyncPayload {
   bookmarks: string[];
   workouts: WorkoutSession[];
   cardio: CardioSession[];
+  pedometer?: PedometerEntry[];
   weights: WeightEntry[];
   photos: ProgressPhoto[];
   customExercises: Exercise[];
@@ -178,6 +180,7 @@ export function buildSyncPayload(state: {
   bookmarks: string[];
   workouts: WorkoutSession[];
   cardio: CardioSession[];
+  pedometer?: PedometerEntry[];
   weights: WeightEntry[];
   photos: ProgressPhoto[];
   exercises: Exercise[];
@@ -196,6 +199,7 @@ export function buildSyncPayload(state: {
     bookmarks: state.bookmarks,
     workouts: state.workouts,
     cardio: state.cardio,
+    pedometer: state.pedometer ?? [],
     weights: state.weights,
     photos: state.photos,
     customExercises,

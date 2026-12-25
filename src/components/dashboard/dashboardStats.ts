@@ -40,22 +40,28 @@ export function formatRecordDate(iso: string): string {
   });
 }
 
+export const STREAK_MIN_WORKOUTS_PER_WEEK = 3;
+
 export function computeWeeklyStreak(workouts: WorkoutSession[], now = new Date()): number {
-  const activeWeeks = new Set<string>();
+  const countsByWeek = new Map<string, number>();
   for (const w of workouts) {
-    activeWeeks.add(weekKeyLocal(new Date(w.endedAt)));
+    const key = weekKeyLocal(new Date(w.endedAt));
+    countsByWeek.set(key, (countsByWeek.get(key) ?? 0) + 1);
   }
-  if (activeWeeks.size === 0) return 0;
+  if (countsByWeek.size === 0) return 0;
+
+  const isWeekQualified = (wkKey: string) =>
+    (countsByWeek.get(wkKey) ?? 0) >= STREAK_MIN_WORKOUTS_PER_WEEK;
 
   let cursor = startOfIsoWeek(now);
-  // If no workout yet this week, check if the streak is still alive from last week
-  if (!activeWeeks.has(dateKeyLocal(cursor))) {
+  // Keep streak alive during the current week while working toward 3 sessions
+  if (!isWeekQualified(dateKeyLocal(cursor))) {
     cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 7);
-    if (!activeWeeks.has(dateKeyLocal(cursor))) return 0;
+    if (!isWeekQualified(dateKeyLocal(cursor))) return 0;
   }
 
   let streak = 0;
-  while (activeWeeks.has(dateKeyLocal(cursor))) {
+  while (isWeekQualified(dateKeyLocal(cursor))) {
     streak += 1;
     cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 7);
   }
@@ -183,6 +189,7 @@ export function buildCalendarMonth(
     }
 
     const isCurrentWeek = wkKey === currentWeekKey;
+    const qualifiedWeek = wkCount >= STREAK_MIN_WORKOUTS_PER_WEEK;
     weeks.push({
       weekKey: wkKey,
       days,
@@ -190,7 +197,7 @@ export function buildCalendarMonth(
       isCurrentWeek,
       streakBadge: isCurrentWeek
         ? activeStreakWeeks
-        : activeWeeks.has(wkKey)
+        : qualifiedWeek
         ? 1
         : null,
     });

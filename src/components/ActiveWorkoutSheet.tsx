@@ -27,6 +27,7 @@ interface ActiveWorkoutSheetProps {
 }
 
 const REST_PRESETS = [45, 60, 90, 120, 180];
+const REST_ENABLED_KEY = 'kinetik_rest_auto_enabled';
 
 export function ActiveWorkoutSheet({
   isOpen,
@@ -44,6 +45,14 @@ export function ActiveWorkoutSheet({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [restRemaining, setRestRemaining] = useState<number | null>(null);
   const [restDuration, setRestDuration] = useState(90);
+  const [restEnabled, setRestEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(REST_ENABLED_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [showPicker, setShowPicker] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [selectLogId, setSelectLogId] = useState<string | null>(null);
@@ -69,6 +78,14 @@ export function ActiveWorkoutSheet({
     const timer = window.setTimeout(() => setRestRemaining((prev) => (prev !== null ? prev - 1 : null)), 1000);
     return () => window.clearTimeout(timer);
   }, [restRemaining]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(REST_ENABLED_KEY, String(restEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [restEnabled]);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -99,7 +116,7 @@ export function ActiveWorkoutSheet({
         };
       })
     );
-    if (patch.completed === true) {
+    if (patch.completed === true && restEnabled) {
       setRestRemaining(restDuration);
     }
   };
@@ -233,8 +250,12 @@ export function ActiveWorkoutSheet({
         {/* Rest timer strip */}
         <div className="bg-white border-b border-[#E5E9F0] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-2 shrink-0">
-            <Timer className={`w-4 h-4 ${restRemaining !== null ? 'text-[#DC3B2A]' : 'text-[#6B7280]'}`} />
-            {restRemaining !== null ? (
+            <Timer
+              className={`w-4 h-4 ${
+                restEnabled && restRemaining !== null ? 'text-[#DC3B2A]' : 'text-[#6B7280]'
+              }`}
+            />
+            {restEnabled && restRemaining !== null ? (
               <div className="flex items-center gap-2">
                 <span className="text-sm font-mono font-semibold tabular-nums text-[#DC3B2A]">
                   Repos {formatDuration(restRemaining)}
@@ -250,15 +271,39 @@ export function ActiveWorkoutSheet({
             ) : (
               <span className="text-xs text-[#6B7280]">Repos auto</span>
             )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={restEnabled}
+              aria-label="Activer ou désactiver le repos automatique"
+              onClick={() => {
+                setRestEnabled((prev) => {
+                  const next = !prev;
+                  if (!next) setRestRemaining(null);
+                  return next;
+                });
+              }}
+              className={`h-6 px-2 rounded-full text-[11px] font-semibold tracking-wide transition-colors cursor-pointer ${
+                restEnabled
+                  ? 'bg-[#15803D] text-white hover:bg-[#166534]'
+                  : 'bg-[#E5E7EB] text-[#6B7280] hover:bg-[#D1D5DB]'
+              }`}
+            >
+              {restEnabled ? 'ON' : 'OFF'}
+            </button>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div
+            className={`flex items-center gap-1 shrink-0 transition-opacity ${
+              restEnabled ? 'opacity-100' : 'opacity-45'
+            }`}
+          >
             {REST_PRESETS.map((sec) => (
               <button
                 key={sec}
                 type="button"
                 onClick={() => {
                   setRestDuration(sec);
-                  setRestRemaining(sec);
+                  if (restEnabled) setRestRemaining(sec);
                 }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums cursor-pointer transition-colors ${
                   restDuration === sec

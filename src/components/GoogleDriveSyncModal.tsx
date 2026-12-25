@@ -18,9 +18,7 @@ import { formatDateShort } from '../lib/utils';
 
 type ConfirmAction = null | 'overwrite-drive' | 'restore-local' | 'delete-drive';
 
-interface GoogleDriveSyncModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+export interface GoogleDriveSyncPanelProps {
   user: User | null;
   hasActiveToken: boolean;
   isSigningIn: boolean;
@@ -45,6 +43,11 @@ interface GoogleDriveSyncModalProps {
   onToggleAutoSync: (next: boolean) => void;
 }
 
+interface GoogleDriveSyncModalProps extends GoogleDriveSyncPanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return 'Jamais';
   const d = new Date(iso);
@@ -55,9 +58,7 @@ function formatDateTime(iso: string | null | undefined): string {
   })}`;
 }
 
-export function GoogleDriveSyncModal({
-  isOpen,
-  onClose,
+export function GoogleDriveSyncPanel({
   user,
   hasActiveToken,
   isSigningIn,
@@ -74,11 +75,8 @@ export function GoogleDriveSyncModal({
   onRestoreFromDrive,
   onDeleteRemote,
   onToggleAutoSync,
-}: GoogleDriveSyncModalProps) {
+}: GoogleDriveSyncPanelProps) {
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
-
-  if (!isOpen) return null;
-
   const isConnected = Boolean(user && hasActiveToken);
 
   const handleConfirm = async () => {
@@ -94,41 +92,7 @@ export function GoogleDriveSyncModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-2xl bg-white border border-[#E5E9F0] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-[#E5E9F0] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0">
-              {isConnected ? <Cloud className="w-5 h-5 text-[#16A34A]" /> : <CloudOff className="w-5 h-5 text-[#6B7280]" />}
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-[#111827] leading-tight">
-                Synchronisation Google Drive
-              </h2>
-              <p className="text-xs text-[#6B7280] truncate">
-                Google Drive uniquement — aucune autre base externe
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            className="w-8 h-8 rounded-lg hover:bg-[#F3F4F6] flex items-center justify-center text-[#6B7280] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="p-5 space-y-4">
+    <div className="space-y-4">
           {error && (
             <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -341,6 +305,53 @@ export function GoogleDriveSyncModal({
               </label>
             </div>
           )}
+    </div>
+  );
+}
+
+export function GoogleDriveSyncModal({ isOpen, onClose, ...panelProps }: GoogleDriveSyncModalProps) {
+  if (!isOpen) return null;
+  const isConnected = Boolean(panelProps.user && panelProps.hasActiveToken);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl bg-white border border-[#E5E9F0] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-[#E5E9F0] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0">
+              {isConnected ? (
+                <Cloud className="w-5 h-5 text-[#16A34A]" />
+              ) : (
+                <CloudOff className="w-5 h-5 text-[#6B7280]" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[#111827] leading-tight">
+                Synchronisation Google Drive
+              </h2>
+              <p className="text-xs text-[#6B7280] truncate">
+                Google Drive uniquement — aucune autre base externe
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fermer"
+            className="w-8 h-8 rounded-lg hover:bg-[#F3F4F6] flex items-center justify-center text-[#6B7280] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5">
+          <GoogleDriveSyncPanel {...panelProps} />
         </div>
       </div>
     </div>

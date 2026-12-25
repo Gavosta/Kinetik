@@ -79,6 +79,11 @@ export function ScaleView({
   });
   const [liveReading, setLiveReading] = useState<ScaleReading | null>(null);
   const btHandleRef = useRef<BluetoothConnectionHandle | null>(null);
+  const lastAutoSaveRef = useRef<{
+    weightKg: number;
+    savedAt: number;
+    lastPacketAt: number;
+  } | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
 
   const [range, setRange] = useState<RangeFilter>('30d');
@@ -103,6 +108,14 @@ export function ScaleView({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
+
+  // Quick-add form directly inside Historique des pesées
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickDate, setQuickDate] = useState(new Date().toISOString().slice(0, 10));
+  const [quickWeight, setQuickWeight] = useState('');
+  const [quickBodyFat, setQuickBodyFat] = useState('');
+  const [quickMuscle, setQuickMuscle] = useState('');
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -136,38 +149,70 @@ export function ScaleView({
   const targetDelta = latest ? latest.weightKg - profile.targetWeightKg : 0;
 
   const handleConnect = async () => {
-    if (btHandleRef.current) {
+    const activelyConnected = btStatus.state === 'connected' || btStatus.state === 'reading';
+    if (btHandleRef.current && activelyConnected) {
       btHandleRef.current.disconnect();
       btHandleRef.current = null;
       setLiveReading(null);
       setBtStatus({ supported: isWebBluetoothSupported(), state: 'idle', message: 'Balance déconnectée.' });
       return;
     }
+    btHandleRef.current = null;
 
     const handle = await connectBluetoothScale(
       (reading) => {
         setLiveReading(reading);
-        if (reading.stabilized) {
-          onAddWeight({
-            id: generateId('wt'),
-            date: new Date().toISOString(),
-            weightKg: reading.weightKg,
-            bodyFatPct: reading.bodyFatPct,
-            muscleMassKg: reading.muscleMassKg,
-            waterPct: reading.waterPct,
-            bmrKcal: reading.bmrKcal,
-            boneMassKg: reading.boneMassKg,
-            source: reading.source,
-            deviceName: reading.deviceName,
-          });
-          setBtStatus((prev) => ({
-            ...prev,
-            state: 'connected',
-            message: `Pesée synchronisée depuis ${reading.deviceName} : ${formatWeight(reading.weightKg, profile.unit)}`,
-          }));
+        const now = Date.now();
+        const prev = lastAutoSaveRef.current;
+
+        if (!reading.stabilized) {
+          if (prev) prev.lastPacketAt = now;
+          return;
         }
+
+        const isDifferentPerson =
+          prev !== null && Math.abs(reading.weightKg - prev.weightKg) > 5;
+        const stillOnScale = prev !== null && now - prev.lastPacketAt < 15_000;
+        const sameRecentWeight =
+          prev !== null &&
+          now - prev.savedAt < 60_000 &&
+          Math.abs(reading.weightKg - prev.weightKg) <= 0.5;
+
+        if (prev && !isDifferentPerson && (stillOnScale || sameRecentWeight)) {
+          prev.lastPacketAt = now;
+          return;
+        }
+
+        lastAutoSaveRef.current = {
+          weightKg: reading.weightKg,
+          savedAt: now,
+          lastPacketAt: now,
+        };
+
+        onAddWeight({
+          id: generateId('wt'),
+          date: new Date().toISOString(),
+          weightKg: reading.weightKg,
+          bodyFatPct: reading.bodyFatPct,
+          muscleMassKg: reading.muscleMassKg,
+          waterPct: reading.waterPct,
+          bmrKcal: reading.bmrKcal,
+          boneMassKg: reading.boneMassKg,
+          source: reading.source,
+          deviceName: reading.deviceName,
+        });
+        setBtStatus((prevStatus) => ({
+          ...prevStatus,
+          state: 'connected',
+          message: `Pesée enregistrée depuis ${reading.deviceName} : ${formatWeight(reading.weightKg, profile.unit)}`,
+        }));
       },
-      setBtStatus
+      (status) => {
+        if (status.state === 'idle' || status.state === 'error') {
+          btHandleRef.current = null;
+        }
+        setBtStatus(status);
+      }
     );
     btHandleRef.current = handle;
   };
@@ -287,6 +332,33 @@ export function ScaleView({
     exitSelectMode();
   };
 
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const wVal = parseFloat(quickWeight.replace(',', '.'));
+    if (!Number.isFinite(wVal) || wVal <= 0) {
+      setQuickError(`Indiquez un poids valide en ${profile.unit}.`);
+      return;
+    }
+    setQuickError(null);
+    const parseOpt = (v: string) => {
+      const n = parseFloat(v.replace(',', '.'));
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+    const muscleVal = parseOpt(quickMuscle);
+    onAddWeight({
+      id: generateId('wt'),
+      date: new Date(`${quickDate}T08:00:00`).toISOString(),
+      weightKg: unitToKg(wVal, profile.unit),
+      bodyFatPct: parseOpt(quickBodyFat),
+      muscleMassKg: muscleVal ? unitToKg(muscleVal, profile.unit) : undefined,
+      source: 'manual',
+    });
+    setQuickWeight('');
+    setQuickBodyFat('');
+    setQuickMuscle('');
+    setQuickAddOpen(false);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
@@ -300,20 +372,6 @@ export function ScaleView({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-white border border-[#E5E9F0] rounded-xl">
-            {(['kg', 'lbs'] as const).map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => onUpdateProfile({ ...profile, unit: u })}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
-                  profile.unit === u ? 'bg-[#111827] text-white' : 'text-[#6B7280]'
-                }`}
-              >
-                {u}
-              </button>
-            ))}
-          </div>
           <button
             type="button"
             onClick={() => setEditingProfile((v) => !v)}
@@ -499,7 +557,7 @@ export function ScaleView({
               onClick={handleSaveLiveReading}
               className="h-10 px-4 rounded-xl bg-[#15803D] text-white text-xs font-medium cursor-pointer"
             >
-              Enregistrer à nouveau
+              {liveReading.stabilized ? 'Enregistrer à nouveau' : 'Enregistrer'}
             </button>
           </div>
         )}
@@ -711,21 +769,123 @@ export function ScaleView({
       <div className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-3 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[#111827]">Historique des pesées</h2>
-          {historyDesc.length > 0 && (
-            <button
-              type="button"
-              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
-                selectMode
-                  ? 'border-[#111827] bg-[#111827] text-white'
-                  : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5" />
-              {selectMode ? 'Terminer' : 'Sélectionner'}
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {!selectMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickError(null);
+                  setQuickAddOpen((v) => !v);
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  quickAddOpen
+                    ? 'border-[#111827] bg-[#111827] text-white'
+                    : 'border-[#E5E9F0] bg-white text-[#111827] hover:bg-[#F7F8FA]'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {quickAddOpen ? 'Fermer' : 'Ajouter'}
+              </button>
+            )}
+            {historyDesc.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectMode) {
+                    exitSelectMode();
+                  } else {
+                    setQuickAddOpen(false);
+                    setSelectMode(true);
+                  }
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  selectMode
+                    ? 'border-[#111827] bg-[#111827] text-white'
+                    : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                {selectMode ? 'Terminer' : 'Sélectionner'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {quickAddOpen && !selectMode && (
+          <form
+            onSubmit={handleQuickAddSubmit}
+            className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3.5 space-y-3"
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-[#374151] mb-1">Date</label>
+                <input
+                  type="date"
+                  value={quickDate}
+                  onChange={(e) => setQuickDate(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#374151] mb-1">
+                  Poids ({profile.unit}) *
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder={profile.unit === 'kg' ? 'ex. 78.5' : 'ex. 173'}
+                  value={quickWeight}
+                  onChange={(e) => setQuickWeight(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#374151] mb-1">
+                  Masse grasse (%)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Optionnel"
+                  value={quickBodyFat}
+                  onChange={(e) => setQuickBodyFat(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#374151] mb-1">
+                  Muscle ({profile.unit})
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Optionnel"
+                  value={quickMuscle}
+                  onChange={(e) => setQuickMuscle(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+            </div>
+            {quickError && <p className="text-xs text-[#DC3B2A]">{quickError}</p>}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQuickAddOpen(false)}
+                className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-lg bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Enregistrer
+              </button>
+            </div>
+          </form>
+        )}
 
         {selectMode && historyDesc.length > 0 && (
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">

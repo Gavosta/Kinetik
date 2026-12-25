@@ -8,6 +8,107 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: '1.7.10',
+    date: '2026-12-24',
+    title: 'Bouton ON / OFF pour le repos automatique',
+    added: [
+      'Interrupteur ON / OFF directement dans la barre Repos auto de la séance active (préférence sauvegardée).',
+    ],
+    changed: [],
+  },
+  {
+    version: '1.7.9',
+    date: '2026-12-24',
+    title: 'Podomètre dédié & cumul journalier Cardio',
+    added: [
+      'Espace Podomètre dans l’onglet Cardio : saisie du nombre de pas, de la durée et de la date avec estimation automatique de la distance et des calories brûlées.',
+      'Historique du podomètre indépendant avec sélection multiple, modification et suppression.',
+      'Ajout automatique des calories brûlées, de la distance et du temps du podomètre aux totaux journaliers, aux cartes 7 jours, au graphique Cardio et au pop-up du calendrier.',
+    ],
+    changed: [],
+  },
+  {
+    version: '1.7.8',
+    date: '2026-12-24',
+    title: 'Synchro cardio temps réel & zone d’endurance',
+    added: [
+      'Synchronisation continue avec la machine cardio : maintien automatique de la connexion Bluetooth (reconnexion auto en cas de micro-coupure) et écran maintenu actif pendant l’effort.',
+      'Affichage en direct complet : minutes/durée, date, calories, distance, type de cardio, résistance/inclinaison et zone d’endurance (Zones 1 à 5).',
+      'Enregistrement de la zone d’endurance et des métriques moyennes dans l’historique cardio et le calendrier.',
+    ],
+    changed: [
+      'Prise en charge améliorée des steppers/escaliers FTMS (0x2ACF / 0x2AD0), du niveau de résistance et de la dépense métabolique (MET).',
+    ],
+  },
+  {
+    version: '1.7.7',
+    date: '2026-12-24',
+    title: 'Bluetooth machines cardio (FTMS)',
+    added: [
+      'Recherche Bluetooth dédiée dans l’onglet Cardio : détecte uniquement les vélos stationnaires, tapis roulants, rameurs, elliptiques et capteurs de fréquence cardiaque.',
+      'Lecture en direct (vitesse, distance, FC, puissance/cadence, calories, inclinaison) avec pré-remplissage automatique du formulaire de séance.',
+    ],
+    changed: [],
+  },
+  {
+    version: '1.7.6',
+    date: '2026-12-24',
+    title: 'Correctif doublons balance Bluetooth',
+    added: [],
+    changed: [
+      'Enregistrement d’une seule pesée par passage sur la balance (plus de série de points identiques tant que vous restez dessus).',
+      'Onglet Paramètres affiché uniquement sous forme d’icône d’engrenage.',
+    ],
+  },
+  {
+    version: '1.7.5',
+    date: '2026-12-24',
+    title: 'Streak hebdomadaire (minimum 3 séances)',
+    added: [],
+    changed: [
+      'Un streak hebdomadaire exige désormais au moins 3 séances d’entraînement en 7 jours (avec suivi X/3 cette semaine dans le résumé hebdomadaire et sur le calendrier).',
+    ],
+  },
+  {
+    version: '1.7.4',
+    date: '2026-12-24',
+    title: 'Calendrier interactif & détail quotidien',
+    added: [
+      'Sélection de n’importe quelle date du calendrier avec pop-up complet des séances, exercices, séries, cardio et pesées de la journée.',
+      'Cercle rouge sur les jours passés sans entraînement.',
+    ],
+    changed: [
+      'Sélecteur kg / lbs retiré de l’onglet Balance (désormais centralisé dans Paramètres).',
+    ],
+  },
+  {
+    version: '1.7.3',
+    date: '2026-12-24',
+    title: 'Nouvel onglet Paramètres & synchro Bluetooth améliorée',
+    added: [
+      'Onglet Paramètres regroupant le choix kg / lbs, la synchronisation Google Drive et la recherche manuelle de mises à jour (PWA & APK GitHub).',
+      'Bouton Ajouter intégré directement dans l’historique des pesées (avec sélection et suppression multiple).',
+    ],
+    changed: [
+      'Bouton Drive retiré de l’en-tête pour une navigation plus épurée.',
+      'Balance Bluetooth : écoute de tous les canaux de données de la balance, signal d’activation QN-Scale/Renpho (0xFFF2) et formats supplémentaires pris en charge.',
+    ],
+  },
+  {
+    version: '1.7.2',
+    date: '2026-12-24',
+    title: 'Correctif Release APK, versioning auto & images CDN',
+    added: [
+      'Incrémentation automatique de version (vX.Y.Z) à chaque mise à jour poussée sur GitHub avec génération de la release et de l’APK Android.',
+      'Chargement des 720 illustrations d’exercices depuis le dépôt Gavosta/kinetik-assets via jsDelivr avec cache hors ligne.',
+    ],
+    changed: [
+      'Correction du workflow GitHub Actions (suppression de cache: npm incompatible sans package-lock.json) qui bloquait la publication de l’APK.',
+      'Balance Bluetooth : filtrage strict pour afficher uniquement les balances, tentatives de reconnexion automatique GATT et messages d’erreur clairs en français.',
+      'Suppression des 12 fichiers .jpg inutilisés dans public/assets/muscles/.',
+    ],
+  },
+  {
     version: '1.7.1',
     date: '2026-12-24',
     title: 'Correctif Bluetooth en fenêtre intégrée',

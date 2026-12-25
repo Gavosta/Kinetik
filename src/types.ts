@@ -91,7 +91,25 @@ export interface CardioSession {
   calories?: number;
   avgHeartRate?: number;
   inclinePct?: number;
+  enduranceZone?: 1 | 2 | 3 | 4 | 5;
+  enduranceLabel?: string;
+  resistanceLevel?: number;
+  avgSpeedKmh?: number;
+  avgPowerWatts?: number;
+  avgCadenceRpm?: number;
+  machineName?: string;
   notes?: string;
+}
+
+export interface PedometerEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  steps: number;
+  durationMin: number;
+  distanceKm: number;
+  calories: number;
+  notes?: string;
+  createdAt: string; // ISO
 }
 
 export interface WeightEntry {
@@ -130,4 +148,4 @@ export interface UserProfile {
   weeklyCardioMinGoal: number;
 }
 
-export type AppTab = 'dashboard' | 'exercises' | 'cardio' | 'scale' | 'photos';
+export type AppTab = 'dashboard' | 'exercises' | 'cardio' | 'scale' | 'photos' | 'settings';
