@@ -72,7 +72,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "../KineForm-${{ steps.version.outputs.tag }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "../Kinetik-${{ steps.version.outputs.tag }}.apk"
 
       - name: Extract changelog notes for this version
         id: notes
@@ -83,22 +83,22 @@ jobs:
             const md = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
             const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
             const match = md.match(re);
-            const body = match ? match[1].trim() : `Release ${ver} de KineForm avec APK Android.`;
-            fs.writeFileSync("RELEASE_NOTES.md", `${body}\n\n---\n📦 **Fichier Android** : \`KineForm-v${ver}.apk\`\n`);
+            const body = match ? match[1].trim() : `Release ${ver} de Kinetik avec APK Android.`;
+            fs.writeFileSync("RELEASE_NOTES.md", `${body}\n\n---\n📦 **Fichier Android** : \`Kinetik-v${ver}.apk\`\n`);
           ' "${{ steps.version.outputs.version }}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KineForm-${{ steps.version.outputs.tag }}-apk
-          path: KineForm-${{ steps.version.outputs.tag }}.apk
+          name: Kinetik-${{ steps.version.outputs.tag }}-apk
+          path: Kinetik-${{ steps.version.outputs.tag }}.apk
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: KineForm ${{ steps.version.outputs.tag }}
+          name: Kinetik ${{ steps.version.outputs.tag }}
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
-          files: KineForm-${{ steps.version.outputs.tag }}.apk
+          files: Kinetik-${{ steps.version.outputs.tag }}.apk
