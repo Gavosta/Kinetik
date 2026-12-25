@@ -22,8 +22,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'KineForm — Musculation & Cardio',
-          short_name: 'KineForm',
+          name: 'Kinetik — Musculation & Cardio',
+          short_name: 'Kinetik',
           description: 'Application de musculation, cardio et balance connectée avec synchronisation Google Drive et mises à jour automatiques.',
           theme_color: '#FFFFFF',
           background_color: '#F7F8FA',
@@ -65,9 +65,9 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/(exercises|muscles)\/.*\.(png|jpg|jpeg|webp)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'kineform-exercise-assets',
+                cacheName: 'kinetik-exercise-assets',
                 expiration: {
-                  maxEntries: 800,
+                  maxEntries: 900,
                   maxAgeSeconds: 60 * 60 * 24 * 60,
                 },
                 cacheableResponse: {
@@ -129,6 +129,20 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            return undefined;
+          },
+        },
+      },
+    },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {

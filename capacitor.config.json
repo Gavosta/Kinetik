@@ -1,6 +1,6 @@
 {
-  "appId": "com.kineform.app",
-  "appName": "KineForm",
+  "appId": "com.kinetik.app",
+  "appName": "Kinetik",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
