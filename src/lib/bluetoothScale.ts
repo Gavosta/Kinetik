@@ -1,4 +1,13 @@
+import type { ScanResult } from '@capacitor-community/bluetooth-le';
 import type { WeightEntry } from '../types';
+import {
+  BleClient,
+  type DiscoveredBleDevice,
+  ensureNativeBleReady,
+  formatNativeBleError,
+  isNativeBluetoothPlatform,
+  normalizeBleUuid,
+} from './nativeBluetooth';
 
 export interface ScaleReading {
   weightKg: number;
@@ -63,6 +72,10 @@ export function isBluetoothAllowedByPolicy(): boolean {
 
 export function isWebBluetoothSupported(): boolean {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+}
+
+export function isBluetoothSupported(): boolean {
+  return isNativeBluetoothPlatform() || isWebBluetoothSupported();
 }
 
 function detectSource(deviceName: string): ScaleReading['source'] {
@@ -343,6 +356,20 @@ const SCALE_FILTERS: Array<{ services?: Array<number | string>; namePrefix?: str
   ...SCALE_SERVICE_FILTERS,
   ...SCALE_NAME_PREFIXES.map((namePrefix) => ({ namePrefix })),
 ];
+
+const SCALE_SERVICE_UUID_STRINGS = new Set([
+  normalizeBleUuid(WEIGHT_SCALE_SERVICE),
+  normalizeBleUuid(BODY_COMPOSITION_SERVICE),
+  ...RENPHO_SERVICES.map((u) => normalizeBleUuid(u)),
+]);
+
+export function isLikelyScaleScanResult(result: ScanResult): boolean {
+  const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
+  if (uuids.some((u) => SCALE_SERVICE_UUID_STRINGS.has(u))) return true;
+  const name = (result.device?.name || result.localName || '').toLowerCase();
+  if (!name) return false;
+  return SCALE_NAME_PREFIXES.some((prefix) => name.includes(prefix.toLowerCase()));
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -720,6 +747,200 @@ export async function connectBluetoothScale(
       message: isCancelled
         ? 'Aucune balance sélectionnée. Allumez la balance puis réessayez.'
         : `Erreur Bluetooth : ${message}`,
+    });
+    return null;
+  }
+}
+
+export async function connectNativeBluetoothScale(
+  target: DiscoveredBleDevice,
+  onReading: (reading: ScaleReading) => void,
+  onStatus: (status: BluetoothStatus) => void
+): Promise<BluetoothConnectionHandle | null> {
+  const deviceId = target.deviceId;
+  const deviceName = target.name || 'Balance Bluetooth';
+  let manualDisconnect = false;
+  let connectingInProgress = true;
+
+  const parseScaleValue = (uuidLower: string, value: DataView): ScaleReading | null => {
+    if (uuidLower.includes('2a9d')) return parseWeightMeasurement2A9D(value, deviceName);
+    if (uuidLower.includes('2a9c')) return parseBodyComposition2A9C(value, deviceName);
+    return (
+      parseWeightMeasurement2A9D(value, deviceName) ||
+      parseBodyComposition2A9C(value, deviceName) ||
+      parseVendorScaleFrame(value, deviceName)
+    );
+  };
+
+  try {
+    await ensureNativeBleReady();
+
+    let services = [] as Awaited<ReturnType<typeof BleClient.getServices>>;
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        onStatus({
+          supported: true,
+          state: 'connected',
+          deviceName,
+          message:
+            attempt === 1
+              ? `Connexion à ${deviceName}…`
+              : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
+        });
+
+        await BleClient.connect(
+          deviceId,
+          () => {
+            if (manualDisconnect || connectingInProgress) return;
+            onStatus({
+              supported: true,
+              state: 'idle',
+              deviceName,
+              message: `${deviceName} s’est mise en veille. Montez sur la balance pour la réveiller puis appuyez sur « Connecter (BLE) ».`,
+            });
+          },
+          { timeout: 10_000 }
+        );
+
+        await sleep(350);
+        services = await BleClient.getServices(deviceId);
+        break;
+      } catch (err) {
+        try {
+          await BleClient.disconnect(deviceId);
+        } catch {
+          // ignore
+        }
+        if (attempt < maxAttempts && isRetryableGattError(err)) {
+          await sleep(600);
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    let subscribedCount = 0;
+    let receivedValidReading = false;
+    let unrecognizedPacketCount = 0;
+    const writeTargets: Array<{ service: string; characteristic: string; withResponse: boolean }> = [];
+
+    for (const service of services) {
+      if (isIgnoredService(service.uuid)) continue;
+      for (const char of service.characteristics) {
+        const uuidLower = char.uuid.toLowerCase();
+        if (isIgnoredChar(uuidLower)) continue;
+
+        const isNotify = char.properties.notify || char.properties.indicate;
+        const isWritable = char.properties.write || char.properties.writeWithoutResponse;
+
+        if (
+          isWritable &&
+          (uuidLower.includes('fff2') ||
+            uuidLower.includes('ffe2') ||
+            uuidLower.includes('ffb1') ||
+            uuidLower.includes('f002'))
+        ) {
+          writeTargets.push({
+            service: service.uuid,
+            characteristic: char.uuid,
+            withResponse: !char.properties.writeWithoutResponse && char.properties.write,
+          });
+        }
+
+        if (isNotify) {
+          try {
+            await BleClient.startNotifications(deviceId, service.uuid, char.uuid, (value) => {
+              if (!value || value.byteLength === 0) return;
+              const reading = parseScaleValue(uuidLower, value);
+              if (reading) {
+                receivedValidReading = true;
+                onReading(reading);
+              } else {
+                unrecognizedPacketCount++;
+                if (unrecognizedPacketCount >= 3 && !receivedValidReading) {
+                  onStatus({
+                    supported: true,
+                    state: 'reading',
+                    deviceName,
+                    message: `Connectée à ${deviceName} : des données sont reçues, mais le format propriétaire de ce modèle n’est pas encore reconnu. Utilisez l’import CSV pour récupérer vos pesées.`,
+                  });
+                }
+              }
+            });
+            subscribedCount++;
+          } catch {
+            // ignore characteristic refusing notifications
+          }
+        } else if (char.properties.read && (uuidLower.includes('2a9d') || uuidLower.includes('2a9c'))) {
+          try {
+            const val = await BleClient.read(deviceId, service.uuid, char.uuid);
+            const reading = parseScaleValue(uuidLower, val);
+            if (reading) {
+              receivedValidReading = true;
+              onReading(reading);
+            }
+          } catch {
+            // ignore read-denied characteristic
+          }
+        }
+      }
+    }
+
+    // Wake / unit-sync handshake for QN-Scale / Renpho (kg mode)
+    const qnInitCmd = new DataView(
+      new Uint8Array([0x13, 0x09, 0x15, 0x01, 0x10, 0x00, 0x00, 0x00, 0x42]).buffer
+    );
+    for (const targetChar of writeTargets) {
+      if (targetChar.characteristic.toLowerCase().includes('fff2')) {
+        try {
+          if (targetChar.withResponse) {
+            await BleClient.write(deviceId, targetChar.service, targetChar.characteristic, qnInitCmd);
+          } else {
+            await BleClient.writeWithoutResponse(
+              deviceId,
+              targetChar.service,
+              targetChar.characteristic,
+              qnInitCmd
+            );
+          }
+        } catch {
+          // ignore unsupported handshake
+        }
+      }
+    }
+
+    connectingInProgress = false;
+
+    onStatus({
+      supported: true,
+      state: 'reading',
+      deviceName,
+      message:
+        subscribedCount > 0
+          ? `Connectée à ${deviceName}. Montez sur la balance et attendez l’affichage du poids.`
+          : `Connectée à ${deviceName}, mais aucun flux de poids compatible n’a été trouvé (essayez l’import CSV).`,
+    });
+
+    return {
+      deviceName,
+      disconnect: () => {
+        manualDisconnect = true;
+        void BleClient.disconnect(deviceId).catch(() => undefined);
+      },
+    };
+  } catch (err) {
+    connectingInProgress = false;
+    try {
+      await BleClient.disconnect(deviceId);
+    } catch {
+      // ignore
+    }
+    onStatus({
+      supported: true,
+      state: 'error',
+      message: formatNativeBleError(err),
     });
     return null;
   }

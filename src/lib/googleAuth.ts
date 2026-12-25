@@ -1,9 +1,15 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -11,8 +17,23 @@ import firebaseConfig from '../../firebase-applet-config.json';
 // Single least-privilege scope: access ONLY files created/used by Kinetik in Google Drive
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
+export interface GoogleDriveUser {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
+
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+
+let auth: Auth;
+try {
+  auth = Capacitor.isNativePlatform()
+    ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
+    : getAuth(app);
+} catch {
+  auth = getAuth(app);
+}
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -20,39 +41,165 @@ for (const scope of SCOPES) {
 }
 provider.setCustomParameters({ prompt: 'select_account' });
 
-// In-memory access token cache (never persisted in localStorage or sessionStorage)
+// In-memory access token & native user cache (never persisted in localStorage or sessionStorage)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedNativeUser: GoogleDriveUser | null = null;
+let nativeInitPromise: Promise<void> | null = null;
+
+function toDriveUser(user: User): GoogleDriveUser {
+  return {
+    uid: user.uid,
+    displayName: user.displayName,
+    email: user.email,
+    photoURL: user.photoURL,
+  };
+}
+
+async function ensureNativeGoogleAuthReady(): Promise<void> {
+  if (!nativeInitPromise) {
+    const webClientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+    if (!webClientId) {
+      throw new Error(
+        `Identifiant OAuth Web manquant dans la configuration Firebase (${firebaseConfig.projectId}).`
+      );
+    }
+    nativeInitPromise = SocialLogin.initialize({
+      google: {
+        webClientId,
+        mode: 'online',
+      },
+    }).catch((err) => {
+      nativeInitPromise = null;
+      throw err;
+    });
+  }
+  await nativeInitPromise;
+}
+
+function formatNativeGoogleError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('cancel') || lower.includes('dismiss')) {
+    return new Error('Connexion Google annulée.');
+  }
+  if (
+    lower.includes('10') &&
+    (lower.includes('developer') || lower.includes('apiexception') || lower.includes('status'))
+  ) {
+    return new Error(
+      `Configuration Android OAuth incomplète pour com.kinetik.app (projet ${firebaseConfig.projectId}). Ajoutez l'empreinte SHA-1 de l'APK dans Google Cloud / Firebase Console (ID client OAuth Android).`
+    );
+  }
+  if (lower.includes('developer_error') || lower.includes('cannot find a matching credential')) {
+    return new Error(
+      `Aucun compte Google compatible ou empreinte SHA-1 non enregistrée pour com.kinetik.app (projet ${firebaseConfig.projectId}).`
+    );
+  }
+  if (lower.includes('modifiedmainactivity')) {
+    return new Error(
+      'MainActivity Android doit être reconstruite avec la dernière version du workflow GitHub pour autoriser Google Drive.'
+    );
+  }
+  return new Error(
+    raw ? `Connexion Google impossible : ${raw}` : 'Impossible de se connecter à Google Drive.'
+  );
+}
 
 export function initGoogleAuth(
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthSignedOut?: (user: User | null) => void
+  onAuthSuccess?: (user: GoogleDriveUser, token: string) => void,
+  onAuthSignedOut?: (user: GoogleDriveUser | null) => void
 ) {
   return onAuthStateChanged(auth, (user) => {
     if (user) {
       if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
+        onAuthSuccess?.(toDriveUser(user), cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
-        onAuthSignedOut?.(user);
+        onAuthSignedOut?.(toDriveUser(user));
       }
-    } else {
+    } else if (cachedNativeUser && cachedAccessToken) {
+      onAuthSuccess?.(cachedNativeUser, cachedAccessToken);
+    } else if (!isSigningIn) {
       cachedAccessToken = null;
+      cachedNativeUser = null;
       onAuthSignedOut?.(null);
     }
   });
 }
 
-export async function signInWithGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; accessToken: string }> {
+  await ensureNativeGoogleAuthReady();
+
+  let loginResult;
+  try {
+    loginResult = await SocialLogin.login({
+      provider: 'google',
+      options: {
+        scopes: SCOPES,
+        style: 'standard',
+        filterByAuthorizedAccounts: false,
+        forceRefreshToken: true,
+      },
+    });
+  } catch (err) {
+    throw formatNativeGoogleError(err);
+  }
+
+  if (loginResult.result.responseType !== 'online') {
+    throw new Error("Réponse OAuth inattendue lors de la connexion Google Drive.");
+  }
+
+  const accessToken = loginResult.result.accessToken?.token;
+  if (!accessToken) {
+    throw new Error(
+      "Impossible d'obtenir l'autorisation Google Drive. Vérifiez que votre compte est autorisé et réessayez."
+    );
+  }
+
+  const profile = loginResult.result.profile;
+  const fallbackUser: GoogleDriveUser = {
+    uid: profile.id || profile.email || 'google-user',
+    displayName:
+      profile.name || [profile.givenName, profile.familyName].filter(Boolean).join(' ') || null,
+    email: profile.email || null,
+    photoURL: profile.imageUrl || null,
+  };
+
+  let resolvedUser = fallbackUser;
+  if (loginResult.result.idToken) {
+    try {
+      const cred = GoogleAuthProvider.credential(loginResult.result.idToken, accessToken);
+      const fbRes = await signInWithCredential(auth, cred);
+      resolvedUser = toDriveUser(fbRes.user);
+    } catch {
+      // Keep native profile + valid Drive OAuth accessToken even if Firebase Auth rejects WebView origin
+    }
+  }
+
+  cachedNativeUser = resolvedUser;
+  cachedAccessToken = accessToken;
+  return { user: resolvedUser, accessToken };
+}
+
+export async function signInWithGoogleDrive(): Promise<{
+  user: GoogleDriveUser;
+  accessToken: string;
+}> {
   isSigningIn = true;
   try {
+    if (Capacitor.isNativePlatform()) {
+      return await signInNativeGoogleDrive();
+    }
+
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error("Impossible d'obtenir l'autorisation Google Drive.");
     }
     cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    return { user: toDriveUser(result.user), accessToken: cachedAccessToken };
   } catch (err) {
     const code = (err as { code?: string })?.code;
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -69,6 +216,11 @@ export async function signInWithGoogleDrive(): Promise<{ user: User; accessToken
     if (code === 'auth/popup-closed-by-user') {
       throw new Error('Connexion Google annulée.');
     }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        `La connexion Google n'est pas activée dans Firebase Authentication (projet ${firebaseConfig.projectId}).`
+      );
+    }
     throw err;
   } finally {
     isSigningIn = false;
@@ -83,11 +235,24 @@ export function clearGoogleAccessToken(): void {
   cachedAccessToken = null;
 }
 
-export function getCurrentGoogleUser(): User | null {
-  return auth.currentUser;
+export function getCurrentGoogleUser(): GoogleDriveUser | null {
+  return auth.currentUser ? toDriveUser(auth.currentUser) : cachedNativeUser;
 }
 
 export async function signOutGoogleDrive(): Promise<void> {
-  await auth.signOut();
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureNativeGoogleAuthReady();
+      await SocialLogin.logout({ provider: 'google' });
+    } catch {
+      // ignore native logout error
+    }
+  }
+  try {
+    await auth.signOut();
+  } catch {
+    // ignore if not signed in to Firebase
+  }
   cachedAccessToken = null;
+  cachedNativeUser = null;
 }

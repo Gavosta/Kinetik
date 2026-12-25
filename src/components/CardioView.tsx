@@ -33,13 +33,20 @@ import {
   ENDURANCE_ZONES,
   computeEnduranceZone,
   connectCardioMachineBluetooth,
+  connectNativeCardioMachine,
   getLastCardioMachineName,
+  isLikelyCardioScanResult,
   tryReconnectCardioMachineBluetooth,
 } from '../lib/bluetoothCardio';
 import {
   isBluetoothAllowedByPolicy,
-  isWebBluetoothSupported,
+  isBluetoothSupported,
 } from '../lib/bluetoothScale';
+import {
+  type DiscoveredBleDevice,
+  isNativeBluetoothPlatform,
+} from '../lib/nativeBluetooth';
+import { NativeBlePickerModal } from './NativeBlePickerModal';
 import {
   formatDateShort,
   formatDuration,
@@ -139,14 +146,16 @@ export function CardioView({
 
   // Bluetooth fitness machine state
   const [btStatus, setBtStatus] = useState<CardioBluetoothStatus>(() => {
-    const supported = isWebBluetoothSupported();
-    const allowed = isBluetoothAllowedByPolicy();
+    const supported = isBluetoothSupported();
+    const isNative = isNativeBluetoothPlatform();
+    const allowed = isNative || isBluetoothAllowedByPolicy();
     return {
       supported,
       blockedByPolicy: supported && !allowed,
       state: 'idle',
     };
   });
+  const [blePickerOpen, setBlePickerOpen] = useState(false);
   const [liveMachine, setLiveMachine] = useState<CardioMachineReading | null>(null);
   const [lastSavedMachineName] = useState<string | null>(() => getLastCardioMachineName());
 
@@ -350,6 +359,21 @@ export function CardioView({
     hasReceivedReadingRef.current = false;
   };
 
+  const handleSelectNativeMachine = async (device: DiscoveredBleDevice) => {
+    setBlePickerOpen(false);
+    btHandleRef.current = null;
+    resetSampleAccumulators();
+    setSessionDateIso(new Date().toISOString());
+
+    const handle = await connectNativeCardioMachine(device, handleReading, (status) => {
+      if (status.state === 'idle' || status.state === 'error') {
+        btHandleRef.current = null;
+      }
+      setBtStatus(status);
+    });
+    btHandleRef.current = handle;
+  };
+
   const handleConnectMachine = async () => {
     if (btHandleRef.current && isBtConnected) {
       btHandleRef.current.disconnect();
@@ -358,10 +382,15 @@ export function CardioView({
       setLiveMachine(null);
       resetSampleAccumulators();
       setBtStatus({
-        supported: isWebBluetoothSupported(),
+        supported: isBluetoothSupported(),
         state: 'idle',
         message: 'Machine cardio déconnectée.',
       });
+      return;
+    }
+
+    if (isNativeBluetoothPlatform()) {
+      setBlePickerOpen(true);
       return;
     }
 
@@ -621,8 +650,10 @@ export function CardioView({
                     : btStatus.supported
                     ? lastSavedMachineName
                       ? `Dernière machine : ${lastSavedMachineName}. L’application maintient la synchronisation active avec reconnexion automatique pendant toute votre séance.`
+                      : isNativeBluetoothPlatform()
+                      ? 'Détecte directement vos machines d’entraînement compatibles Bluetooth (FTMS, vélo stationnaire, tapis roulant, rameur, elliptique et capteur cardiaque) sans passer par le navigateur.'
                       : 'Détecte uniquement les machines d’entraînement compatibles Bluetooth (FTMS, vélo stationnaire, tapis roulant, rameur, elliptique et capteur cardiaque) et reste synchronisée en direct.'
-                    : 'Web Bluetooth n’est pas disponible sur ce navigateur. Utilisez Chrome/Edge en HTTPS ou l’APK Android.')}
+                    : 'Bluetooth non disponible sur ce navigateur. Utilisez l’APK Android ou Chrome/Edge en HTTPS.')}
               </p>
             </div>
           </div>
@@ -1232,6 +1263,16 @@ export function CardioView({
         onUpdate={onUpdatePedometer}
         onDelete={onDeletePedometer}
         onDeleteMany={onDeletePedometers}
+      />
+
+      <NativeBlePickerModal
+        isOpen={blePickerOpen}
+        title="Connecter une machine cardio"
+        subtitle="Connexion Bluetooth directe depuis l’application"
+        emptyHint="Allumez la console de votre machine (tapis, vélo, rameur, elliptique) ou capteur cardiaque puis appuyez sur Actualiser. Activez « Afficher tous les appareils Bluetooth » si votre modèle utilise un nom personnalisé."
+        matchDevice={isLikelyCardioScanResult}
+        onSelect={(device) => void handleSelectNativeMachine(device)}
+        onClose={() => setBlePickerOpen(false)}
       />
     </div>
   );

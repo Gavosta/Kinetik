@@ -12,6 +12,9 @@
     "release": "node scripts/release.mjs"
   },
   "dependencies": {
+    "@capacitor-community/bluetooth-le": "7.3.2",
+    "@capacitor/core": "7",
+    "@capgo/capacitor-social-login": "7.20.0",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",

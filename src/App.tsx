@@ -75,6 +75,7 @@ import {
   initGoogleAuth,
   signInWithGoogleDrive,
   signOutGoogleDrive,
+  type GoogleDriveUser,
 } from './lib/googleAuth';
 import {
   buildSyncPayload,
@@ -147,7 +148,7 @@ export default function App() {
 
   // Google Drive-only sync state (access token kept strictly in memory)
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleUser, setGoogleUser] = useState<GoogleDriveUser | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [driveSigningIn, setDriveSigningIn] = useState(false);
   const [driveBusy, setDriveBusy] = useState(false);

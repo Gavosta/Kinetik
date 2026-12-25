@@ -25,10 +25,17 @@ import {
   type BluetoothStatus,
   type ScaleReading,
   connectBluetoothScale,
+  connectNativeBluetoothScale,
   isBluetoothAllowedByPolicy,
-  isWebBluetoothSupported,
+  isBluetoothSupported,
+  isLikelyScaleScanResult,
   parseScaleCsv,
 } from '../lib/bluetoothScale';
+import {
+  type DiscoveredBleDevice,
+  isNativeBluetoothPlatform,
+} from '../lib/nativeBluetooth';
+import { NativeBlePickerModal } from './NativeBlePickerModal';
 import {
   bmiLabel,
   calcBmi,
@@ -69,14 +76,16 @@ export function ScaleView({
   onUpdateProfile,
 }: ScaleViewProps) {
   const [btStatus, setBtStatus] = useState<BluetoothStatus>(() => {
-    const supported = isWebBluetoothSupported();
-    const allowed = isBluetoothAllowedByPolicy();
+    const supported = isBluetoothSupported();
+    const isNative = isNativeBluetoothPlatform();
+    const allowed = isNative || isBluetoothAllowedByPolicy();
     return {
       supported,
       blockedByPolicy: supported && !allowed,
       state: 'idle',
     };
   });
+  const [blePickerOpen, setBlePickerOpen] = useState(false);
   const [liveReading, setLiveReading] = useState<ScaleReading | null>(null);
   const btHandleRef = useRef<BluetoothConnectionHandle | null>(null);
   const lastAutoSaveRef = useRef<{
@@ -148,72 +157,89 @@ export function ScaleView({
   const totalDelta = latest && first ? latest.weightKg - first.weightKg : 0;
   const targetDelta = latest ? latest.weightKg - profile.targetWeightKg : 0;
 
+  const handleScaleReading = (reading: ScaleReading) => {
+    setLiveReading(reading);
+    const now = Date.now();
+    const prev = lastAutoSaveRef.current;
+
+    if (!reading.stabilized) {
+      if (prev) prev.lastPacketAt = now;
+      return;
+    }
+
+    const isDifferentPerson =
+      prev !== null && Math.abs(reading.weightKg - prev.weightKg) > 5;
+    const stillOnScale = prev !== null && now - prev.lastPacketAt < 15_000;
+    const sameRecentWeight =
+      prev !== null &&
+      now - prev.savedAt < 60_000 &&
+      Math.abs(reading.weightKg - prev.weightKg) <= 0.5;
+
+    if (prev && !isDifferentPerson && (stillOnScale || sameRecentWeight)) {
+      prev.lastPacketAt = now;
+      return;
+    }
+
+    lastAutoSaveRef.current = {
+      weightKg: reading.weightKg,
+      savedAt: now,
+      lastPacketAt: now,
+    };
+
+    onAddWeight({
+      id: generateId('wt'),
+      date: new Date().toISOString(),
+      weightKg: reading.weightKg,
+      bodyFatPct: reading.bodyFatPct,
+      muscleMassKg: reading.muscleMassKg,
+      waterPct: reading.waterPct,
+      bmrKcal: reading.bmrKcal,
+      boneMassKg: reading.boneMassKg,
+      source: reading.source,
+      deviceName: reading.deviceName,
+    });
+    setBtStatus((prevStatus) => ({
+      ...prevStatus,
+      state: 'connected',
+      message: `Pesée enregistrée depuis ${reading.deviceName} : ${formatWeight(reading.weightKg, profile.unit)}`,
+    }));
+  };
+
+  const handleScaleStatus = (status: BluetoothStatus) => {
+    if (status.state === 'idle' || status.state === 'error') {
+      btHandleRef.current = null;
+    }
+    setBtStatus(status);
+  };
+
+  const handleSelectNativeScale = async (device: DiscoveredBleDevice) => {
+    setBlePickerOpen(false);
+    btHandleRef.current = null;
+    const handle = await connectNativeBluetoothScale(
+      device,
+      handleScaleReading,
+      handleScaleStatus
+    );
+    btHandleRef.current = handle;
+  };
+
   const handleConnect = async () => {
     const activelyConnected = btStatus.state === 'connected' || btStatus.state === 'reading';
     if (btHandleRef.current && activelyConnected) {
       btHandleRef.current.disconnect();
       btHandleRef.current = null;
       setLiveReading(null);
-      setBtStatus({ supported: isWebBluetoothSupported(), state: 'idle', message: 'Balance déconnectée.' });
+      setBtStatus({ supported: isBluetoothSupported(), state: 'idle', message: 'Balance déconnectée.' });
       return;
     }
+
+    if (isNativeBluetoothPlatform()) {
+      setBlePickerOpen(true);
+      return;
+    }
+
     btHandleRef.current = null;
-
-    const handle = await connectBluetoothScale(
-      (reading) => {
-        setLiveReading(reading);
-        const now = Date.now();
-        const prev = lastAutoSaveRef.current;
-
-        if (!reading.stabilized) {
-          if (prev) prev.lastPacketAt = now;
-          return;
-        }
-
-        const isDifferentPerson =
-          prev !== null && Math.abs(reading.weightKg - prev.weightKg) > 5;
-        const stillOnScale = prev !== null && now - prev.lastPacketAt < 15_000;
-        const sameRecentWeight =
-          prev !== null &&
-          now - prev.savedAt < 60_000 &&
-          Math.abs(reading.weightKg - prev.weightKg) <= 0.5;
-
-        if (prev && !isDifferentPerson && (stillOnScale || sameRecentWeight)) {
-          prev.lastPacketAt = now;
-          return;
-        }
-
-        lastAutoSaveRef.current = {
-          weightKg: reading.weightKg,
-          savedAt: now,
-          lastPacketAt: now,
-        };
-
-        onAddWeight({
-          id: generateId('wt'),
-          date: new Date().toISOString(),
-          weightKg: reading.weightKg,
-          bodyFatPct: reading.bodyFatPct,
-          muscleMassKg: reading.muscleMassKg,
-          waterPct: reading.waterPct,
-          bmrKcal: reading.bmrKcal,
-          boneMassKg: reading.boneMassKg,
-          source: reading.source,
-          deviceName: reading.deviceName,
-        });
-        setBtStatus((prevStatus) => ({
-          ...prevStatus,
-          state: 'connected',
-          message: `Pesée enregistrée depuis ${reading.deviceName} : ${formatWeight(reading.weightKg, profile.unit)}`,
-        }));
-      },
-      (status) => {
-        if (status.state === 'idle' || status.state === 'error') {
-          btHandleRef.current = null;
-        }
-        setBtStatus(status);
-      }
-    );
+    const handle = await connectBluetoothScale(handleScaleReading, handleScaleStatus);
     btHandleRef.current = handle;
   };
 
@@ -485,8 +511,10 @@ export function ScaleView({
                   (btStatus.blockedByPolicy
                     ? 'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans un onglet Chrome (ou utilisez l’app installée / APK Android) pour connecter votre balance, ou importez un fichier CSV.'
                     : btStatus.supported
-                    ? 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis lancez la détection directe via Web Bluetooth.'
-                    : 'Web Bluetooth n’est pas actif sur ce navigateur (ex. Safari iOS ou fenêtre intégrée). Utilisez Chrome Android/Desktop en HTTPS, ou importez directement votre export CSV Renpho / Weight Watchers.')}
+                    ? isNativeBluetoothPlatform()
+                      ? 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis appuyez sur « Connecter (BLE) » pour l’appairer directement depuis l’application.'
+                      : 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis lancez la détection directe via Web Bluetooth.'
+                    : 'Bluetooth non disponible sur ce navigateur (ex. Safari iOS ou fenêtre intégrée). Utilisez l’APK Android, Chrome en HTTPS, ou importez directement votre export CSV Renpho / Weight Watchers.')}
               </p>
             </div>
           </div>
@@ -1026,6 +1054,16 @@ export function ScaleView({
           </table>
         )}
       </div>
+
+      <NativeBlePickerModal
+        isOpen={blePickerOpen}
+        title="Appairer une balance Bluetooth"
+        subtitle="Connexion directe depuis l’application mobile"
+        emptyHint="Montez sur la balance (ou appuyez dessus pour la réveiller), vérifiez que le Bluetooth est activé puis appuyez sur Actualiser. Vous pouvez aussi activer « Afficher tous les appareils Bluetooth » ci-dessous."
+        matchDevice={isLikelyScaleScanResult}
+        onSelect={(device) => void handleSelectNativeScale(device)}
+        onClose={() => setBlePickerOpen(false)}
+      />
     </div>
   );
 }

@@ -1,8 +1,17 @@
+import type { ScanResult } from '@capacitor-community/bluetooth-le';
 import type { CardioActivity } from '../types';
 import {
   isBluetoothAllowedByPolicy,
   isWebBluetoothSupported,
 } from './bluetoothScale';
+import {
+  BleClient,
+  type DiscoveredBleDevice,
+  ensureNativeBleReady,
+  formatNativeBleError,
+  isNativeBluetoothPlatform,
+  normalizeBleUuid,
+} from './nativeBluetooth';
 
 export type FitnessMachineKind =
   | 'treadmill'
@@ -230,6 +239,19 @@ const CARDIO_FILTERS: Array<{ services?: Array<number | string>; namePrefix?: st
 ];
 
 const LAST_MACHINE_STORAGE_KEY = 'kinetik_last_cardio_machine_name';
+const LAST_MACHINE_ID_STORAGE_KEY = 'kinetik_last_cardio_machine_id';
+
+const CARDIO_SERVICE_UUID_STRINGS = new Set(
+  CARDIO_OPTIONAL_SERVICES.map((u) => normalizeBleUuid(u))
+);
+
+export function isLikelyCardioScanResult(result: ScanResult): boolean {
+  const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
+  if (uuids.some((u) => CARDIO_SERVICE_UUID_STRINGS.has(u))) return true;
+  const name = (result.device?.name || result.localName || '').toLowerCase();
+  if (!name) return false;
+  return CARDIO_NAME_PREFIXES.some((prefix) => name.includes(prefix.toLowerCase()));
+}
 
 export function getLastCardioMachineName(): string | null {
   try {
@@ -239,9 +261,20 @@ export function getLastCardioMachineName(): string | null {
   }
 }
 
-function saveLastCardioMachineName(name: string): void {
+export function getLastCardioMachineId(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_MACHINE_ID_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastCardioMachineName(name: string, deviceId?: string): void {
   try {
     window.localStorage.setItem(LAST_MACHINE_STORAGE_KEY, name);
+    if (deviceId) {
+      window.localStorage.setItem(LAST_MACHINE_ID_STORAGE_KEY, deviceId);
+    }
   } catch {
     // ignore storage errors
   }
@@ -1122,11 +1155,249 @@ export async function connectCardioMachineBluetooth(
   }
 }
 
+function parseCardioCharacteristicValue(
+  uuidLower: string,
+  value: DataView,
+  deviceName: string
+): CardioMachineReading | null {
+  if (uuidLower.includes('2acd')) return parseTreadmillData(value, deviceName);
+  if (uuidLower.includes('2ad2')) return parseIndoorBikeData(value, deviceName);
+  if (uuidLower.includes('2ace')) return parseCrossTrainerData(value, deviceName);
+  if (uuidLower.includes('2ad1')) return parseRowerData(value, deviceName);
+  if (uuidLower.includes('2acf')) return parseStepperData(value, deviceName, false);
+  if (uuidLower.includes('2ad0')) return parseStepperData(value, deviceName, true);
+  if (uuidLower.includes('2a37')) return parseHeartRate2A37(value, deviceName);
+  if (uuidLower.includes('2a53')) return parseRsc2A53(value, deviceName);
+  if (uuidLower.includes('2a63')) return parseCyclingPower2A63(value, deviceName);
+  return null;
+}
+
+export async function connectNativeCardioMachine(
+  target: Pick<DiscoveredBleDevice, 'deviceId' | 'name'>,
+  onReading: (reading: CardioMachineReading) => void,
+  onStatus: (status: CardioBluetoothStatus) => void,
+  options?: { silentFail?: boolean }
+): Promise<CardioBluetoothHandle | null> {
+  const deviceId = target.deviceId;
+  const deviceName = target.name || 'Machine cardio';
+  let manualDisconnect = false;
+  let connectingInProgress = true;
+  let reconnectTimer: number | null = null;
+  let reconnectAttempt = 0;
+  let activeMachineLabel = MACHINE_KIND_META[guessKindFromName(deviceName)].label;
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const connectAndSubscribe = async (isReconnect: boolean): Promise<boolean> => {
+    if (manualDisconnect) return false;
+    connectingInProgress = true;
+
+    let services = [] as Awaited<ReturnType<typeof BleClient.getServices>>;
+    const maxAttempts = isReconnect || options?.silentFail ? 1 : 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (manualDisconnect) {
+        connectingInProgress = false;
+        return false;
+      }
+      try {
+        if (!options?.silentFail || isReconnect) {
+          onStatus({
+            supported: true,
+            state: isReconnect ? 'reconnecting' : 'connected',
+            deviceName,
+            machineLabel: activeMachineLabel,
+            reconnectAttempt: isReconnect ? reconnectAttempt : undefined,
+            message: isReconnect
+              ? `Connexion interrompue — reconnexion auto à ${deviceName} (#${reconnectAttempt})…`
+              : attempt === 1
+              ? `Connexion à ${deviceName}…`
+              : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
+          });
+        }
+
+        await BleClient.connect(
+          deviceId,
+          () => {
+            if (manualDisconnect || connectingInProgress) return;
+            scheduleReconnect();
+          },
+          { timeout: options?.silentFail ? 4_000 : 10_000 }
+        );
+
+        await sleep(350);
+        services = await BleClient.getServices(deviceId);
+        break;
+      } catch (err) {
+        try {
+          await BleClient.disconnect(deviceId);
+        } catch {
+          // ignore
+        }
+        if (!isReconnect && attempt < maxAttempts && isDisconnectErr(err)) {
+          await sleep(600);
+          continue;
+        }
+        connectingInProgress = false;
+        throw err;
+      }
+    }
+
+    let subscribed = 0;
+    let detectedKind: FitnessMachineKind = guessKindFromName(deviceName);
+
+    for (const svc of services) {
+      if (manualDisconnect) break;
+      const svcLower = svc.uuid.toLowerCase();
+      if (
+        svcLower.startsWith('00001800') ||
+        svcLower.startsWith('00001801') ||
+        svcLower.startsWith('0000180a') ||
+        svcLower.startsWith('0000180f')
+      ) {
+        continue;
+      }
+
+      for (const char of svc.characteristics) {
+        const uuid = char.uuid.toLowerCase();
+        if (!(char.properties.notify || char.properties.indicate)) continue;
+
+        const isCardioChar =
+          uuid.includes('2acd') ||
+          uuid.includes('2ad2') ||
+          uuid.includes('2ace') ||
+          uuid.includes('2ad1') ||
+          uuid.includes('2acf') ||
+          uuid.includes('2ad0') ||
+          uuid.includes('2a37') ||
+          uuid.includes('2a53') ||
+          uuid.includes('2a63') ||
+          uuid.includes('2a5b');
+
+        if (!isCardioChar) continue;
+
+        if (uuid.includes('2acd')) detectedKind = 'treadmill';
+        else if (uuid.includes('2ad2') || uuid.includes('2a63') || uuid.includes('2a5b'))
+          detectedKind = 'bike';
+        else if (uuid.includes('2ace')) detectedKind = 'elliptical';
+        else if (uuid.includes('2ad1')) detectedKind = 'rower';
+        else if (uuid.includes('2acf') || uuid.includes('2ad0')) detectedKind = 'stepper';
+        else if (uuid.includes('2a37') && detectedKind === 'generic') detectedKind = 'heart-rate';
+
+        try {
+          await BleClient.startNotifications(deviceId, svc.uuid, char.uuid, (value) => {
+            if (!value || value.byteLength === 0) return;
+            const reading = parseCardioCharacteristicValue(uuid, value, deviceName);
+            if (reading) onReading(reading);
+          });
+          subscribed++;
+        } catch {
+          // ignore characteristic refusing notifications
+        }
+      }
+    }
+
+    connectingInProgress = false;
+    reconnectAttempt = 0;
+    activeMachineLabel = MACHINE_KIND_META[detectedKind].label;
+    saveLastCardioMachineName(deviceName, deviceId);
+
+    onStatus({
+      supported: true,
+      state: 'reading',
+      deviceName,
+      machineLabel: activeMachineLabel,
+      lastSyncAt: Date.now(),
+      message:
+        subscribed > 0
+          ? `Synchronisée en direct avec ${deviceName} (${activeMachineLabel}).`
+          : `Connectée à ${deviceName}, mais aucun flux cardio compatible (FTMS / RSC / FC) n’a été détecté.`,
+    });
+
+    return subscribed > 0;
+  };
+
+  const scheduleReconnect = () => {
+    if (manualDisconnect || connectingInProgress) return;
+    clearReconnectTimer();
+    reconnectAttempt += 1;
+    const delayMs = Math.min(10000, 1000 * Math.pow(1.6, Math.min(reconnectAttempt - 1, 4)));
+
+    onStatus({
+      supported: true,
+      state: 'reconnecting',
+      deviceName,
+      machineLabel: activeMachineLabel,
+      reconnectAttempt,
+      message: `Signal perdu — reconnexion automatique à ${deviceName} dans ${Math.round(delayMs / 1000)} s…`,
+    });
+
+    reconnectTimer = window.setTimeout(async () => {
+      if (manualDisconnect) return;
+      try {
+        await connectAndSubscribe(true);
+      } catch {
+        scheduleReconnect();
+      }
+    }, delayMs);
+  };
+
+  try {
+    await ensureNativeBleReady();
+    await connectAndSubscribe(false);
+    return {
+      deviceName,
+      disconnect: () => {
+        manualDisconnect = true;
+        clearReconnectTimer();
+        void BleClient.disconnect(deviceId).catch(() => undefined);
+      },
+    };
+  } catch (err) {
+    connectingInProgress = false;
+    clearReconnectTimer();
+    try {
+      await BleClient.disconnect(deviceId);
+    } catch {
+      // ignore
+    }
+    if (!options?.silentFail) {
+      onStatus({
+        supported: true,
+        state: 'error',
+        message: formatNativeBleError(err),
+      });
+    }
+    return null;
+  }
+}
+
 /** Attempts silent reconnect to the previously authorized cardio machine (Chrome / Android APK). */
 export async function tryReconnectCardioMachineBluetooth(
   onReading: (reading: CardioMachineReading) => void,
   onStatus: (status: CardioBluetoothStatus) => void
 ): Promise<CardioBluetoothHandle | null> {
+  if (isNativeBluetoothPlatform()) {
+    const lastId = getLastCardioMachineId();
+    const lastName = getLastCardioMachineName();
+    if (!lastId) return null;
+    try {
+      return await connectNativeCardioMachine(
+        { deviceId: lastId, name: lastName || 'Machine cardio' },
+        onReading,
+        onStatus,
+        { silentFail: true }
+      );
+    } catch {
+      return null;
+    }
+  }
+
   if (!isWebBluetoothSupported() || !isBluetoothAllowedByPolicy()) return null;
   const bt = (navigator as BtNav).bluetooth;
   if (!bt.getDevices) return null;

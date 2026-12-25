@@ -12,14 +12,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { GoogleDriveUser } from '../lib/googleAuth';
 import type { DriveFileMeta, DriveSyncPayload } from '../lib/googleDriveSync';
 import { formatDateShort } from '../lib/utils';
 
 type ConfirmAction = null | 'overwrite-drive' | 'restore-local' | 'delete-drive';
 
 export interface GoogleDriveSyncPanelProps {
-  user: User | null;
+  user: GoogleDriveUser | null;
   hasActiveToken: boolean;
   isSigningIn: boolean;
   isBusy: boolean;
