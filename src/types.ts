@@ -8,7 +8,9 @@ export type MuscleGroup =
   | 'quadriceps'
   | 'ischio-jambiers'
   | 'hanches'
-  | 'mollets';
+  | 'mollets'
+  | 'avant-bras'
+  | 'cou';
 
 export type EquipmentType =
   | 'Machine Smith'

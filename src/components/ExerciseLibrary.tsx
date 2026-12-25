@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Camera,
   Check,
+  CheckSquare,
   Dumbbell,
   HelpCircle,
   Plus,
@@ -28,6 +29,7 @@ interface ExerciseLibraryProps {
   onUpdateExerciseImage: (exerciseId: string, imageRef: string) => void;
   onDeleteExercise: (exerciseId: string) => void;
   onAddToActiveWorkout: (exercise: Exercise) => void;
+  onDeleteWorkoutSets: (targets: Array<{ workoutId: string; logId: string; setId: string }>) => void;
 }
 
 const EQUIPMENT_OPTIONS: EquipmentType[] = [
@@ -42,6 +44,8 @@ const EQUIPMENT_OPTIONS: EquipmentType[] = [
 
 type GroupFilter = MuscleGroup | 'all' | 'bookmarks';
 
+const VISIBLE_BATCH = 48;
+
 export function ExerciseLibrary({
   exercises,
   bookmarks,
@@ -52,6 +56,7 @@ export function ExerciseLibrary({
   onUpdateExerciseImage,
   onDeleteExercise,
   onAddToActiveWorkout,
+  onDeleteWorkoutSets,
 }: ExerciseLibraryProps) {
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('pectoraux');
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,6 +64,11 @@ export function ExerciseLibrary({
   const [selectedExercise, setSelectedExercise] = useState<Exercise | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_BATCH);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+  const [selectSetsMode, setSelectSetsMode] = useState(false);
+  const [selectedSetKeys, setSelectedSetKeys] = useState<string[]>([]);
+  const [confirmDeleteSets, setConfirmDeleteSets] = useState(false);
 
   // Add exercise modal state
   const [newName, setNewName] = useState('');
@@ -89,6 +99,34 @@ export function ExerciseLibrary({
     });
   }, [exercises, bookmarks, groupFilter, searchQuery, equipmentFilter]);
 
+  useEffect(() => {
+    setVisibleCount(VISIBLE_BATCH);
+  }, [groupFilter, searchQuery, equipmentFilter]);
+
+  const visibleExercises = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+
+  const hasMore = visibleCount < filtered.length;
+  const remainingCount = filtered.length - visibleExercises.length;
+
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === 'undefined') return;
+    const node = loadMoreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(prev + VISIBLE_BATCH, filtered.length));
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, filtered.length]);
+
   const recentlyPerformed = useMemo(() => {
     return filtered
       .filter((ex) => Boolean(ex.lastPerformedAt))
@@ -116,7 +154,7 @@ export function ExerciseLibrary({
     if (!file) return;
     setUploadError(null);
     try {
-      const compressed = await compressImageFile(file, 900, 0.86);
+      const compressed = await compressImageFile(file, 720, 0.78);
       setNewImagePreview(compressed);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Erreur lors du chargement de la photo.');
@@ -172,7 +210,7 @@ export function ExerciseLibrary({
   const handleReplacePhoto = async (file?: File) => {
     if (!file || !replaceTargetId) return;
     try {
-      const compressed = await compressImageFile(file, 900, 0.86);
+      const compressed = await compressImageFile(file, 720, 0.78);
       const imgKey = `exercise_${replaceTargetId}_${Date.now()}`;
       await saveImageToDb(imgKey, compressed);
       onUpdateExerciseImage(replaceTargetId, `idb:${imgKey}`);
@@ -187,30 +225,86 @@ export function ExerciseLibrary({
     }
   };
 
-  // Compute exercise history stats when modal is open
+  // Compute exercise history stats & individual sets when modal is open
   const exerciseHistory = useMemo(() => {
-    if (!selectedExercise) return { bestWeightKg: 0, best1RM: 0, logs: [] as Array<{ date: string; summary: string }> };
+    if (!selectedExercise) {
+      return {
+        bestWeightKg: 0,
+        best1RM: 0,
+        sets: [] as Array<{
+          key: string;
+          workoutId: string;
+          logId: string;
+          setId: string;
+          date: string;
+          weightKg: number;
+          reps: number;
+        }>,
+      };
+    }
     let bestWeightKg = 0;
     let best1RM = 0;
-    const logs: Array<{ date: string; summary: string }> = [];
-    for (const w of workouts) {
+    const sets: Array<{
+      key: string;
+      workoutId: string;
+      logId: string;
+      setId: string;
+      date: string;
+      weightKg: number;
+      reps: number;
+    }> = [];
+    for (const w of [...workouts].sort((a, b) => b.endedAt.localeCompare(a.endedAt))) {
       const found = w.exercises.find((ex) => ex.exerciseId === selectedExercise.id);
       if (!found) continue;
-      const doneSets = found.sets.filter((s) => s.completed && s.reps > 0);
-      if (doneSets.length === 0) continue;
-      for (const s of doneSets) {
-        if (s.weightKg > bestWeightKg) bestWeightKg = s.weightKg;
-        const est = calcEpley1RM(s.weightKg, s.reps);
-        if (est > best1RM) best1RM = est;
+      for (const s of found.sets) {
+        if (s.reps <= 0) continue;
+        if (s.completed) {
+          if (s.weightKg > bestWeightKg) bestWeightKg = s.weightKg;
+          const est = calcEpley1RM(s.weightKg, s.reps);
+          if (est > best1RM) best1RM = est;
+        }
+        sets.push({
+          key: `${w.id}::${found.id}::${s.id}`,
+          workoutId: w.id,
+          logId: found.id,
+          setId: s.id,
+          date: w.endedAt,
+          weightKg: s.weightKg,
+          reps: s.reps,
+        });
       }
-      const topSet = doneSets.reduce((acc, s) => (s.weightKg > acc.weightKg ? s : acc), doneSets[0]);
-      logs.push({
-        date: w.endedAt,
-        summary: `${doneSets.length} série${doneSets.length > 1 ? 's' : ''} · max ${formatWeight(topSet.weightKg, unit)} × ${topSet.reps}`,
-      });
     }
-    return { bestWeightKg, best1RM, logs: logs.slice(0, 6) };
-  }, [selectedExercise, workouts, unit]);
+    return { bestWeightKg, best1RM, sets };
+  }, [selectedExercise, workouts]);
+
+  const closeDetailModal = () => {
+    setSelectedExercise(null);
+    setSelectSetsMode(false);
+    setSelectedSetKeys([]);
+    setConfirmDeleteSets(false);
+  };
+
+  const toggleSetKey = (key: string) => {
+    setConfirmDeleteSets(false);
+    setSelectedSetKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const allExerciseSetsSelected =
+    exerciseHistory.sets.length > 0 &&
+    exerciseHistory.sets.every((s) => selectedSetKeys.includes(s.key));
+
+  const handleConfirmDeleteExerciseSets = () => {
+    const targets = exerciseHistory.sets
+      .filter((s) => selectedSetKeys.includes(s.key))
+      .map(({ workoutId, logId, setId }) => ({ workoutId, logId, setId }));
+    if (targets.length === 0) return;
+    onDeleteWorkoutSets(targets);
+    setSelectedSetKeys([]);
+    setConfirmDeleteSets(false);
+    setSelectSetsMode(false);
+  };
 
   const renderExerciseCard = (ex: Exercise) => {
     const isBookmarked = bookmarks.includes(ex.id);
@@ -219,7 +313,7 @@ export function ExerciseLibrary({
       <article
         key={ex.id}
         onClick={() => setSelectedExercise(ex)}
-        className="group bg-white rounded-2xl border border-[#E5E9F0] overflow-hidden flex flex-col cursor-pointer hover:border-[#C5CDD8] transition-colors"
+        className="group bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] overflow-hidden flex flex-col cursor-pointer hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.06)] transition-all duration-200"
       >
         <div className="relative aspect-square bg-[#F1F4FB] overflow-hidden">
           <ExerciseImage
@@ -305,32 +399,8 @@ export function ExerciseLibrary({
         onChange={(e) => handleReplacePhoto(e.target.files?.[0])}
       />
 
-      {/* Header row */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
-            Exercices
-          </h1>
-          <p className="text-sm text-[#6B7280] mt-1">
-            {exercises.length} exercices classés par groupe musculaire ·{' '}
-            {exercises.filter((ex) => ex.isFromUserScreenshot).length} illustrations extraites de vos captures (Pectoraux)
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setNewGroup(groupFilter !== 'all' && groupFilter !== 'bookmarks' ? groupFilter : 'pectoraux');
-            setShowAddModal(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
-        >
-          <Upload className="w-4 h-4" />
-          Importer une photo
-        </button>
-      </div>
-
-      {/* Anatomical Muscle-Group Selector Strip (inspired directly by user's screenshot!) */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-2.5">
+      {/* Anatomical Muscle-Group Selector Strip */}
+      <div className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-2.5">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           <button
             type="button"
@@ -491,9 +561,22 @@ export function ExerciseLibrary({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
-            {filtered.map(renderExerciseCard)}
-          </div>
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+              {visibleExercises.map(renderExerciseCard)}
+            </div>
+            {hasMore && (
+              <div ref={loadMoreRef} className="flex justify-center pt-3">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => Math.min(prev + VISIBLE_BATCH, filtered.length))}
+                  className="h-10 px-5 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] hover:border-[#C5CDD8] transition-colors shadow-[0_1px_2px_rgba(17,24,39,0.03)] cursor-pointer tabular-nums"
+                >
+                  Afficher plus ({remainingCount} restant{remainingCount > 1 ? 's' : ''})
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -501,7 +584,7 @@ export function ExerciseLibrary({
       {selectedExercise && (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setSelectedExercise(null)}
+          onClick={closeDetailModal}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -514,7 +597,7 @@ export function ExerciseLibrary({
               <button
                 type="button"
                 aria-label="Fermer"
-                onClick={() => setSelectedExercise(null)}
+                onClick={closeDetailModal}
                 className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 text-[#111827] flex items-center justify-center hover:bg-white cursor-pointer shadow-xs"
               >
                 <X className="w-5 h-5" />
@@ -612,16 +695,112 @@ export function ExerciseLibrary({
                 </div>
               )}
 
-              {exerciseHistory.logs.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-[#111827] mb-2">Historique récent</h3>
-                  <div className="divide-y divide-[#F1F4F8]">
-                    {exerciseHistory.logs.map((item, i) => (
-                      <div key={i} className="py-2 flex items-center justify-between text-xs">
-                        <span className="text-[#6B7280]">{formatDateShort(item.date)}</span>
-                        <span className="font-mono tabular-nums text-[#111827]">{item.summary}</span>
+              {exerciseHistory.sets.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[#111827]">
+                      Répétitions enregistrées ({exerciseHistory.sets.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectSetsMode) {
+                          setSelectSetsMode(false);
+                          setSelectedSetKeys([]);
+                          setConfirmDeleteSets(false);
+                        } else {
+                          setSelectSetsMode(true);
+                        }
+                      }}
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                        selectSetsMode
+                          ? 'border-[#111827] bg-[#111827] text-white'
+                          : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
+                      }`}
+                    >
+                      <CheckSquare className="w-3 h-3" />
+                      {selectSetsMode ? 'Terminer' : 'Sélectionner'}
+                    </button>
+                  </div>
+
+                  {selectSetsMode && (
+                    <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteSets(false);
+                          setSelectedSetKeys(
+                            allExerciseSetsSelected ? [] : exerciseHistory.sets.map((s) => s.key)
+                          );
+                        }}
+                        className="font-medium text-[#111827] hover:underline cursor-pointer"
+                      >
+                        {allExerciseSetsSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {confirmDeleteSets ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleConfirmDeleteExerciseSets}
+                              className="h-7 px-2.5 rounded-lg bg-[#DC3B2A] text-white text-[11px] font-medium hover:bg-[#B91C1C] cursor-pointer"
+                            >
+                              Confirmer ({selectedSetKeys.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSets(false)}
+                              className="h-7 px-2 rounded-lg border border-[#E5E9F0] bg-white text-[11px] text-[#374151] cursor-pointer"
+                            >
+                              Annuler
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={selectedSetKeys.length === 0}
+                            onClick={() => setConfirmDeleteSets(true)}
+                            className="h-7 px-2.5 rounded-lg bg-[#DC3B2A] text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[#B91C1C] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Effacer ({selectedSetKeys.length})
+                          </button>
+                        )}
                       </div>
-                    ))}
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-[#F1F4F8] max-h-52 overflow-y-auto">
+                    {exerciseHistory.sets.map((item) => {
+                      const isSel = selectedSetKeys.includes(item.key);
+                      return (
+                        <div
+                          key={item.key}
+                          onClick={() => selectSetsMode && toggleSetKey(item.key)}
+                          className={`py-2 px-1.5 flex items-center justify-between text-xs rounded-lg transition-colors ${
+                            selectSetsMode ? 'cursor-pointer' : ''
+                          } ${isSel ? 'bg-[#FEF2F2]' : ''}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {selectSetsMode && (
+                              <span
+                                className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                                  isSel
+                                    ? 'bg-[#DC3B2A] border-[#DC3B2A] text-white'
+                                    : 'bg-white border-[#CBD5E1] text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" strokeWidth={2.5} />
+                              </span>
+                            )}
+                            <span className="text-[#6B7280] tabular-nums">{formatDateShort(item.date)}</span>
+                          </div>
+                          <span className="font-mono tabular-nums text-[#111827]">
+                            {formatWeight(item.weightKg, unit)} × {item.reps} réps
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

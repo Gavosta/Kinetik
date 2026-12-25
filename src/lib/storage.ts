@@ -9,13 +9,23 @@ import type {
 } from '../types';
 
 const KEYS = {
-  profile: 'kineform_profile_v1',
-  exercises: 'kineform_exercises_v1',
-  bookmarks: 'kineform_bookmarks_v1',
-  workouts: 'kineform_workouts_v1',
-  cardio: 'kineform_cardio_v1',
-  weights: 'kineform_weights_v1',
-  photos: 'kineform_photos_v1',
+  profile: 'kinetik_profile_v1',
+  exercises: 'kinetik_exercises_v1',
+  bookmarks: 'kinetik_bookmarks_v1',
+  workouts: 'kinetik_workouts_v1',
+  cardio: 'kinetik_cardio_v1',
+  weights: 'kinetik_weights_v1',
+  photos: 'kinetik_photos_v1',
+};
+
+const LEGACY_KEYS: Record<string, string> = {
+  kinetik_profile_v1: 'kineform_profile_v1',
+  kinetik_exercises_v1: 'kineform_exercises_v1',
+  kinetik_bookmarks_v1: 'kineform_bookmarks_v1',
+  kinetik_workouts_v1: 'kineform_workouts_v1',
+  kinetik_cardio_v1: 'kineform_cardio_v1',
+  kinetik_weights_v1: 'kineform_weights_v1',
+  kinetik_photos_v1: 'kineform_photos_v1',
 };
 
 export const DEFAULT_PROFILE: UserProfile = {
@@ -29,7 +39,14 @@ export const DEFAULT_PROFILE: UserProfile = {
 
 function readJson<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    let raw = localStorage.getItem(key);
+    if (!raw && LEGACY_KEYS[key]) {
+      const legacy = localStorage.getItem(LEGACY_KEYS[key]);
+      if (legacy) {
+        localStorage.setItem(key, legacy);
+        raw = legacy;
+      }
+    }
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -55,10 +72,17 @@ export function saveProfile(profile: UserProfile): void {
 export function loadExercises(): Exercise[] {
   const saved = readJson<Exercise[] | null>(KEYS.exercises, null);
   if (!saved || !Array.isArray(saved)) return INITIAL_EXERCISES;
-  // Ensure all extracted user-screenshot exercises stay available and migrate legacy 'jambes' id
-  const normalized = saved.map((e) =>
-    (e.muscleGroup as string) === 'jambes' ? { ...e, muscleGroup: 'quadriceps' as const } : e
-  );
+  // Ensure all extracted user-screenshot exercises stay available and migrate legacy 'jambes' id + .png -> .jpg
+  const normalized = saved.map((e) => {
+    let next = e;
+    if ((next.muscleGroup as string) === 'jambes') {
+      next = { ...next, muscleGroup: 'quadriceps' as const };
+    }
+    if (next.imageUrl && /^\/assets\/exercises\/[^/]+\.png$/i.test(next.imageUrl)) {
+      next = { ...next, imageUrl: next.imageUrl.replace(/\.png$/i, '.jpg') };
+    }
+    return next;
+  });
   const byId = new Map(normalized.map((e) => [e.id, e]));
   for (const seed of INITIAL_EXERCISES) {
     if (!byId.has(seed.id)) {

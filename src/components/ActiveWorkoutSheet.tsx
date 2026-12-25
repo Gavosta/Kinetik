@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Plus, Search, Timer, Trash2, X } from 'lucide-react';
+import { Check, CheckSquare, Plus, Search, Timer, Trash2, X } from 'lucide-react';
 import type { Exercise, SetType, WorkoutExerciseLog, WorkoutSession, WorkoutSet } from '../types';
 import { MUSCLE_GROUPS } from '../data/exercises';
 import {
@@ -46,6 +46,8 @@ export function ActiveWorkoutSheet({
   const [restDuration, setRestDuration] = useState(90);
   const [showPicker, setShowPicker] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [selectLogId, setSelectLogId] = useState<string | null>(null);
+  const [selectedSetIds, setSelectedSetIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -133,8 +135,31 @@ export function ActiveWorkoutSheet({
     );
   };
 
+  const removeSelectedSets = (logId: string) => {
+    if (selectedSetIds.length === 0) return;
+    const toRemove = new Set(selectedSetIds);
+    onChangeLogs(
+      logs.map((log) => {
+        if (log.id !== logId) return log;
+        return { ...log, sets: log.sets.filter((s) => !toRemove.has(s.id)) };
+      })
+    );
+    setSelectLogId(null);
+    setSelectedSetIds([]);
+  };
+
+  const toggleSelectSetId = (setId: string) => {
+    setSelectedSetIds((prev) =>
+      prev.includes(setId) ? prev.filter((id) => id !== setId) : [...prev, setId]
+    );
+  };
+
   const removeExerciseLog = (logId: string) => {
     onChangeLogs(logs.filter((l) => l.id !== logId));
+    if (selectLogId === logId) {
+      setSelectLogId(null);
+      setSelectedSetIds([]);
+    }
   };
 
   const addExercise = (ex: Exercise) => {
@@ -268,8 +293,9 @@ export function ActiveWorkoutSheet({
             logs.map((log) => {
               const ex = exerciseMap.get(log.exerciseId);
               if (!ex) return null;
+              const isSelecting = selectLogId === log.id;
               return (
-                <div key={log.id} className="bg-white rounded-2xl border border-[#E5E9F0] p-4 space-y-3">
+                <div key={log.id} className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 space-y-3">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-xl bg-[#F1F4FB] overflow-hidden shrink-0">
                       <ExerciseImage exercise={ex} compact />
@@ -278,15 +304,65 @@ export function ActiveWorkoutSheet({
                       <h3 className="text-sm font-semibold text-[#111827] truncate">{ex.name}</h3>
                       <p className="text-xs text-[#6B7280] truncate">{ex.frenchName}</p>
                     </div>
+                    {log.sets.length > 0 && (
+                      <button
+                        type="button"
+                        aria-label="Sélectionner des séries"
+                        onClick={() => {
+                          if (isSelecting) {
+                            setSelectLogId(null);
+                            setSelectedSetIds([]);
+                          } else {
+                            setSelectLogId(log.id);
+                            setSelectedSetIds([]);
+                          }
+                        }}
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer shrink-0 ${
+                          isSelecting
+                            ? 'border-[#111827] bg-[#111827] text-white'
+                            : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{isSelecting ? 'Terminer' : 'Sélectionner'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label="Retirer cet exercice"
                       onClick={() => removeExerciseLog(log.id)}
-                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
+
+                  {isSelecting && (
+                    <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allSelected =
+                            log.sets.length > 0 && log.sets.every((s) => selectedSetIds.includes(s.id));
+                          setSelectedSetIds(allSelected ? [] : log.sets.map((s) => s.id));
+                        }}
+                        className="font-medium text-[#111827] hover:underline cursor-pointer"
+                      >
+                        {log.sets.every((s) => selectedSetIds.includes(s.id))
+                          ? 'Tout désélectionner'
+                          : 'Tout sélectionner'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedSetIds.length === 0}
+                        onClick={() => removeSelectedSets(log.id)}
+                        className="h-7 px-2.5 rounded-lg bg-[#DC3B2A] text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[#B91C1C] disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Effacer ({selectedSetIds.length})
+                      </button>
+                    </div>
+                  )}
 
                   {/* Table header */}
                   <div className="grid grid-cols-[36px_1fr_1fr_44px_32px] gap-2 text-[11px] font-medium text-[#6B7280] px-1">
@@ -298,61 +374,79 @@ export function ActiveWorkoutSheet({
                   </div>
 
                   <div className="space-y-1.5">
-                    {log.sets.map((s, idx) => (
-                      <div
-                        key={s.id}
-                        className={`grid grid-cols-[36px_1fr_1fr_44px_32px] gap-2 items-center px-1 py-1 rounded-xl transition-colors ${
-                          s.completed ? 'bg-[#F0FDF4]' : ''
-                        }`}
-                      >
-                        <span className="text-xs font-mono font-semibold text-[#4B5563] tabular-nums pl-1">
-                          {idx + 1}
-                        </span>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0"
-                          value={kgToUnit(s.weightKg, unit)}
-                          onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            updateSet(log.id, s.id, {
-                              weightKg: Number.isFinite(val) ? unitToKg(val, unit) : 0,
-                            });
-                          }}
-                          className="w-full h-10 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono text-sm tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          value={s.reps}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value, 10);
-                            updateSet(log.id, s.id, { reps: Number.isFinite(val) ? val : 0 });
-                          }}
-                          className="w-full h-10 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono text-sm tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
-                        />
-                        <button
-                          type="button"
-                          aria-label={s.completed ? 'Série validée' : 'Valider la série'}
-                          onClick={() => updateSet(log.id, s.id, { completed: !s.completed })}
-                          className={`h-10 w-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                            s.completed
-                              ? 'bg-[#15803D] text-white'
-                              : 'bg-[#F3F4F6] text-[#6B7280] hover:bg-[#E5E7EB]'
+                    {log.sets.map((s, idx) => {
+                      const isSel = isSelecting && selectedSetIds.includes(s.id);
+                      return (
+                        <div
+                          key={s.id}
+                          className={`grid grid-cols-[36px_1fr_1fr_44px_32px] gap-2 items-center px-1 py-1 rounded-xl transition-colors ${
+                            isSel ? 'bg-[#FEF2F2]' : s.completed ? 'bg-[#F0FDF4]' : ''
                           }`}
                         >
-                          <Check className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Supprimer la série"
-                          onClick={() => removeSet(log.id, s.id)}
-                          className="h-8 w-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          {isSelecting ? (
+                            <button
+                              type="button"
+                              aria-label={isSel ? 'Désélectionner la série' : 'Sélectionner la série'}
+                              onClick={() => toggleSelectSetId(s.id)}
+                              className={`w-5 h-5 ml-1 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                isSel
+                                  ? 'bg-[#DC3B2A] border-[#DC3B2A] text-white'
+                                  : 'bg-white border-[#CBD5E1] text-transparent'
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                            </button>
+                          ) : (
+                            <span className="text-xs font-mono font-semibold text-[#4B5563] tabular-nums pl-1">
+                              {idx + 1}
+                            </span>
+                          )}
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            value={kgToUnit(s.weightKg, unit)}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value);
+                              updateSet(log.id, s.id, {
+                                weightKg: Number.isFinite(val) ? unitToKg(val, unit) : 0,
+                              });
+                            }}
+                            className="w-full h-10 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono text-sm tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            value={s.reps}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              updateSet(log.id, s.id, { reps: Number.isFinite(val) ? val : 0 });
+                            }}
+                            className="w-full h-10 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono text-sm tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={s.completed ? 'Série validée' : 'Valider la série'}
+                            onClick={() => updateSet(log.id, s.id, { completed: !s.completed })}
+                            className={`h-10 w-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                              s.completed
+                                ? 'bg-[#15803D] text-white'
+                                : 'bg-[#F3F4F6] text-[#6B7280] hover:bg-[#E5E7EB]'
+                            }`}
+                          >
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Supprimer la série"
+                            onClick={() => removeSet(log.id, s.id)}
+                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <button

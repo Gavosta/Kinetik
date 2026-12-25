@@ -143,7 +143,7 @@ export function GoogleDriveSyncModal({
               <p className="text-sm text-[#374151] leading-relaxed">
                 Connectez votre compte Google pour sauvegarder et synchroniser vos données
                 d’entraînement (<span className="font-medium">profil, séances, cardio, poids, favoris et exercices personnalisés</span>)
-                uniquement dans votre dossier <span className="font-medium">KineForm</span> sur Google Drive.
+                uniquement dans votre dossier <span className="font-medium">Kinetik</span> sur Google Drive.
               </p>
 
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3 text-xs text-[#4B5563] space-y-1">
@@ -189,7 +189,7 @@ export function GoogleDriveSyncModal({
               </button>
 
               <p className="text-[11px] text-[#6B7280] text-center">
-                L’application accède uniquement aux fichiers créés par KineForm dans votre Google Drive, avec votre autorisation.
+                L’application accède uniquement aux fichiers créés par Kinetik dans votre Google Drive, avec votre autorisation.
               </p>
             </div>
           ) : (
@@ -216,7 +216,7 @@ export function GoogleDriveSyncModal({
               <div className="rounded-xl border border-[#E5E9F0] p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#111827]">
-                    Sauvegarde Drive (<span className="font-mono">KineForm/kineform-sync.json</span>)
+                    Sauvegarde Drive (<span className="font-mono">Kinetik/kinetik-sync.json</span>)
                   </span>
                   <button
                     type="button"
@@ -254,7 +254,7 @@ export function GoogleDriveSyncModal({
                     {confirmAction === 'restore-local' &&
                       'Restaurer la sauvegarde Google Drive ? Cela remplacera vos données locales actuelles (profil, séances, cardio, poids et favoris).'}
                     {confirmAction === 'delete-drive' &&
-                      'Supprimer définitivement le fichier KineForm/kineform-sync.json de votre Google Drive ?'}
+                      'Supprimer définitivement le fichier Kinetik/kinetik-sync.json de votre Google Drive ?'}
                   </p>
                   <div className="flex items-center justify-end gap-2">
                     <button

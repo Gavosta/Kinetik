@@ -14,6 +14,7 @@ export interface ScaleReading {
 
 export interface BluetoothStatus {
   supported: boolean;
+  blockedByPolicy?: boolean;
   state: 'idle' | 'scanning' | 'connected' | 'reading' | 'error';
   deviceName?: string;
   message?: string;
@@ -42,6 +43,23 @@ export const KNOWN_SCALE_BRANDS = [
   { name: 'Beurer / Eufy / Withings', protocol: 'GATT 0x181D / 0x181B', status: 'Natif BLE' },
   { name: 'Xiaomi Mi Scale 1 & 2', protocol: 'GATT 0x181D / 0x181B', status: 'Natif BLE' },
 ];
+
+export function isBluetoothAllowedByPolicy(): boolean {
+  if (typeof document === 'undefined') return true;
+  const doc = document as Document & {
+    permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+    featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+  };
+  const policy = doc.permissionsPolicy || doc.featurePolicy;
+  if (policy && typeof policy.allowsFeature === 'function') {
+    try {
+      return policy.allowsFeature('bluetooth');
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
 
 export function isWebBluetoothSupported(): boolean {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
@@ -252,6 +270,17 @@ export async function connectBluetoothScale(
     return null;
   }
 
+  if (!isBluetoothAllowedByPolicy()) {
+    onStatus({
+      supported: true,
+      blockedByPolicy: true,
+      state: 'error',
+      message:
+        'Le Bluetooth est bloqué par la fenêtre d’aperçu actuelle. Ouvrez Kinetik directement dans un onglet Chrome (ou via l’application installée / APK Android) pour appairer votre balance, ou utilisez l’import CSV.',
+    });
+    return null;
+  }
+
   const bt = (navigator as BluetoothNavigator).bluetooth;
   const optionalServices = [WEIGHT_SCALE_SERVICE, BODY_COMPOSITION_SERVICE, ...RENPHO_SERVICES];
 
@@ -352,7 +381,24 @@ export async function connectBluetoothScale(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Connexion annulée.';
-    const isCancelled = message.toLowerCase().includes('cancel') || message.toLowerCase().includes('chosen');
+    const lower = message.toLowerCase();
+    const isCancelled = lower.includes('cancel') || lower.includes('chosen');
+    const isPolicyBlocked =
+      lower.includes('permissions policy') ||
+      lower.includes('feature policy') ||
+      lower.includes('disallowed');
+
+    if (isPolicyBlocked) {
+      onStatus({
+        supported: true,
+        blockedByPolicy: true,
+        state: 'error',
+        message:
+          'Le Bluetooth est bloqué par la fenêtre d’aperçu actuelle. Ouvrez Kinetik directement dans un onglet Chrome (ou via l’application installée / APK Android) pour appairer votre balance, ou utilisez l’import CSV.',
+      });
+      return null;
+    }
+
     onStatus({
       supported: true,
       state: isCancelled ? 'idle' : 'error',

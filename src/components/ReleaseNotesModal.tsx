@@ -49,7 +49,7 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion }: ReleaseNo
             <p className="leading-relaxed">
               À chaque mise à jour sur GitHub, le workflow automatique génère la release{' '}
               <span className="font-mono font-medium">vX.Y.Z</span>, compile l’APK Android{' '}
-              (<span className="font-mono">KineForm-vX.Y.Z.apk</span>) et publie l’extrait des
+              (<span className="font-mono">Kinetik-vX.Y.Z.apk</span>) et publie l’extrait des
               nouveautés ci-dessous.
             </p>
           </div>

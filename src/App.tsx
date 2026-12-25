@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bluetooth,
   Camera,
@@ -38,15 +38,30 @@ import {
 } from './lib/storage';
 import { generateId } from './lib/utils';
 import { DashboardView } from './components/DashboardView';
-import { ExerciseLibrary } from './components/ExerciseLibrary';
-import { CardioView } from './components/CardioView';
-import { ScaleView } from './components/ScaleView';
-import { PhotosView } from './components/PhotosView';
-import { ActiveWorkoutSheet } from './components/ActiveWorkoutSheet';
-import { GoogleDriveSyncModal } from './components/GoogleDriveSyncModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AutoUpdateHandler } from './components/AutoUpdateHandler';
-import { ReleaseNotesModal } from './components/ReleaseNotesModal';
+
+const ExerciseLibrary = lazy(() =>
+  import('./components/ExerciseLibrary').then((m) => ({ default: m.ExerciseLibrary }))
+);
+const CardioView = lazy(() =>
+  import('./components/CardioView').then((m) => ({ default: m.CardioView }))
+);
+const ScaleView = lazy(() =>
+  import('./components/ScaleView').then((m) => ({ default: m.ScaleView }))
+);
+const PhotosView = lazy(() =>
+  import('./components/PhotosView').then((m) => ({ default: m.PhotosView }))
+);
+const ActiveWorkoutSheet = lazy(() =>
+  import('./components/ActiveWorkoutSheet').then((m) => ({ default: m.ActiveWorkoutSheet }))
+);
+const GoogleDriveSyncModal = lazy(() =>
+  import('./components/GoogleDriveSyncModal').then((m) => ({ default: m.GoogleDriveSyncModal }))
+);
+const ReleaseNotesModal = lazy(() =>
+  import('./components/ReleaseNotesModal').then((m) => ({ default: m.ReleaseNotesModal }))
+);
 import {
   clearGoogleAccessToken,
   initGoogleAuth,
@@ -65,11 +80,13 @@ import {
 } from './lib/googleDriveSync';
 import { INITIAL_EXERCISES } from './data/exercises';
 
-const DRIVE_PREFS_KEY = 'kineform_drive_prefs_v1';
+const DRIVE_PREFS_KEY = 'kinetik_drive_prefs_v1';
 
 function readDrivePrefs(): { lastSyncedAt: string | null; autoSync: boolean } {
   try {
-    const raw = localStorage.getItem(DRIVE_PREFS_KEY);
+    const raw =
+      localStorage.getItem(DRIVE_PREFS_KEY) ??
+      localStorage.getItem('kineform_drive_prefs_v1');
     if (!raw) return { lastSyncedAt: null, autoSync: false };
     const parsed = JSON.parse(raw) as Partial<{ lastSyncedAt: string | null; autoSync: boolean }>;
     return {
@@ -261,6 +278,13 @@ export default function App() {
     setWeights((prev) => prev.filter((w) => w.id !== id));
   };
 
+  const handleDeleteWeights = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setWeights((prev) => prev.filter((w) => !idSet.has(w.id)));
+    notify(`${ids.length} pesée${ids.length > 1 ? 's' : ''} supprimée${ids.length > 1 ? 's' : ''}.`);
+  };
+
   const handleAddPhoto = (photo: ProgressPhoto) => {
     setPhotos((prev) => [photo, ...prev]);
     notify('Photo ajoutée à votre album.');
@@ -268,6 +292,49 @@ export default function App() {
 
   const handleDeletePhoto = (id: string) => {
     setPhotos((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleDeletePhotos = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setPhotos((prev) => prev.filter((p) => !idSet.has(p.id)));
+    notify(`${ids.length} photo${ids.length > 1 ? 's' : ''} supprimée${ids.length > 1 ? 's' : ''}.`);
+  };
+
+  const handleDeleteWorkoutSets = (
+    targets: Array<{ workoutId: string; logId: string; setId: string }>
+  ) => {
+    if (targets.length === 0) return;
+    const keys = new Set(targets.map((t) => `${t.workoutId}::${t.logId}::${t.setId}`));
+    setWorkouts((prev) =>
+      prev
+        .map((session) => {
+          const nextExercises = session.exercises
+            .map((log) => ({
+              ...log,
+              sets: log.sets.filter((s) => !keys.has(`${session.id}::${log.id}::${s.id}`)),
+            }))
+            .filter((log) => log.sets.length > 0);
+          if (nextExercises.length === 0) return null;
+          let totalVolumeKg = 0;
+          for (const log of nextExercises) {
+            for (const s of log.sets) {
+              if (s.completed && s.reps > 0) totalVolumeKg += s.weightKg * s.reps;
+            }
+          }
+          return {
+            ...session,
+            exercises: nextExercises,
+            totalVolumeKg: Math.round(totalVolumeKg),
+          };
+        })
+        .filter((session): session is WorkoutSession => session !== null)
+    );
+    notify(
+      `${targets.length} série${targets.length > 1 ? 's' : ''} / répétition${
+        targets.length > 1 ? 's' : ''
+      } supprimée${targets.length > 1 ? 's' : ''}.`
+    );
   };
 
   const handleDriveError = useCallback((err: unknown) => {
@@ -428,7 +495,7 @@ export default function App() {
             onClick={() => setActiveTab('dashboard')}
             className="font-display text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            KineForm
+            Kinetik
           </button>
 
           {/* Zone 2: Clean single-line typography nav links (desktop) */}
@@ -496,66 +563,76 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-6 md:pb-12">
-        {activeTab === 'dashboard' && (
-          <DashboardView
-            profile={profile}
-            exercises={exercises}
-            workouts={workouts}
-            cardio={cardio}
-            weights={weights}
-            photos={photos}
-            onNavigate={setActiveTab}
-            onStartWorkout={handleStartWorkout}
-            onQuickAddExercise={(ex) => {
-              handleAddToActiveWorkout(ex);
-              setWorkoutOpen(true);
-            }}
-          />
-        )}
+        <div key={activeTab} className="animate-fade-in">
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              profile={profile}
+              exercises={exercises}
+              workouts={workouts}
+              cardio={cardio}
+              weights={weights}
+              photos={photos}
+              onNavigate={setActiveTab}
+              onStartWorkout={handleStartWorkout}
+              onDeleteWorkoutSets={handleDeleteWorkoutSets}
+            />
+          )}
 
-        {activeTab === 'exercises' && (
-          <ExerciseLibrary
-            exercises={exercises}
-            bookmarks={bookmarks}
-            workouts={workouts}
-            unit={profile.unit}
-            onToggleBookmark={handleToggleBookmark}
-            onAddExercise={handleAddExercise}
-            onUpdateExerciseImage={handleUpdateExerciseImage}
-            onDeleteExercise={handleDeleteExercise}
-            onAddToActiveWorkout={handleAddToActiveWorkout}
-          />
-        )}
+          <Suspense
+            fallback={
+              <div className="min-h-[40vh] flex items-center justify-center">
+                <div className="w-7 h-7 rounded-full border-2 border-[#E5E9F0] border-t-[#111827] animate-spin" aria-label="Chargement…" />
+              </div>
+            }
+          >
+            {activeTab === 'exercises' && (
+              <ExerciseLibrary
+                exercises={exercises}
+                bookmarks={bookmarks}
+                workouts={workouts}
+                unit={profile.unit}
+                onToggleBookmark={handleToggleBookmark}
+                onAddExercise={handleAddExercise}
+                onUpdateExerciseImage={handleUpdateExerciseImage}
+                onDeleteExercise={handleDeleteExercise}
+                onAddToActiveWorkout={handleAddToActiveWorkout}
+                onDeleteWorkoutSets={handleDeleteWorkoutSets}
+              />
+            )}
 
-        {activeTab === 'cardio' && (
-          <CardioView
-            sessions={cardio}
-            weeklyCardioMinGoal={profile.weeklyCardioMinGoal}
-            onAddSession={handleAddCardio}
-            onDeleteSession={handleDeleteCardio}
-          />
-        )}
+            {activeTab === 'cardio' && (
+              <CardioView
+                sessions={cardio}
+                weeklyCardioMinGoal={profile.weeklyCardioMinGoal}
+                onAddSession={handleAddCardio}
+                onDeleteSession={handleDeleteCardio}
+              />
+            )}
 
-        {activeTab === 'scale' && (
-          <ScaleView
-            weights={weights}
-            profile={profile}
-            onAddWeight={handleAddWeight}
-            onBulkAddWeights={handleBulkAddWeights}
-            onDeleteWeight={handleDeleteWeight}
-            onUpdateProfile={setProfile}
-          />
-        )}
+            {activeTab === 'scale' && (
+              <ScaleView
+                weights={weights}
+                profile={profile}
+                onAddWeight={handleAddWeight}
+                onBulkAddWeights={handleBulkAddWeights}
+                onDeleteWeight={handleDeleteWeight}
+                onDeleteWeights={handleDeleteWeights}
+                onUpdateProfile={setProfile}
+              />
+            )}
 
-        {activeTab === 'photos' && (
-          <PhotosView
-            photos={photos}
-            weights={weights}
-            unit={profile.unit}
-            onAddPhoto={handleAddPhoto}
-            onDeletePhoto={handleDeletePhoto}
-          />
-        )}
+            {activeTab === 'photos' && (
+              <PhotosView
+                photos={photos}
+                weights={weights}
+                unit={profile.unit}
+                onAddPhoto={handleAddPhoto}
+                onDeletePhoto={handleDeletePhoto}
+                onDeletePhotos={handleDeletePhotos}
+              />
+            )}
+          </Suspense>
+        </div>
       </main>
 
       {/* Subtle version & release notes footer */}
@@ -565,7 +642,7 @@ export default function App() {
           onClick={() => setReleaseNotesOpen(true)}
           className="text-xs text-[#6B7280] hover:text-[#111827] transition-colors cursor-pointer font-mono"
         >
-          KineForm v{__APP_VERSION__} · Nouveautés
+          Kinetik v{__APP_VERSION__} · Nouveautés
         </button>
       </footer>
 
@@ -595,55 +672,61 @@ export default function App() {
         })}
       </nav>
 
-      {/* Active Strength Workout Drawer */}
-      <ActiveWorkoutSheet
-        isOpen={workoutOpen}
-        onClose={() => setWorkoutOpen(false)}
-        sessionName={workoutName}
-        onChangeName={setWorkoutName}
-        startedAt={workoutStartedAt || new Date().toISOString()}
-        logs={workoutLogs}
-        onChangeLogs={setWorkoutLogs}
-        exercises={exercises}
-        unit={profile.unit}
-        onFinishWorkout={handleFinishWorkout}
-        onDiscardWorkout={handleDiscardWorkout}
-      />
+      {/* Lazy-mounted drawers & modals */}
+      <Suspense fallback={null}>
+        {workoutOpen && (
+          <ActiveWorkoutSheet
+            isOpen={workoutOpen}
+            onClose={() => setWorkoutOpen(false)}
+            sessionName={workoutName}
+            onChangeName={setWorkoutName}
+            startedAt={workoutStartedAt || new Date().toISOString()}
+            logs={workoutLogs}
+            onChangeLogs={setWorkoutLogs}
+            exercises={exercises}
+            unit={profile.unit}
+            onFinishWorkout={handleFinishWorkout}
+            onDiscardWorkout={handleDiscardWorkout}
+          />
+        )}
 
-      {/* Google Drive Sync Modal */}
-      <GoogleDriveSyncModal
-        isOpen={driveModalOpen}
-        onClose={() => setDriveModalOpen(false)}
-        user={googleUser}
-        hasActiveToken={Boolean(googleToken)}
-        isSigningIn={driveSigningIn}
-        isBusy={driveBusy}
-        remoteFile={driveRemoteFile}
-        lastSyncedAt={drivePrefs.lastSyncedAt}
-        error={driveError}
-        autoSyncEnabled={drivePrefs.autoSync}
-        localSummary={{
-          workouts: workouts.length,
-          cardio: cardio.length,
-          weights: weights.length,
-          bookmarks: bookmarks.length,
-          customExercises: exercises.filter((e) => e.isCustom).length,
-        }}
-        onSignIn={() => void handleDriveSignIn()}
-        onSignOut={() => void handleDriveSignOut()}
-        onCheckRemote={() => void checkDriveFile()}
-        onUploadToDrive={handleUploadToDrive}
-        onRestoreFromDrive={handleRestoreFromDrive}
-        onDeleteRemote={handleDeleteRemoteDrive}
-        onToggleAutoSync={(next) => setDrivePrefs((prev) => ({ ...prev, autoSync: next }))}
-      />
+        {driveModalOpen && (
+          <GoogleDriveSyncModal
+            isOpen={driveModalOpen}
+            onClose={() => setDriveModalOpen(false)}
+            user={googleUser}
+            hasActiveToken={Boolean(googleToken)}
+            isSigningIn={driveSigningIn}
+            isBusy={driveBusy}
+            remoteFile={driveRemoteFile}
+            lastSyncedAt={drivePrefs.lastSyncedAt}
+            error={driveError}
+            autoSyncEnabled={drivePrefs.autoSync}
+            localSummary={{
+              workouts: workouts.length,
+              cardio: cardio.length,
+              weights: weights.length,
+              bookmarks: bookmarks.length,
+              customExercises: exercises.filter((e) => e.isCustom).length,
+            }}
+            onSignIn={() => void handleDriveSignIn()}
+            onSignOut={() => void handleDriveSignOut()}
+            onCheckRemote={() => void checkDriveFile()}
+            onUploadToDrive={handleUploadToDrive}
+            onRestoreFromDrive={handleRestoreFromDrive}
+            onDeleteRemote={handleDeleteRemoteDrive}
+            onToggleAutoSync={(next) => setDrivePrefs((prev) => ({ ...prev, autoSync: next }))}
+          />
+        )}
 
-      {/* Release notes & version modal */}
-      <ReleaseNotesModal
-        isOpen={releaseNotesOpen}
-        onClose={() => setReleaseNotesOpen(false)}
-        currentVersion={__APP_VERSION__}
-      />
+        {releaseNotesOpen && (
+          <ReleaseNotesModal
+            isOpen={releaseNotesOpen}
+            onClose={() => setReleaseNotesOpen(false)}
+            currentVersion={__APP_VERSION__}
+          />
+        )}
+      </Suspense>
 
       {/* Automatic PWA updates & offline status */}
       <AutoUpdateHandler />

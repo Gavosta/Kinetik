@@ -16,9 +16,11 @@ export function ExerciseImage({ exercise, className = '', compact = false, onAtt
     exercise.imageUrl && !exercise.imageUrl.startsWith('idb:') ? exercise.imageUrl : null
   );
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setFailed(false);
+    setLoaded(false);
     const raw = exercise.imageUrl;
     if (!raw) {
       setResolvedUrl(null);
@@ -46,8 +48,11 @@ export function ExerciseImage({ exercise, className = '', compact = false, onAtt
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
-        className={`w-full h-full object-contain select-none ${className}`}
+        className={`w-full h-full object-contain select-none transition-opacity duration-200 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        } ${className}`}
       />
     );
   }

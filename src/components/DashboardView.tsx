@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -7,7 +7,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Bluetooth, Camera, Dumbbell, Play } from 'lucide-react';
+import { ArrowRight, Bluetooth, Dumbbell } from 'lucide-react';
 import type {
   AppTab,
   CardioSession,
@@ -17,14 +17,17 @@ import type {
   WeightEntry,
   WorkoutSession,
 } from '../types';
+import { computeWeeklySummary } from './dashboard/dashboardStats';
+import { WeeklySummaryCard } from './dashboard/WeeklySummaryCard';
+import { MonthlyCalendarCard } from './dashboard/MonthlyCalendarCard';
+import { MuscleRadarCard } from './dashboard/MuscleRadarCard';
+import { PersonalRecordsCard } from './dashboard/PersonalRecordsCard';
 import {
-  formatDateLong,
   formatDateShort,
   formatDurationWords,
   formatWeight,
   kgToUnit,
 } from '../lib/utils';
-import { ExerciseImage } from './ExerciseImage';
 
 interface DashboardViewProps {
   profile: UserProfile;
@@ -35,7 +38,7 @@ interface DashboardViewProps {
   photos: ProgressPhoto[];
   onNavigate: (tab: AppTab) => void;
   onStartWorkout: () => void;
-  onQuickAddExercise: (exercise: Exercise) => void;
+  onDeleteWorkoutSets: (targets: Array<{ workoutId: string; logId: string; setId: string }>) => void;
 }
 
 export function DashboardView({
@@ -47,8 +50,14 @@ export function DashboardView({
   photos,
   onNavigate,
   onStartWorkout,
-  onQuickAddExercise,
+  onDeleteWorkoutSets,
 }: DashboardViewProps) {
+  const [viewDate, setViewDate] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+
+  const weeklySummary = useMemo(() => computeWeeklySummary(workouts), [workouts]);
   const latestWeight = useMemo(() => {
     if (weights.length === 0) return null;
     return [...weights].sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -75,11 +84,6 @@ export function DashboardView({
     };
   }, [workouts, cardio]);
 
-  const chestFeatured = useMemo(
-    () => exercises.filter((e) => e.isFromUserScreenshot).slice(0, 4),
-    [exercises]
-  );
-
   const recentFeed = useMemo(() => {
     const items: Array<{ id: string; title: string; meta: string; date: string; kind: 'muscu' | 'cardio' }> = [
       ...workouts.map((w) => ({
@@ -101,43 +105,48 @@ export function DashboardView({
   }, [workouts, cardio, profile.unit]);
 
   return (
-    <div className="space-y-6">
-      {/* Hero Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-[#6B7280] capitalize">
-            {formatDateLong(new Date().toISOString())}
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827] mt-1">
-            Votre suivi entraînement & forme
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('scale')}
-            className="h-11 px-4 rounded-xl bg-white border border-[#E5E9F0] text-sm font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-          >
-            <Bluetooth className="w-4 h-4" />
-            Balance
-          </button>
-          <button
-            type="button"
-            onClick={onStartWorkout}
-            className="h-11 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-          >
-            <Play className="w-4 h-4" />
-            Démarrer une séance
-          </button>
-        </div>
+    <div className="space-y-5">
+      {/* Weekly summary with flame streak and deltas */}
+      <WeeklySummaryCard
+        summary={weeklySummary}
+        unit={profile.unit}
+        onStartWorkout={onStartWorkout}
+      />
+
+      {/* Monthly calendar + Muscle radar */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        <MonthlyCalendarCard
+          year={viewDate.year}
+          month={viewDate.month}
+          workouts={workouts}
+          activeStreakWeeks={weeklySummary.streakWeeks}
+          unit={profile.unit}
+          onChangeMonth={(year, month) => setViewDate({ year, month })}
+        />
+        <MuscleRadarCard
+          year={viewDate.year}
+          month={viewDate.month}
+          workouts={workouts}
+          exercises={exercises}
+          unit={profile.unit}
+        />
       </div>
+
+      {/* Personal records */}
+      <PersonalRecordsCard
+        workouts={workouts}
+        exercises={exercises}
+        unit={profile.unit}
+        onStartWorkout={onStartWorkout}
+        onDeleteWorkoutSets={onDeleteWorkoutSets}
+      />
 
       {/* 4-column KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => onNavigate('scale')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] p-4 hover:border-[#C5CDD8] transition-colors cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
         >
           <span className="text-xs text-[#6B7280]">Poids actuel</span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
@@ -151,7 +160,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={onStartWorkout}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] p-4 hover:border-[#C5CDD8] transition-colors cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
         >
           <span className="text-xs text-[#6B7280]">Séances musculation (7j)</span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
@@ -166,7 +175,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('cardio')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] p-4 hover:border-[#C5CDD8] transition-colors cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
         >
           <span className="text-xs text-[#6B7280]">Cardio (7j)</span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
@@ -181,7 +190,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('photos')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] p-4 hover:border-[#C5CDD8] transition-colors cursor-pointer"
+          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
         >
           <span className="text-xs text-[#6B7280]">Photos évolution</span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
@@ -196,7 +205,7 @@ export function DashboardView({
       {/* Main 2-column row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Weight mini trend */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E5E9F0] p-5 flex flex-col">
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-base font-semibold text-[#111827]">Courbe de poids récente</h2>
             <button
@@ -244,7 +253,7 @@ export function DashboardView({
         </div>
 
         {/* Recent Activity */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E5E9F0] p-5 flex flex-col">
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-base font-semibold text-[#111827]">Activité récente</h2>
             <button
@@ -277,71 +286,6 @@ export function DashboardView({
             </div>
           )}
         </div>
-      </div>
-
-      {/* Featured Pectoraux exercises extracted from user's screenshots */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-[#111827]">
-              Bibliothèque Pectoraux (vos captures)
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5">
-              Cliquez pour ajouter directement à votre séance active ou parcourir tous les groupes musculaires.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('exercises')}
-            className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline shrink-0 cursor-pointer"
-          >
-            Voir les {exercises.length}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {chestFeatured.map((ex) => (
-            <article
-              key={ex.id}
-              onClick={() => onQuickAddExercise(ex)}
-              className="group bg-white rounded-2xl border border-[#E5E9F0] overflow-hidden cursor-pointer hover:border-[#C5CDD8] transition-colors flex flex-col"
-            >
-              <div className="aspect-square bg-[#F1F4FB] overflow-hidden">
-                <ExerciseImage
-                  exercise={ex}
-                  className="transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-              </div>
-              <div className="p-3 bg-[#EDF0F5]/75">
-                <p className="text-sm font-semibold text-[#111827] truncate">{ex.name}</p>
-                <p className="text-xs text-[#6B7280] truncate">Pectoraux · {ex.equipment}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* Subtle shortcut banner for Photos */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#F1F4FB] flex items-center justify-center text-[#111827] shrink-0">
-            <Camera className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-[#111827]">Suivi photographique avant / après</p>
-            <p className="text-xs text-[#6B7280]">
-              Enregistrez vos photos privées sur cet appareil et comparez-les côte à côte ou avec curseur.
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('photos')}
-          className="h-10 px-4 rounded-xl border border-[#E5E9F0] text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] whitespace-nowrap cursor-pointer shrink-0"
-        >
-          Ouvrir l’album
-        </button>
       </div>
     </div>
   );

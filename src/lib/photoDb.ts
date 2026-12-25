@@ -1,6 +1,6 @@
 // IndexedDB helper for storing high-resolution progress photos and custom uploaded exercise images
 
-const DB_NAME = 'kineform_media_v1';
+const DB_NAME = 'kinetik_media_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'images';
 
@@ -79,9 +79,9 @@ export async function deleteImageFromDb(id: string): Promise<void> {
 }
 
 /**
- * Compress an uploaded image File into a crisp JPEG data URL (max dimension 1280px).
+ * Compress an uploaded image File into a crisp JPEG data URL (max dimension 1080px).
  */
-export function compressImageFile(file: File, maxDim = 1280, quality = 0.84): Promise<string> {
+export function compressImageFile(file: File, maxDim = 1080, quality = 0.74): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));

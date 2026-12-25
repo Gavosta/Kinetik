@@ -9,8 +9,8 @@ import type {
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
-const FOLDER_NAME = 'KineForm';
-const SYNC_FILE_NAME = 'kineform-sync.json';
+const FOLDER_NAME = 'Kinetik';
+const SYNC_FILE_NAME = 'kinetik-sync.json';
 
 export interface DriveSyncPayload {
   schemaVersion: 1;
@@ -143,7 +143,7 @@ export async function uploadSyncPayload(
     mimeType: 'application/json',
   };
 
-  const boundary = `kineform_boundary_${Date.now()}`;
+  const boundary = `kinetik_boundary_${Date.now()}`;
   const multipartBody =
     `--${boundary}\r\n` +
     'Content-Type: application/json; charset=UTF-8\r\n\r\n' +

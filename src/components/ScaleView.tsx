@@ -13,6 +13,8 @@ import {
   Bluetooth,
   BluetoothOff,
   Check,
+  CheckSquare,
+  ExternalLink,
   FileSpreadsheet,
   Plus,
   Trash2,
@@ -21,9 +23,9 @@ import type { UserProfile, WeightEntry } from '../types';
 import {
   type BluetoothConnectionHandle,
   type BluetoothStatus,
-  KNOWN_SCALE_BRANDS,
   type ScaleReading,
   connectBluetoothScale,
+  isBluetoothAllowedByPolicy,
   isWebBluetoothSupported,
   parseScaleCsv,
 } from '../lib/bluetoothScale';
@@ -43,6 +45,7 @@ interface ScaleViewProps {
   onAddWeight: (entry: WeightEntry) => void;
   onBulkAddWeights: (entries: WeightEntry[]) => void;
   onDeleteWeight: (id: string) => void;
+  onDeleteWeights: (ids: string[]) => void;
   onUpdateProfile: (profile: UserProfile) => void;
 }
 
@@ -62,11 +65,17 @@ export function ScaleView({
   onAddWeight,
   onBulkAddWeights,
   onDeleteWeight,
+  onDeleteWeights,
   onUpdateProfile,
 }: ScaleViewProps) {
-  const [btStatus, setBtStatus] = useState<BluetoothStatus>({
-    supported: isWebBluetoothSupported(),
-    state: 'idle',
+  const [btStatus, setBtStatus] = useState<BluetoothStatus>(() => {
+    const supported = isWebBluetoothSupported();
+    const allowed = isBluetoothAllowedByPolicy();
+    return {
+      supported,
+      blockedByPolicy: supported && !allowed,
+      state: 'idle',
+    };
   });
   const [liveReading, setLiveReading] = useState<ScaleReading | null>(null);
   const btHandleRef = useRef<BluetoothConnectionHandle | null>(null);
@@ -89,6 +98,11 @@ export function ScaleView({
   const [editingProfile, setEditingProfile] = useState(false);
   const [heightInput, setHeightInput] = useState(String(profile.heightCm));
   const [targetInput, setTargetInput] = useState(String(kgToUnit(profile.targetWeightKg, profile.unit)));
+
+  // Multi-selection delete mode for weigh-ins
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -241,6 +255,38 @@ export function ScaleView({
 
   const isConnected = btStatus.state === 'connected' || btStatus.state === 'reading';
 
+  const historyDesc = useMemo(() => [...sortedAsc].reverse(), [sortedAsc]);
+  const allWeightsSelected =
+    historyDesc.length > 0 && historyDesc.every((w) => selectedIds.includes(w.id));
+
+  const toggleSelectWeight = (id: string) => {
+    setConfirmDeleteBulk(false);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+    setConfirmDeleteBulk(false);
+  };
+
+  const toggleSelectAllWeights = () => {
+    setConfirmDeleteBulk(false);
+    if (allWeightsSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(historyDesc.map((w) => w.id));
+    }
+  };
+
+  const handleConfirmDeleteWeights = () => {
+    if (selectedIds.length === 0) return;
+    onDeleteWeights(selectedIds);
+    exitSelectMode();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
@@ -378,7 +424,9 @@ export function ScaleView({
               </h2>
               <p className="text-sm text-[#6B7280] mt-0.5 max-w-2xl">
                 {btStatus.message ||
-                  (btStatus.supported
+                  (btStatus.blockedByPolicy
+                    ? 'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans un onglet Chrome (ou utilisez l’app installée / APK Android) pour connecter votre balance, ou importez un fichier CSV.'
+                    : btStatus.supported
                     ? 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis lancez la détection directe via Web Bluetooth.'
                     : 'Web Bluetooth n’est pas actif sur ce navigateur (ex. Safari iOS ou fenêtre intégrée). Utilisez Chrome Android/Desktop en HTTPS, ou importez directement votre export CSV Renpho / Weight Watchers.')}
               </p>
@@ -386,23 +434,35 @@ export function ScaleView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleConnect}
-              disabled={btStatus.state === 'scanning'}
-              className={`h-11 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
-                isConnected
-                  ? 'border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2]'
-                  : 'bg-[#111827] text-white hover:bg-[#1F2937]'
-              }`}
-            >
-              <Bluetooth className="w-4 h-4" />
-              {btStatus.state === 'scanning'
-                ? 'Recherche…'
-                : isConnected
-                ? 'Déconnecter'
-                : 'Connecter (BLE)'}
-            </button>
+            {btStatus.blockedByPolicy ? (
+              <a
+                href={typeof window !== 'undefined' ? window.location.href : '/'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-11 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap hover:bg-[#1F2937] transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Ouvrir dans Chrome
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConnect}
+                disabled={btStatus.state === 'scanning'}
+                className={`h-11 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                  isConnected
+                    ? 'border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2]'
+                    : 'bg-[#111827] text-white hover:bg-[#1F2937]'
+                }`}
+              >
+                <Bluetooth className="w-4 h-4" />
+                {btStatus.state === 'scanning'
+                  ? 'Recherche…'
+                  : isConnected
+                  ? 'Déconnecter'
+                  : 'Connecter (BLE)'}
+              </button>
+            )}
 
             <button
               type="button"
@@ -449,17 +509,6 @@ export function ScaleView({
             {importNotice}
           </p>
         )}
-
-        {/* Supported scales matrix */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#F1F4F8]">
-          {KNOWN_SCALE_BRANDS.map((brand) => (
-            <div key={brand.name} className="text-xs space-y-0.5">
-              <p className="font-semibold text-[#111827]">{brand.name}</p>
-              <p className="text-[#6B7280] font-mono">{brand.protocol}</p>
-              <p className="text-[#4B5563]">{brand.status}</p>
-            </div>
-          ))}
-        </div>
       </div>
 
       {/* Chart + Manual Entry Split */}
@@ -659,8 +708,83 @@ export function ScaleView({
       </div>
 
       {/* History Table */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 overflow-x-auto">
-        <h2 className="text-base font-semibold text-[#111827] mb-3">Historique des pesées</h2>
+      <div className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-3 overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-[#111827]">Historique des pesées</h2>
+          {historyDesc.length > 0 && (
+            <button
+              type="button"
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                selectMode
+                  ? 'border-[#111827] bg-[#111827] text-white'
+                  : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              {selectMode ? 'Terminer' : 'Sélectionner'}
+            </button>
+          )}
+        </div>
+
+        {selectMode && historyDesc.length > 0 && (
+          <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-3 text-xs">
+              <button
+                type="button"
+                onClick={toggleSelectAllWeights}
+                className="font-medium text-[#111827] hover:underline cursor-pointer"
+              >
+                {allWeightsSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+              </button>
+              <span className="text-[#6B7280] tabular-nums">
+                {selectedIds.length} sélectionnée{selectedIds.length > 1 ? 's' : ''}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {confirmDeleteBulk ? (
+                <>
+                  <span className="text-xs font-medium text-[#DC3B2A]">Confirmer ?</span>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDeleteWeights}
+                    className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium hover:bg-[#B91C1C] cursor-pointer"
+                  >
+                    Effacer ({selectedIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteBulk(false)}
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => setConfirmDeleteBulk(true)}
+                    className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#B91C1C] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Effacer ({selectedIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exitSelectMode}
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {sortedAsc.length === 0 ? (
           <p className="text-sm text-[#6B7280] py-6 text-center">
             Aucune pesée enregistrée.
@@ -669,44 +793,75 @@ export function ScaleView({
           <table className="w-full text-left text-sm min-w-[540px]">
             <thead>
               <tr className="border-b border-[#E5E9F0] text-xs font-medium text-[#6B7280]">
+                {selectMode && <th className="py-2 pr-3 w-8" />}
                 <th className="py-2 pr-4">Date</th>
                 <th className="py-2 pr-4">Poids</th>
                 <th className="py-2 pr-4">Masse grasse</th>
                 <th className="py-2 pr-4">Muscle</th>
                 <th className="py-2 pr-4">Source</th>
-                <th className="py-2 text-right">Action</th>
+                {!selectMode && <th className="py-2 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F4F8]">
-              {[...sortedAsc].reverse().map((w) => (
-                <tr key={w.id}>
-                  <td className="py-2.5 pr-4 text-[#4B5563] whitespace-nowrap">
-                    {formatDateShort(w.date)}
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono font-semibold tabular-nums text-[#111827]">
-                    {formatWeight(w.weightKg, profile.unit)}
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
-                    {w.bodyFatPct ? `${w.bodyFatPct} %` : '—'}
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
-                    {w.muscleMassKg ? formatWeight(w.muscleMassKg, profile.unit) : '—'}
-                  </td>
-                  <td className="py-2.5 pr-4 text-xs text-[#6B7280]">
-                    {w.deviceName || SOURCE_LABEL[w.source]}
-                  </td>
-                  <td className="py-2.5 text-right">
-                    <button
-                      type="button"
-                      aria-label="Supprimer la mesure"
-                      onClick={() => onDeleteWeight(w.id)}
-                      className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {historyDesc.map((w) => {
+                const isSelected = selectedIds.includes(w.id);
+                return (
+                  <tr
+                    key={w.id}
+                    onClick={() => selectMode && toggleSelectWeight(w.id)}
+                    className={`transition-colors ${selectMode ? 'cursor-pointer' : ''} ${
+                      isSelected ? 'bg-[#FEF2F2]' : selectMode ? 'hover:bg-[#F8FAFC]' : ''
+                    }`}
+                  >
+                    {selectMode && (
+                      <td className="py-2.5 pr-3">
+                        <button
+                          type="button"
+                          aria-label={isSelected ? 'Désélectionner la pesée' : 'Sélectionner la pesée'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectWeight(w.id);
+                          }}
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#DC3B2A] border-[#DC3B2A] text-white'
+                              : 'bg-white border-[#CBD5E1] text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        </button>
+                      </td>
+                    )}
+                    <td className="py-2.5 pr-4 text-[#4B5563] whitespace-nowrap">
+                      {formatDateShort(w.date)}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono font-semibold tabular-nums text-[#111827]">
+                      {formatWeight(w.weightKg, profile.unit)}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
+                      {w.bodyFatPct ? `${w.bodyFatPct} %` : '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
+                      {w.muscleMassKg ? formatWeight(w.muscleMassKg, profile.unit) : '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-[#6B7280]">
+                      {w.deviceName || SOURCE_LABEL[w.source]}
+                    </td>
+                    {!selectMode && (
+                      <td className="py-2.5 text-right">
+                        <button
+                          type="button"
+                          aria-label="Supprimer la mesure"
+                          onClick={() => onDeleteWeight(w.id)}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

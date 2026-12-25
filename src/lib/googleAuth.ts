@@ -8,7 +8,7 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Single least-privilege scope: access ONLY files created/used by KineForm in Google Drive
+// Single least-privilege scope: access ONLY files created/used by Kinetik in Google Drive
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
