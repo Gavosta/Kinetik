@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, CheckSquare, Plus, Search, Timer, Trash2, X } from 'lucide-react';
-import type { Exercise, SetType, WorkoutExerciseLog, WorkoutSession, WorkoutSet } from '../types';
+import { Bookmark, Check, CheckSquare, ListChecks, Plus, Search, Timer, Trash2, X } from 'lucide-react';
+import type {
+  Exercise,
+  MuscleGroup,
+  SetType,
+  WorkoutExerciseLog,
+  WorkoutSession,
+  WorkoutSet,
+  WorkoutTemplate,
+} from '../types';
 import { MUSCLE_GROUPS } from '../data/exercises';
 import {
   formatDuration,
@@ -11,6 +19,7 @@ import {
   unitToKg,
 } from '../lib/utils';
 import { ExerciseImage } from './ExerciseImage';
+import { MuscleIcon } from './MuscleIcon';
 
 interface ActiveWorkoutSheetProps {
   isOpen: boolean;
@@ -21,9 +30,13 @@ interface ActiveWorkoutSheetProps {
   logs: WorkoutExerciseLog[];
   onChangeLogs: (logs: WorkoutExerciseLog[]) => void;
   exercises: Exercise[];
+  bookmarks?: string[];
+  templates?: WorkoutTemplate[];
   unit: 'kg' | 'lbs';
   onFinishWorkout: (session: WorkoutSession) => void;
   onDiscardWorkout: () => void;
+  onLoadTemplate?: (template: WorkoutTemplate) => void;
+  onSaveAsTemplate?: (name: string, logs: WorkoutExerciseLog[]) => void;
 }
 
 const REST_PRESETS = [45, 60, 90, 120, 180];
@@ -38,9 +51,13 @@ export function ActiveWorkoutSheet({
   logs,
   onChangeLogs,
   exercises,
+  bookmarks = [],
+  templates = [],
   unit,
   onFinishWorkout,
   onDiscardWorkout,
+  onLoadTemplate,
+  onSaveAsTemplate,
 }: ActiveWorkoutSheetProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [restRemaining, setRestRemaining] = useState<number | null>(null);
@@ -54,9 +71,12 @@ export function ActiveWorkoutSheet({
     }
   });
   const [showPicker, setShowPicker] = useState(false);
+  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerGroup, setPickerGroup] = useState<MuscleGroup | 'all' | 'bookmarks'>('all');
   const [selectLogId, setSelectLogId] = useState<string | null>(null);
   const [selectedSetIds, setSelectedSetIds] = useState<string[]>([]);
+  const [savedAsList, setSavedAsList] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -210,11 +230,29 @@ export function ActiveWorkoutSheet({
     });
   };
 
-  const pickerResults = exercises.filter((ex) => {
+  const pickerGroupCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const ex of exercises) {
+      map[ex.muscleGroup] = (map[ex.muscleGroup] || 0) + 1;
+    }
+    return map;
+  }, [exercises]);
+
+  const pickerResults = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
-    if (!q) return true;
-    return `${ex.name} ${ex.frenchName} ${ex.muscleGroup} ${ex.equipment}`.toLowerCase().includes(q);
-  });
+    return exercises.filter((ex) => {
+      if (pickerGroup === 'bookmarks' && !bookmarks.includes(ex.id)) return false;
+      if (pickerGroup !== 'all' && pickerGroup !== 'bookmarks' && ex.muscleGroup !== pickerGroup) {
+        return false;
+      }
+      if (!q) return true;
+      return `${ex.name} ${ex.frenchName} ${ex.muscleGroup} ${ex.equipment}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [exercises, bookmarks, pickerGroup, pickerQuery]);
+
+  const addedExerciseIds = useMemo(() => new Set(logs.map((l) => l.exerciseId)), [logs]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex justify-end">
@@ -325,14 +363,26 @@ export function ActiveWorkoutSheet({
               <p className="text-xs text-[#6B7280] mt-1">
                 Ajoutez vos exercices depuis votre bibliothèque (Pectoraux, Dos, Biceps, etc.).
               </p>
-              <button
-                type="button"
-                onClick={() => setShowPicker(true)}
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Choisir un exercice
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPicker(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Choisir un exercice
+                </button>
+                {templates.length > 0 && onLoadTemplate && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplatePicker(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E5E9F0] bg-white text-[#111827] text-sm font-medium hover:border-[#111827] cursor-pointer"
+                  >
+                    <ListChecks className="w-4 h-4" />
+                    Charger une liste
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             logs.map((log) => {
@@ -508,14 +558,52 @@ export function ActiveWorkoutSheet({
           )}
 
           {logs.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowPicker(true)}
-              className="w-full h-11 rounded-xl bg-white border border-[#E5E9F0] text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Ajouter un exercice
-            </button>
+            <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPicker(true)}
+                  className="flex-1 h-11 rounded-xl bg-white border border-[#E5E9F0] text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Ajouter un exercice
+                </button>
+                {templates.length > 0 && onLoadTemplate && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplatePicker(true)}
+                    className="flex-1 h-11 rounded-xl bg-white border border-[#E5E9F0] text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ListChecks className="w-4 h-4" />
+                    Charger une liste
+                  </button>
+                )}
+              </div>
+              {onSaveAsTemplate && (
+                <button
+                  type="button"
+                  disabled={savedAsList}
+                  onClick={() => {
+                    onSaveAsTemplate(sessionName.trim() || 'Ma liste d’exercices', logs);
+                    setSavedAsList(true);
+                    window.setTimeout(() => setSavedAsList(false), 2500);
+                  }}
+                  className="w-full h-9 rounded-xl text-xs font-medium text-[#6B7280] hover:text-[#111827] hover:bg-white/80 transition-colors flex items-center justify-center gap-1.5 disabled:text-[#15803D] cursor-pointer"
+                >
+                  {savedAsList ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Enregistrée dans « Mes listes »
+                    </>
+                  ) : (
+                    <>
+                      <ListChecks className="w-3.5 h-3.5" />
+                      Enregistrer cette séance dans « Mes listes »
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -540,44 +628,214 @@ export function ActiveWorkoutSheet({
 
         {/* Exercise Picker overlay inside drawer */}
         {showPicker && (
+          <div className="absolute inset-0 bg-white z-10 flex flex-col overflow-hidden">
+            <div className="shrink-0 bg-white px-4 sm:px-6 pt-3.5 pb-3 border-b border-[#E5E9F0] space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    autoFocus
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Rechercher un exercice…"
+                    className="w-full h-10 pl-9 pr-8 rounded-xl bg-[#F7F8FA] border border-[#E5E9F0] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:bg-white focus:border-[#111827]"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      aria-label="Effacer la recherche"
+                      onClick={() => setPickerQuery('')}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#111827] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPicker(false)}
+                  className="h-10 px-3 rounded-xl text-sm font-medium text-[#4B5563] hover:text-[#111827] hover:bg-[#F7F8FA] cursor-pointer shrink-0"
+                >
+                  Fermer
+                </button>
+              </div>
+
+              {/* Muscle group filter strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPickerGroup('all')}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-[64px] px-2 rounded-xl border transition-colors shrink-0 cursor-pointer ${
+                    pickerGroup === 'all'
+                      ? 'border-[#111827] bg-[#111827] text-white'
+                      : 'border-[#E5E9F0] bg-[#F7F8FA] text-[#4B5563] hover:border-[#C5CDD8]'
+                  }`}
+                >
+                  <span className="text-[11px] font-semibold whitespace-nowrap">Tous</span>
+                  <span className={`text-[10px] font-mono tabular-nums ${pickerGroup === 'all' ? 'text-white/75' : 'text-[#9CA3AF]'}`}>
+                    {exercises.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPickerGroup('bookmarks')}
+                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[62px] h-[64px] px-2 rounded-xl border transition-colors shrink-0 cursor-pointer ${
+                    pickerGroup === 'bookmarks'
+                      ? 'border-[#111827] bg-[#111827] text-white'
+                      : 'border-[#E5E9F0] bg-[#F7F8FA] text-[#4B5563] hover:border-[#C5CDD8]'
+                  }`}
+                >
+                  <Bookmark
+                    className={`w-4 h-4 ${pickerGroup === 'bookmarks' ? 'fill-white' : ''}`}
+                  />
+                  <span className="text-[10px] font-medium whitespace-nowrap tabular-nums">
+                    Favoris ({bookmarks.length})
+                  </span>
+                </button>
+
+                {MUSCLE_GROUPS.map((mg) => {
+                  const active = pickerGroup === mg.id;
+                  const count = pickerGroupCounts[mg.id] || 0;
+                  return (
+                    <button
+                      key={mg.id}
+                      type="button"
+                      onClick={() => setPickerGroup(mg.id)}
+                      className={`flex flex-col items-center justify-center gap-0.5 min-w-[68px] h-[64px] px-1.5 rounded-xl border transition-all shrink-0 cursor-pointer ${
+                        active
+                          ? 'border-[#111827] bg-white shadow-xs text-[#111827]'
+                          : 'border-transparent bg-[#F7F8FA] hover:bg-[#EDF0F5] text-[#6B7280]'
+                      }`}
+                    >
+                      <MuscleIcon
+                        group={mg.id}
+                        size={30}
+                        className={active ? 'opacity-100' : 'opacity-65'}
+                      />
+                      <span className="text-[10px] font-medium whitespace-nowrap leading-none">
+                        {mg.shortLabel}
+                        <span className="text-[#9CA3AF] ml-0.5 tabular-nums">{count}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
+                <span className="tabular-nums">
+                  {pickerResults.length} exercice{pickerResults.length > 1 ? 's' : ''}
+                  {pickerGroup !== 'all' && pickerGroup !== 'bookmarks'
+                    ? ` · ${MUSCLE_GROUPS.find((m) => m.id === pickerGroup)?.label || pickerGroup}`
+                    : pickerGroup === 'bookmarks'
+                    ? ' · Favoris'
+                    : ''}
+                </span>
+                {(pickerQuery || pickerGroup !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerQuery('');
+                      setPickerGroup('all');
+                    }}
+                    className="font-medium text-[#DC3B2A] hover:underline cursor-pointer"
+                  >
+                    Réinitialiser
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#F1F4F8]">
+              {pickerResults.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <p className="text-sm font-medium text-[#111827]">Aucun exercice trouvé</p>
+                  <p className="text-xs text-[#6B7280]">
+                    Essayez un autre mot-clé ou changez de groupe musculaire.
+                  </p>
+                </div>
+              ) : (
+                pickerResults.map((ex) => {
+                  const mg =
+                    MUSCLE_GROUPS.find((m) => m.id === ex.muscleGroup)?.label || ex.muscleGroup;
+                  const alreadyAdded = addedExerciseIds.has(ex.id);
+                  return (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => addExercise(ex)}
+                      className="w-full px-4 sm:px-6 py-3 flex items-center gap-3 hover:bg-[#F7F8FA] text-left cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-xl bg-[#F1F4FB] overflow-hidden shrink-0">
+                        <ExerciseImage exercise={ex} compact />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-[#111827] truncate">{ex.name}</p>
+                        <p className="text-xs text-[#6B7280] truncate">
+                          {mg} · {ex.equipment}
+                          {alreadyAdded ? ' · Déjà dans la séance' : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                          alreadyAdded
+                            ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#15803D]'
+                            : 'border-[#DCE2EA] bg-white text-[#4B5563]'
+                        }`}
+                      >
+                        {alreadyAdded ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Plus className="w-4 h-4" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Saved lists picker overlay inside drawer */}
+        {showTemplatePicker && onLoadTemplate && (
           <div className="absolute inset-0 bg-white z-10 flex flex-col">
-            <div className="px-4 sm:px-6 py-3.5 border-b border-[#E5E9F0] flex items-center gap-3">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  autoFocus
-                  value={pickerQuery}
-                  onChange={(e) => setPickerQuery(e.target.value)}
-                  placeholder="Rechercher un exercice…"
-                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F7F8FA] text-sm focus:outline-none"
-                />
+            <div className="px-4 sm:px-6 py-3.5 border-b border-[#E5E9F0] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#111827]">Charger une liste</h3>
+                <p className="text-xs text-[#6B7280]">
+                  Les exercices non présents seront ajoutés à votre séance.
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowPicker(false)}
+                onClick={() => setShowTemplatePicker(false)}
                 className="text-sm font-medium text-[#4B5563] hover:text-[#111827] px-2 cursor-pointer"
               >
                 Fermer
               </button>
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-[#F1F4F8]">
-              {pickerResults.map((ex) => {
-                const mg = MUSCLE_GROUPS.find((m) => m.id === ex.muscleGroup)?.label || ex.muscleGroup;
+              {templates.map((tpl) => {
+                const totalSets = tpl.exercises.reduce((acc, ex) => acc + ex.targetSets, 0);
                 return (
                   <button
-                    key={ex.id}
+                    key={tpl.id}
                     type="button"
-                    onClick={() => addExercise(ex)}
-                    className="w-full px-4 sm:px-6 py-3 flex items-center gap-3 hover:bg-[#F7F8FA] text-left cursor-pointer"
+                    onClick={() => {
+                      onLoadTemplate(tpl);
+                      setShowTemplatePicker(false);
+                    }}
+                    className="w-full px-4 sm:px-6 py-3.5 flex items-center gap-3 hover:bg-[#F7F8FA] text-left cursor-pointer"
                   >
-                    <div className="w-12 h-12 rounded-xl bg-[#F1F4FB] overflow-hidden shrink-0">
-                      <ExerciseImage exercise={ex} compact />
+                    <div className="w-10 h-10 rounded-xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                      <ListChecks className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-[#111827] truncate">{ex.name}</p>
-                      <p className="text-xs text-[#6B7280] truncate">
-                        {mg} · {ex.equipment}
+                      <p className="text-sm font-semibold text-[#111827] truncate">{tpl.name}</p>
+                      <p className="text-xs text-[#6B7280] tabular-nums">
+                        {tpl.exercises.length} exercice{tpl.exercises.length > 1 ? 's' : ''} · {totalSets} série{totalSets > 1 ? 's' : ''}
                       </p>
                     </div>
                     <Plus className="w-4 h-4 text-[#4B5563] shrink-0" />

@@ -72,6 +72,22 @@ export interface WorkoutSession {
   notes?: string;
 }
 
+export interface WorkoutTemplateExercise {
+  exerciseId: string;
+  targetSets: number;
+  targetReps: number;
+  defaultWeightKg: number;
+}
+
+export interface WorkoutTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  exercises: WorkoutTemplateExercise[];
+  createdAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
 export type CardioActivity =
   | 'Course à pied'
   | 'Vélo'

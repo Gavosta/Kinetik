@@ -19,6 +19,7 @@ import type {
   WeightEntry,
   WorkoutExerciseLog,
   WorkoutSession,
+  WorkoutTemplate,
 } from './types';
 import {
   loadBookmarks,
@@ -27,6 +28,7 @@ import {
   loadPedometer,
   loadPhotos,
   loadProfile,
+  loadTemplates,
   loadWeights,
   loadWorkouts,
   saveBookmarks,
@@ -35,6 +37,7 @@ import {
   savePedometer,
   savePhotos,
   saveProfile,
+  saveTemplates,
   saveWeights,
   saveWorkouts,
 } from './lib/storage';
@@ -63,6 +66,9 @@ const SettingsView = lazy(() =>
 );
 const ReleaseNotesModal = lazy(() =>
   import('./components/ReleaseNotesModal').then((m) => ({ default: m.ReleaseNotesModal }))
+);
+const StartWorkoutModal = lazy(() =>
+  import('./components/StartWorkoutModal').then((m) => ({ default: m.StartWorkoutModal }))
 );
 import {
   clearGoogleAccessToken,
@@ -126,9 +132,12 @@ export default function App() {
   const [pedometer, setPedometer] = useState<PedometerEntry[]>(() => loadPedometer());
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
+  const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => loadTemplates());
+  const [exerciseSubTab, setExerciseSubTab] = useState<'catalog' | 'lists'>('catalog');
 
   // Active strength workout state
   const [workoutOpen, setWorkoutOpen] = useState(false);
+  const [startModalOpen, setStartModalOpen] = useState(false);
   const [workoutStartedAt, setWorkoutStartedAt] = useState<string | null>(null);
   const [workoutName, setWorkoutName] = useState('Séance musculation');
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutExerciseLog[]>([]);
@@ -157,6 +166,7 @@ export default function App() {
   useEffect(() => savePedometer(pedometer), [pedometer]);
   useEffect(() => saveWeights(weights), [weights]);
   useEffect(() => savePhotos(photos), [photos]);
+  useEffect(() => saveTemplates(templates), [templates]);
   useEffect(() => {
     try {
       localStorage.setItem(DRIVE_PREFS_KEY, JSON.stringify(drivePrefs));
@@ -207,6 +217,55 @@ export default function App() {
     notify('Exercice supprimé.');
   };
 
+  const buildLogsFromTemplate = (tpl: WorkoutTemplate): WorkoutExerciseLog[] => {
+    const validIds = new Set(exercises.map((e) => e.id));
+    return tpl.exercises
+      .filter((item) => validIds.has(item.exerciseId))
+      .map((item) => ({
+        id: generateId('log'),
+        exerciseId: item.exerciseId,
+        sets: Array.from({ length: Math.max(1, item.targetSets) }, () => ({
+          id: generateId('set'),
+          weightKg: item.defaultWeightKg,
+          reps: item.targetReps,
+          completed: false,
+          type: 'working' as const,
+        })),
+      }));
+  };
+
+  const handleCreateTemplate = (template: WorkoutTemplate) => {
+    setTemplates((prev) => [template, ...prev]);
+    notify(`Liste « ${template.name} » créée.`);
+  };
+
+  const handleUpdateTemplate = (template: WorkoutTemplate) => {
+    setTemplates((prev) => prev.map((t) => (t.id === template.id ? template : t)));
+  };
+
+  const handleDeleteTemplate = (templateId: string) => {
+    setTemplates((prev) => prev.filter((t) => t.id !== templateId));
+    notify('Liste supprimée.');
+  };
+
+  const handleSaveActiveAsTemplate = (name: string, logs: WorkoutExerciseLog[]) => {
+    const now = new Date().toISOString();
+    const tpl: WorkoutTemplate = {
+      id: generateId('tpl'),
+      name,
+      exercises: logs.map((log) => ({
+        exerciseId: log.exerciseId,
+        targetSets: Math.max(1, log.sets.length),
+        targetReps: log.sets[0]?.reps || 10,
+        defaultWeightKg: log.sets[0]?.weightKg ?? 20,
+      })),
+      createdAt: now,
+      updatedAt: now,
+    };
+    setTemplates((prev) => [tpl, ...prev]);
+    notify(`Liste « ${tpl.name} » enregistrée.`);
+  };
+
   const ensureActiveWorkout = () => {
     if (!workoutStartedAt) {
       setWorkoutStartedAt(new Date().toISOString());
@@ -214,9 +273,47 @@ export default function App() {
     }
   };
 
-  const handleStartWorkout = () => {
-    ensureActiveWorkout();
+  const handleStartEmptyWorkout = () => {
+    setStartModalOpen(false);
+    setWorkoutStartedAt(new Date().toISOString());
+    setWorkoutName('Séance musculation');
+    setWorkoutLogs([]);
     setWorkoutOpen(true);
+  };
+
+  const handleStartFromTemplate = (tpl: WorkoutTemplate) => {
+    setStartModalOpen(false);
+    setWorkoutStartedAt(new Date().toISOString());
+    setWorkoutName(tpl.name);
+    setWorkoutLogs(buildLogsFromTemplate(tpl));
+    setWorkoutOpen(true);
+    notify(`Séance « ${tpl.name} » démarrée.`);
+  };
+
+  const handleLoadTemplateIntoActive = (tpl: WorkoutTemplate) => {
+    ensureActiveWorkout();
+    const incoming = buildLogsFromTemplate(tpl);
+    setWorkoutLogs((prev) => {
+      const existing = new Set(prev.map((l) => l.exerciseId));
+      const fresh = incoming.filter((l) => !existing.has(l.exerciseId));
+      return [...prev, ...fresh];
+    });
+    if (workoutLogs.length === 0) {
+      setWorkoutName(tpl.name);
+    }
+    notify(`Liste « ${tpl.name} » chargée.`);
+  };
+
+  const handleStartWorkout = () => {
+    if (workoutStartedAt) {
+      setWorkoutOpen(true);
+      return;
+    }
+    if (templates.length > 0) {
+      setStartModalOpen(true);
+      return;
+    }
+    handleStartEmptyWorkout();
   };
 
   const handleAddToActiveWorkout = (exercise: Exercise) => {
@@ -440,6 +537,7 @@ export default function App() {
         weights,
         photos,
         exercises,
+        templates,
       });
       const meta = await uploadSyncPayload(googleToken, payload, driveRemoteFile?.id ?? null);
       setDriveRemoteFile(meta);
@@ -450,7 +548,7 @@ export default function App() {
     } finally {
       setDriveBusy(false);
     }
-  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, photos, exercises, driveRemoteFile, handleDriveError]);
+  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, photos, exercises, templates, driveRemoteFile, handleDriveError]);
 
   const handleRestoreFromDrive = async (): Promise<DriveSyncPayload | null> => {
     if (!googleToken || !driveRemoteFile) return null;
@@ -468,6 +566,9 @@ export default function App() {
       }
       setWeights(Array.isArray(payload.weights) ? payload.weights : []);
       setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
+      if (Array.isArray(payload.templates)) {
+        setTemplates(payload.templates);
+      }
       const lastPerf = payload.exerciseLastPerformed || {};
       const customList = Array.isArray(payload.customExercises) ? payload.customExercises : [];
       const mergedBuiltIns = INITIAL_EXERCISES.map((ex) =>
@@ -517,7 +618,7 @@ export default function App() {
     }, 2500);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, bookmarks, workouts, cardio, pedometer, weights, photos, drivePrefs.autoSync]);
+  }, [profile, bookmarks, workouts, cardio, pedometer, weights, photos, templates, drivePrefs.autoSync]);
 
   const hasOngoingSession = Boolean(workoutStartedAt);
 
@@ -618,6 +719,9 @@ export default function App() {
                 exercises={exercises}
                 bookmarks={bookmarks}
                 workouts={workouts}
+                templates={templates}
+                initialSubTab={exerciseSubTab}
+                onChangeSubTab={setExerciseSubTab}
                 unit={profile.unit}
                 onToggleBookmark={handleToggleBookmark}
                 onAddExercise={handleAddExercise}
@@ -625,6 +729,10 @@ export default function App() {
                 onDeleteExercise={handleDeleteExercise}
                 onAddToActiveWorkout={handleAddToActiveWorkout}
                 onDeleteWorkoutSets={handleDeleteWorkoutSets}
+                onCreateTemplate={handleCreateTemplate}
+                onUpdateTemplate={handleUpdateTemplate}
+                onDeleteTemplate={handleDeleteTemplate}
+                onStartFromTemplate={handleStartFromTemplate}
               />
             )}
 
@@ -755,6 +863,22 @@ export default function App() {
 
       {/* Lazy-mounted drawers & modals */}
       <Suspense fallback={null}>
+        {startModalOpen && (
+          <StartWorkoutModal
+            isOpen={startModalOpen}
+            templates={templates}
+            exercises={exercises}
+            onClose={() => setStartModalOpen(false)}
+            onStartEmpty={handleStartEmptyWorkout}
+            onStartTemplate={handleStartFromTemplate}
+            onManageLists={() => {
+              setStartModalOpen(false);
+              setExerciseSubTab('lists');
+              setActiveTab('exercises');
+            }}
+          />
+        )}
+
         {workoutOpen && (
           <ActiveWorkoutSheet
             isOpen={workoutOpen}
@@ -765,9 +889,13 @@ export default function App() {
             logs={workoutLogs}
             onChangeLogs={setWorkoutLogs}
             exercises={exercises}
+            bookmarks={bookmarks}
+            templates={templates}
             unit={profile.unit}
             onFinishWorkout={handleFinishWorkout}
             onDiscardWorkout={handleDiscardWorkout}
+            onLoadTemplate={handleLoadTemplateIntoActive}
+            onSaveAsTemplate={handleSaveActiveAsTemplate}
           />
         )}
 

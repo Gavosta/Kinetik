@@ -7,6 +7,7 @@ import type {
   UserProfile,
   WeightEntry,
   WorkoutSession,
+  WorkoutTemplate,
 } from '../types';
 
 const KEYS = {
@@ -18,6 +19,7 @@ const KEYS = {
   pedometer: 'kinetik_pedometer_v1',
   weights: 'kinetik_weights_v1',
   photos: 'kinetik_photos_v1',
+  templates: 'kinetik_templates_v1',
 };
 
 const LEGACY_KEYS: Record<string, string> = {
@@ -139,4 +141,12 @@ export function loadPhotos(): ProgressPhoto[] {
 }
 export function savePhotos(photos: ProgressPhoto[]): void {
   writeJson(KEYS.photos, photos);
+}
+
+export function loadTemplates(): WorkoutTemplate[] {
+  const saved = readJson<WorkoutTemplate[]>(KEYS.templates, []);
+  return Array.isArray(saved) ? saved : [];
+}
+export function saveTemplates(templates: WorkoutTemplate[]): void {
+  writeJson(KEYS.templates, templates);
 }

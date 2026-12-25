@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Dumbbell,
   HelpCircle,
+  ListChecks,
   Plus,
   Search,
   Trash2,
@@ -13,16 +14,27 @@ import {
   X,
 } from 'lucide-react';
 import { MUSCLE_GROUPS } from '../data/exercises';
-import type { EquipmentType, Exercise, MuscleGroup, WorkoutSession } from '../types';
+import type {
+  EquipmentType,
+  Exercise,
+  MuscleGroup,
+  WorkoutSession,
+  WorkoutTemplate,
+} from '../types';
 import { compressImageFile, saveImageToDb } from '../lib/photoDb';
 import { calcEpley1RM, formatDateShort, formatWeight, generateId } from '../lib/utils';
+import { AddExerciseTargetModal } from './AddExerciseTargetModal';
 import { ExerciseImage } from './ExerciseImage';
+import { ExerciseListsTab } from './ExerciseListsTab';
 import { MuscleIcon } from './MuscleIcon';
 
 interface ExerciseLibraryProps {
   exercises: Exercise[];
   bookmarks: string[];
   workouts: WorkoutSession[];
+  templates: WorkoutTemplate[];
+  initialSubTab?: 'catalog' | 'lists';
+  onChangeSubTab?: (tab: 'catalog' | 'lists') => void;
   unit: 'kg' | 'lbs';
   onToggleBookmark: (id: string) => void;
   onAddExercise: (exercise: Exercise) => void;
@@ -30,6 +42,10 @@ interface ExerciseLibraryProps {
   onDeleteExercise: (exerciseId: string) => void;
   onAddToActiveWorkout: (exercise: Exercise) => void;
   onDeleteWorkoutSets: (targets: Array<{ workoutId: string; logId: string; setId: string }>) => void;
+  onCreateTemplate: (template: WorkoutTemplate) => void;
+  onUpdateTemplate: (template: WorkoutTemplate) => void;
+  onDeleteTemplate: (templateId: string) => void;
+  onStartFromTemplate: (template: WorkoutTemplate) => void;
 }
 
 const EQUIPMENT_OPTIONS: EquipmentType[] = [
@@ -50,6 +66,9 @@ export function ExerciseLibrary({
   exercises,
   bookmarks,
   workouts,
+  templates,
+  initialSubTab = 'catalog',
+  onChangeSubTab,
   unit,
   onToggleBookmark,
   onAddExercise,
@@ -57,7 +76,25 @@ export function ExerciseLibrary({
   onDeleteExercise,
   onAddToActiveWorkout,
   onDeleteWorkoutSets,
+  onCreateTemplate,
+  onUpdateTemplate,
+  onDeleteTemplate,
+  onStartFromTemplate,
 }: ExerciseLibraryProps) {
+  const [subTab, setSubTab] = useState<'catalog' | 'lists'>(initialSubTab);
+  const [quickListName, setQuickListName] = useState('');
+  const [showListChooser, setShowListChooser] = useState(false);
+  const [targetModalExercise, setTargetModalExercise] = useState<Exercise | null>(null);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const switchSubTab = (tab: 'catalog' | 'lists') => {
+    setSubTab(tab);
+    onChangeSubTab?.(tab);
+  };
+
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('pectoraux');
   const [searchQuery, setSearchQuery] = useState('');
   const [equipmentFilter, setEquipmentFilter] = useState<EquipmentType | 'all'>('all');
@@ -145,9 +182,33 @@ export function ExerciseLibrary({
   }, [exercises]);
 
   const handleQuickAdd = (exercise: Exercise) => {
+    setTargetModalExercise(exercise);
+  };
+
+  const handleConfirmAddToActive = (exercise: Exercise) => {
     onAddToActiveWorkout(exercise);
     setJustAddedId(exercise.id);
     window.setTimeout(() => setJustAddedId(null), 1200);
+  };
+
+  const handleCreateTemplateWithNamedExercise = (name: string, exerciseId: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const now = new Date().toISOString();
+    onCreateTemplate({
+      id: generateId('tpl'),
+      name: trimmed,
+      exercises: [
+        {
+          exerciseId,
+          targetSets: 3,
+          targetReps: 10,
+          defaultWeightKg: 20,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    });
   };
 
   const handleNewFile = async (file?: File) => {
@@ -282,6 +343,48 @@ export function ExerciseLibrary({
     setSelectSetsMode(false);
     setSelectedSetKeys([]);
     setConfirmDeleteSets(false);
+    setShowListChooser(false);
+    setQuickListName('');
+  };
+
+  const toggleExerciseInTemplate = (tpl: WorkoutTemplate, exerciseId: string) => {
+    const exists = tpl.exercises.some((item) => item.exerciseId === exerciseId);
+    onUpdateTemplate({
+      ...tpl,
+      exercises: exists
+        ? tpl.exercises.filter((item) => item.exerciseId !== exerciseId)
+        : [
+            ...tpl.exercises,
+            {
+              exerciseId,
+              targetSets: 3,
+              targetReps: 10,
+              defaultWeightKg: 20,
+            },
+          ],
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleQuickCreateListWithExercise = (exerciseId: string) => {
+    const trimmed = quickListName.trim();
+    if (!trimmed) return;
+    const now = new Date().toISOString();
+    onCreateTemplate({
+      id: generateId('tpl'),
+      name: trimmed,
+      exercises: [
+        {
+          exerciseId,
+          targetSets: 3,
+          targetReps: 10,
+          defaultWeightKg: 20,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    });
+    setQuickListName('');
   };
 
   const toggleSetKey = (key: string) => {
@@ -370,7 +473,7 @@ export function ExerciseLibrary({
           </div>
           <button
             type="button"
-            aria-label={`Ajouter ${ex.name} à la séance`}
+            aria-label={`Ajouter ${ex.name} à la séance ou à une liste`}
             onClick={(e) => {
               e.stopPropagation();
               handleQuickAdd(ex);
@@ -399,6 +502,54 @@ export function ExerciseLibrary({
         onChange={(e) => handleReplacePhoto(e.target.files?.[0])}
       />
 
+      {/* Sub-tab switcher: Catalogue vs Mes listes */}
+      <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+        <button
+          type="button"
+          onClick={() => switchSubTab('catalog')}
+          className={`h-9 px-4 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+            subTab === 'catalog'
+              ? 'bg-[#111827] text-white'
+              : 'text-[#6B7280] hover:text-[#111827]'
+          }`}
+        >
+          <Dumbbell className="w-4 h-4" />
+          Catalogue
+        </button>
+        <button
+          type="button"
+          onClick={() => switchSubTab('lists')}
+          className={`h-9 px-4 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+            subTab === 'lists'
+              ? 'bg-[#111827] text-white'
+              : 'text-[#6B7280] hover:text-[#111827]'
+          }`}
+        >
+          <ListChecks className="w-4 h-4" />
+          Mes listes
+          <span
+            className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${
+              subTab === 'lists' ? 'bg-white/20 text-white' : 'bg-[#F3F4F6] text-[#4B5563]'
+            }`}
+          >
+            {templates.length}
+          </span>
+        </button>
+      </div>
+
+      {subTab === 'lists' ? (
+        <ExerciseListsTab
+          templates={templates}
+          exercises={exercises}
+          bookmarks={bookmarks}
+          unit={unit}
+          onCreateTemplate={onCreateTemplate}
+          onUpdateTemplate={onUpdateTemplate}
+          onDeleteTemplate={onDeleteTemplate}
+          onStartFromTemplate={onStartFromTemplate}
+        />
+      ) : (
+        <>
       {/* Anatomical Muscle-Group Selector Strip */}
       <div className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-2.5">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
@@ -579,6 +730,8 @@ export function ExerciseLibrary({
           </>
         )}
       </section>
+        </>
+      )}
 
       {/* Exercise Detail Modal / Bottom Sheet */}
       {selectedExercise && (
@@ -805,12 +958,100 @@ export function ExerciseLibrary({
                 </div>
               )}
 
-              <div className="flex items-center gap-3 pt-2">
+              {/* Add / remove exercise from saved lists */}
+              <div className="border-t border-[#E5E9F0] pt-4 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowListChooser((prev) => !prev)}
+                  className="w-full h-10 px-3.5 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors flex items-center justify-between cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ListChecks className="w-4 h-4 text-[#4B5563]" />
+                    Ajouter à une de mes listes
+                  </span>
+                  <span className="text-[#6B7280] tabular-nums">
+                    {
+                      templates.filter((t) =>
+                        t.exercises.some((item) => item.exerciseId === selectedExercise.id)
+                      ).length
+                    }{' '}
+                    liste
+                    {templates.filter((t) =>
+                      t.exercises.some((item) => item.exerciseId === selectedExercise.id)
+                    ).length > 1
+                      ? 's'
+                      : ''}
+                  </span>
+                </button>
+
+                {showListChooser && (
+                  <div className="rounded-xl border border-[#E5E9F0] bg-white p-3 space-y-2">
+                    {templates.length > 0 && (
+                      <div className="space-y-1 max-h-40 overflow-y-auto">
+                        {templates.map((tpl) => {
+                          const included = tpl.exercises.some(
+                            (item) => item.exerciseId === selectedExercise.id
+                          );
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => toggleExerciseInTemplate(tpl, selectedExercise.id)}
+                              className={`w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                included
+                                  ? 'bg-[#F0FDF4] text-[#15803D]'
+                                  : 'hover:bg-[#F7F8FA] text-[#111827]'
+                              }`}
+                            >
+                              <span className="truncate">{tpl.name}</span>
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                  included
+                                    ? 'bg-[#15803D] text-white'
+                                    : 'border border-[#CBD5E1] bg-white text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" strokeWidth={2.5} />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={quickListName}
+                        onChange={(e) => setQuickListName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleQuickCreateListWithExercise(selectedExercise.id);
+                          }
+                        }}
+                        placeholder="Nouvelle liste (ex. Push)…"
+                        className="flex-1 h-9 px-3 rounded-lg border border-[#E5E9F0] text-xs focus:outline-none focus:border-[#111827]"
+                      />
+                      <button
+                        type="button"
+                        disabled={!quickListName.trim()}
+                        onClick={() => handleQuickCreateListWithExercise(selectedExercise.id)}
+                        className="h-9 px-3 rounded-lg bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Créer
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => {
                     onAddToActiveWorkout(selectedExercise);
-                    setSelectedExercise(null);
+                    closeDetailModal();
                   }}
                   className="flex-1 h-12 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
@@ -823,7 +1064,7 @@ export function ExerciseLibrary({
                     aria-label="Supprimer l’exercice personnalisé"
                     onClick={() => {
                       onDeleteExercise(selectedExercise.id);
-                      setSelectedExercise(null);
+                      closeDetailModal();
                     }}
                     className="h-12 w-12 rounded-xl border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
                   >
@@ -990,6 +1231,15 @@ export function ExerciseLibrary({
           </form>
         </div>
       )}
+
+      <AddExerciseTargetModal
+        exercise={targetModalExercise}
+        templates={templates}
+        onClose={() => setTargetModalExercise(null)}
+        onAddToActiveWorkout={handleConfirmAddToActive}
+        onToggleInTemplate={toggleExerciseInTemplate}
+        onCreateTemplateWithExercise={handleCreateTemplateWithNamedExercise}
+      />
     </div>
   );
 }

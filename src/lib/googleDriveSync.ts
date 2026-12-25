@@ -6,6 +6,7 @@ import type {
   UserProfile,
   WeightEntry,
   WorkoutSession,
+  WorkoutTemplate,
 } from '../types';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -25,6 +26,7 @@ export interface DriveSyncPayload {
   photos: ProgressPhoto[];
   customExercises: Exercise[];
   exerciseLastPerformed: Record<string, string>;
+  templates?: WorkoutTemplate[];
 }
 
 export interface DriveFileMeta {
@@ -184,6 +186,7 @@ export function buildSyncPayload(state: {
   weights: WeightEntry[];
   photos: ProgressPhoto[];
   exercises: Exercise[];
+  templates?: WorkoutTemplate[];
 }): DriveSyncPayload {
   const customExercises = state.exercises.filter((e) => e.isCustom);
   const exerciseLastPerformed: Record<string, string> = {};
@@ -204,5 +207,6 @@ export function buildSyncPayload(state: {
     photos: state.photos,
     customExercises,
     exerciseLastPerformed,
+    templates: state.templates ?? [],
   };
 }

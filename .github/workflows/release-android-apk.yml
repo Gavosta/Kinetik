@@ -17,17 +17,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -100,15 +100,26 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          # Ensure Gradle can locate Android SDK
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR" ]; then
+            printf "sdk.dir=%s\n" "$SDK_DIR" > android/local.properties
+          fi
           # Sync Android versionName & versionCode from computed release version
-          sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.version.outputs.code }}/" android/app/build.gradle
-          sed -i -E "s/versionName \"[^\"]+\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.version.outputs.code }}/" android/app/build.gradle
+            sed -i -E "s/versionName \"[^\"]+\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
+          fi
 
       - name: Build Android APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
+          if [ ! -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
+            echo "APK not found at app/build/outputs/apk/debug/app-debug.apk"
+            exit 1
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk "../Kinetik-${{ steps.version.outputs.tag }}.apk"
 
       - name: Extract changelog notes for this version
@@ -130,13 +141,13 @@ jobs:
           ' "${{ steps.version.outputs.version }}"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Kinetik-${{ steps.version.outputs.tag }}-apk
           path: Kinetik-${{ steps.version.outputs.tag }}.apk
 
       - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Kinetik ${{ steps.version.outputs.tag }}

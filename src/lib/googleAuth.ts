@@ -53,6 +53,23 @@ export async function signInWithGoogleDrive(): Promise<{ user: User; accessToken
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        `Le domaine « ${host} » n'est pas autorisé dans Firebase Authentication (projet ${firebaseConfig.projectId}). Ajoutez-le dans la console Firebase → Authentication → Settings → Authorized domains.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'La fenêtre de connexion Google a été bloquée par le navigateur. Autorisez les pop-ups puis réessayez.'
+      );
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Connexion Google annulée.');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
