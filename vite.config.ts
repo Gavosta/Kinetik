@@ -19,7 +19,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.png', 'kinetik-logo.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.png', 'kinetik-wordmark.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'Kinetik — Musculation & Cardio',
@@ -59,7 +59,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           // Precache core app shell & icons only (keep first load fast; exercise photos are runtime-cached)
-          globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}', 'pwa-*.png', 'apple-touch-icon.png', 'favicon.png', 'kinetik-logo.png'],
+          globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}', 'pwa-*.png', 'apple-touch-icon.png', 'favicon.png', 'kinetik-wordmark.png'],
           runtimeCaching: [
             {
               urlPattern: /\/assets\/(exercises|muscles)\/.*\.(png|jpg|jpeg|webp)$/i,

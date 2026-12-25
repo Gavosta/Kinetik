@@ -628,20 +628,20 @@ export default function App() {
       {/* Top Bar Contract: [Wordmark] — [5 single-line nav links] — [Drive + Install + primary action] */}
       <header className="sticky top-0 z-30 pt-safe bg-white/95 backdrop-blur-md border-b border-[#E5E9F0]">
         <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand logo & wordmark */}
+          {/* Zone 1: Brand wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
-            className="inline-flex items-center gap-2 font-display text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Kinetik — Accueil"
+            className="inline-flex items-center shrink-0 cursor-pointer"
           >
             <img
-              src="/kinetik-logo.png"
-              alt=""
-              width={36}
-              height={36}
-              className="w-8 h-8 md:w-9 md:h-9 object-contain shrink-0"
+              src="/kinetik-wordmark.png"
+              alt="Kinetik"
+              width={134}
+              height={42}
+              className="h-8 sm:h-9 md:h-10 w-auto object-contain shrink-0"
             />
-            <span>Kinetik</span>
           </button>
 
           {/* Zone 2: Clean single-line typography nav links (desktop) */}
