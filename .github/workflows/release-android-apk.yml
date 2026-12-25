@@ -209,13 +209,22 @@ jobs:
           fi
 
       - name: Restore optional Android debug keystore for stable SHA-1
+        id: keystore
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
             mkdir -p "$HOME/.android"
-            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "Restored persistent debug.keystore from GitHub Secrets"
+            printf "%s" "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            if ! keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "ERROR: Secret ANDROID_DEBUG_KEYSTORE_BASE64 is not a valid Android debug keystore (expected alias=androiddebugkey, password=android)."
+              exit 1
+            fi
+            echo "Restored and verified persistent debug.keystore from GitHub Secrets"
+            echo "permanent=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "WARNING: ANDROID_DEBUG_KEYSTORE_BASE64 secret not set — using a temporary debug keystore."
+            echo "permanent=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build Android APK
@@ -245,12 +254,14 @@ jobs:
         id: notes
         env:
           APK_SHA1: ${{ steps.build_apk.outputs.sha1 }}
+          KEY_PERMANENT: ${{ steps.keystore.outputs.permanent }}
         run: |
           node -e '
             const fs = require("fs");
             const { execSync } = require("child_process");
             const ver = process.argv[1];
             const sha1 = process.env.APK_SHA1 || "";
+            const permanent = process.env.KEY_PERMANENT === "true";
             const md = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
             const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
             const match = md.match(re);
@@ -259,8 +270,11 @@ jobs:
               const lastCommit = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim();
               body = `### Modifications\n- ${lastCommit || `Mise à jour ${ver} de Kinetik.`}`;
             }
-            const shaLine = sha1 ? `\n🔐 **SHA-1 APK (OAuth Google Android)** : \`${sha1}\`\n` : "";
-            fs.writeFileSync("RELEASE_NOTES.md", `${body}\n\n---\n📦 **Fichier Android** : \`Kinetik-v${ver}.apk\`${shaLine}`);
+            const signLine = permanent
+              ? "\n✅ **Signature** : clé permanente (`ANDROID_DEBUG_KEYSTORE_BASE64`)\n"
+              : "\n⚠️ **Signature** : clé temporaire (ajoutez le secret GitHub `ANDROID_DEBUG_KEYSTORE_BASE64`)\n";
+            const shaLine = sha1 ? `🔐 **SHA-1 APK (OAuth Google Android)** : \`${sha1}\`\n` : "";
+            fs.writeFileSync("RELEASE_NOTES.md", `${body}\n\n---\n📦 **Fichier Android** : \`Kinetik-v${ver}.apk\`${signLine}${shaLine}`);
           ' "${{ steps.version.outputs.version }}"
 
       - name: Upload APK artifact
