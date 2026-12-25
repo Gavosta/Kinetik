@@ -101,6 +101,51 @@ jobs:
           fi
           npx cap sync android
 
+          # Replace default Capacitor Android launcher icons with the Kinetik logo
+          if [ -f "public/pwa-512x512.png" ] && [ -f "public/pwa-maskable-512x512.png" ]; then
+            if ! command -v convert >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+            fi
+            RES_DIR="android/app/src/main/res"
+            mkdir -p "$RES_DIR/values"
+            cat > "$RES_DIR/values/ic_launcher_background.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#000000</color>
+          </resources>
+          XML
+
+            generate_density() {
+              local density="$1"
+              local sq_size="$2"
+              local fg_size="$3"
+              local dir="$RES_DIR/mipmap-${density}"
+              mkdir -p "$dir"
+              convert public/pwa-512x512.png -resize "${sq_size}x${sq_size}" -strip "$dir/ic_launcher.png"
+              convert public/pwa-512x512.png -resize "${sq_size}x${sq_size}" \
+                \( +clone -alpha extract -draw "fill black polygon 0,0 0,${sq_size} ${sq_size},${sq_size} ${sq_size},0" -fill white -draw "circle $((sq_size/2)),$((sq_size/2)) $((sq_size/2)),0" \) \
+                -alpha off -compose CopyOpacity -composite -strip "$dir/ic_launcher_round.png"
+              convert public/pwa-maskable-512x512.png -resize "${fg_size}x${fg_size}" -strip "$dir/ic_launcher_foreground.png"
+              if [ -f "$dir/ic_launcher_background.png" ]; then
+                convert -size "${fg_size}x${fg_size}" xc:"#000000" -strip "$dir/ic_launcher_background.png"
+              fi
+            }
+
+            generate_density mdpi    48  108
+            generate_density hdpi    72  162
+            generate_density xhdpi   96  216
+            generate_density xxhdpi  144 324
+            generate_density xxxhdpi 192 432
+
+            # Force solid black adaptive icon background if XML exists
+            for xml in "$RES_DIR"/mipmap-anydpi-v26/ic_launcher*.xml; do
+              if [ -f "$xml" ]; then
+                sed -i -E 's/@mipmap\/ic_launcher_background/@color\/ic_launcher_background/g' "$xml"
+              fi
+            done
+            echo "Replaced Android launcher icons with Kinetik logo"
+          fi
+
           # Explicitly run SocialLogin hook to guarantee compileOnly properties for disabled providers
           if [ -f "node_modules/@capgo/capacitor-social-login/scripts/configure-dependencies.js" ]; then
             (
