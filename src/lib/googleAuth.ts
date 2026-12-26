@@ -97,6 +97,14 @@ function formatNativeGoogleError(err: unknown): Error {
       `Aucun compte Google compatible ou empreinte SHA-1 non enregistrée pour com.kinetik.app (projet ${firebaseConfig.projectId}).`
     );
   }
+  if (
+    lower.includes('account reauth failed') ||
+    lower.includes('[16]')
+  ) {
+    return new Error(
+      `Connexion Google refusée ([16]). L’empreinte SHA-1 de cet APK n’est pas enregistrée pour com.kinetik.app (projet ${firebaseConfig.projectId}), ou la session du compte Google doit être réinitialisée sur le téléphone.`
+    );
+  }
   if (lower.includes('modifiedmainactivity')) {
     return new Error(
       'MainActivity Android doit être reconstruite avec la dernière version du workflow GitHub pour autoriser Google Drive.'
@@ -132,19 +140,40 @@ export function initGoogleAuth(
 async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; accessToken: string }> {
   await ensureNativeGoogleAuthReady();
 
+  const loginOptions = {
+    scopes: SCOPES,
+    style: 'standard' as const,
+    filterByAuthorizedAccounts: false,
+    forceRefreshToken: true,
+  };
+
   let loginResult;
   try {
     loginResult = await SocialLogin.login({
       provider: 'google',
-      options: {
-        scopes: SCOPES,
-        style: 'standard',
-        filterByAuthorizedAccounts: false,
-        forceRefreshToken: true,
-      },
+      options: loginOptions,
     });
   } catch (err) {
-    throw formatNativeGoogleError(err);
+    const raw = err instanceof Error ? err.message : String(err ?? '');
+    const lower = raw.toLowerCase();
+    // Retry once after clearing stale Android Credential Manager state on [16] Account reauth failed
+    if (lower.includes('account reauth failed') || lower.includes('[16]')) {
+      try {
+        await SocialLogin.logout({ provider: 'google' });
+      } catch {
+        // ignore clear error before retry
+      }
+      try {
+        loginResult = await SocialLogin.login({
+          provider: 'google',
+          options: loginOptions,
+        });
+      } catch (retryErr) {
+        throw formatNativeGoogleError(retryErr);
+      }
+    } else {
+      throw formatNativeGoogleError(err);
+    }
   }
 
   if (loginResult.result.responseType !== 'online') {
