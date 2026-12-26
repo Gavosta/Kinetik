@@ -36,6 +36,7 @@ export interface EnduranceInfo {
 }
 
 export interface CardioMachineReading {
+  deviceId?: string;
   machineKind: FitnessMachineKind;
   machineLabel: string;
   suggestedActivity: CardioActivity;
@@ -57,7 +58,9 @@ export interface CardioBluetoothStatus {
   supported: boolean;
   blockedByPolicy?: boolean;
   state: 'idle' | 'scanning' | 'connected' | 'reading' | 'reconnecting' | 'error';
+  deviceId?: string;
   deviceName?: string;
+  machineKind?: FitnessMachineKind;
   machineLabel?: string;
   message?: string;
   lastSyncAt?: number;
@@ -65,8 +68,18 @@ export interface CardioBluetoothStatus {
 }
 
 export interface CardioBluetoothHandle {
+  deviceId: string;
   deviceName: string;
   disconnect: () => void;
+}
+
+export interface SavedCardioDevice {
+  id: string;
+  name: string;
+  machineKind: FitnessMachineKind;
+  machineLabel: string;
+  autoConnect: boolean;
+  lastConnectedAt: string; // ISO
 }
 
 export const ENDURANCE_ZONES: Record<
@@ -240,6 +253,8 @@ const CARDIO_FILTERS: Array<{ services?: Array<number | string>; namePrefix?: st
 
 const LAST_MACHINE_STORAGE_KEY = 'kinetik_last_cardio_machine_name';
 const LAST_MACHINE_ID_STORAGE_KEY = 'kinetik_last_cardio_machine_id';
+const SAVED_DEVICES_STORAGE_KEY = 'kinetik_saved_cardio_devices_v1';
+const AUTO_CONNECT_PREF_KEY = 'kinetik_cardio_autoconnect_v1';
 
 const CARDIO_SERVICE_UUID_STRINGS = new Set(
   CARDIO_OPTIONAL_SERVICES.map((u) => normalizeBleUuid(u))
@@ -267,6 +282,116 @@ export function getLastCardioMachineId(): string | null {
   } catch {
     return null;
   }
+}
+
+export function getCardioAutoConnectEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(AUTO_CONNECT_PREF_KEY);
+    if (raw === null) return true; // auto-connect saved devices by default
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setCardioAutoConnectEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(AUTO_CONNECT_PREF_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadSavedCardioDevices(): SavedCardioDevice[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_DEVICES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SavedCardioDevice[];
+      if (Array.isArray(parsed)) {
+        return parsed.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
+      }
+    }
+    // Migrate legacy single last device
+    const legacyId = getLastCardioMachineId();
+    const legacyName = getLastCardioMachineName();
+    if (legacyName || legacyId) {
+      const kind = guessKindFromName(legacyName || '');
+      const migrated: SavedCardioDevice = {
+        id: legacyId || `web:${legacyName}`,
+        name: legacyName || 'Machine cardio',
+        machineKind: kind,
+        machineLabel: MACHINE_KIND_META[kind].label,
+        autoConnect: true,
+        lastConnectedAt: new Date().toISOString(),
+      };
+      window.localStorage.setItem(SAVED_DEVICES_STORAGE_KEY, JSON.stringify([migrated]));
+      return [migrated];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedCardioDevices(devices: SavedCardioDevice[]): void {
+  try {
+    window.localStorage.setItem(SAVED_DEVICES_STORAGE_KEY, JSON.stringify(devices));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function upsertSavedCardioDevice(entry: {
+  id: string;
+  name: string;
+  machineKind?: FitnessMachineKind;
+  machineLabel?: string;
+  autoConnect?: boolean;
+}): SavedCardioDevice[] {
+  const existing = loadSavedCardioDevices();
+  const prev = existing.find((d) => d.id === entry.id || d.name === entry.name);
+  const kind = entry.machineKind || prev?.machineKind || guessKindFromName(entry.name);
+  const label = entry.machineLabel || prev?.machineLabel || MACHINE_KIND_META[kind].label;
+  const nextEntry: SavedCardioDevice = {
+    id: entry.id,
+    name: entry.name,
+    machineKind: kind,
+    machineLabel: label,
+    autoConnect: entry.autoConnect ?? prev?.autoConnect ?? true,
+    lastConnectedAt: new Date().toISOString(),
+  };
+  const nextList = [
+    nextEntry,
+    ...existing.filter((d) => d.id !== entry.id && d.name !== entry.name),
+  ];
+  writeSavedCardioDevices(nextList);
+  saveLastCardioMachineName(entry.name, entry.id);
+  return nextList;
+}
+
+export function setSavedCardioDeviceAutoConnect(
+  deviceId: string,
+  autoConnect: boolean
+): SavedCardioDevice[] {
+  const nextList = loadSavedCardioDevices().map((d) =>
+    d.id === deviceId ? { ...d, autoConnect } : d
+  );
+  writeSavedCardioDevices(nextList);
+  return nextList;
+}
+
+export function removeSavedCardioDevice(deviceId: string): SavedCardioDevice[] {
+  const nextList = loadSavedCardioDevices().filter((d) => d.id !== deviceId);
+  writeSavedCardioDevices(nextList);
+  if (getLastCardioMachineId() === deviceId) {
+    try {
+      window.localStorage.removeItem(LAST_MACHINE_ID_STORAGE_KEY);
+      window.localStorage.removeItem(LAST_MACHINE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  return nextList;
 }
 
 function saveLastCardioMachineName(name: string, deviceId?: string): void {
@@ -819,6 +944,7 @@ type BtServer = {
 };
 
 type BtDevice = {
+  id?: string;
   name?: string;
   addEventListener?: (event: 'gattserverdisconnected', handler: () => void) => void;
   removeEventListener?: (event: 'gattserverdisconnected', handler: () => void) => void;
@@ -842,16 +968,18 @@ type BtNav = Navigator & {
 async function attachToCardioDevice(
   device: BtDevice,
   onReading: (reading: CardioMachineReading) => void,
-  onStatus: (status: CardioBluetoothStatus) => void
+  onStatus: (status: CardioBluetoothStatus) => void,
+  options?: { silentFail?: boolean }
 ): Promise<CardioBluetoothHandle> {
   const deviceName = device.name || 'Machine cardio';
-  saveLastCardioMachineName(deviceName);
+  const deviceId = device.id || `web:${deviceName}`;
 
   let manualDisconnect = false;
   let connectingInProgress = true;
   let reconnectTimer: number | null = null;
   let reconnectAttempt = 0;
-  let activeMachineLabel = MACHINE_KIND_META[guessKindFromName(deviceName)].label;
+  let activeKind: FitnessMachineKind = guessKindFromName(deviceName);
+  let activeMachineLabel = MACHINE_KIND_META[activeKind].label;
 
   const clearReconnectTimer = () => {
     if (reconnectTimer !== null) {
@@ -865,7 +993,7 @@ async function attachToCardioDevice(
     connectingInProgress = true;
 
     let services: BtService[] = [];
-    const maxAttempts = isReconnect ? 1 : 3;
+    const maxAttempts = isReconnect || options?.silentFail ? 1 : 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (manualDisconnect) {
@@ -873,18 +1001,22 @@ async function attachToCardioDevice(
         return false;
       }
       try {
-        onStatus({
-          supported: true,
-          state: isReconnect ? 'reconnecting' : 'connected',
-          deviceName,
-          machineLabel: activeMachineLabel,
-          reconnectAttempt: isReconnect ? reconnectAttempt : undefined,
-          message: isReconnect
-            ? `Connexion interrompue — reconnexion auto à ${deviceName} (#${reconnectAttempt})…`
-            : attempt === 1
-            ? `Connexion à ${deviceName}…`
-            : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
-        });
+        if (!options?.silentFail || isReconnect) {
+          onStatus({
+            supported: true,
+            state: isReconnect ? 'reconnecting' : 'connected',
+            deviceId,
+            deviceName,
+            machineKind: activeKind,
+            machineLabel: activeMachineLabel,
+            reconnectAttempt: isReconnect ? reconnectAttempt : undefined,
+            message: isReconnect
+              ? `Connexion interrompue — reconnexion auto à ${deviceName} (#${reconnectAttempt})…`
+              : attempt === 1
+              ? `Connexion à ${deviceName}…`
+              : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
+          });
+        }
 
         const server = await device.gatt.connect();
         await sleep(350);
@@ -966,27 +1098,8 @@ async function attachToCardioDevice(
             char.addEventListener('characteristicvaluechanged', (ev) => {
               const value = ev.target.value;
               if (!value) return;
-              let reading: CardioMachineReading | null = null;
-              if (uuid.includes('2acd')) {
-                reading = parseTreadmillData(value, deviceName);
-              } else if (uuid.includes('2ad2')) {
-                reading = parseIndoorBikeData(value, deviceName);
-              } else if (uuid.includes('2ace')) {
-                reading = parseCrossTrainerData(value, deviceName);
-              } else if (uuid.includes('2ad1')) {
-                reading = parseRowerData(value, deviceName);
-              } else if (uuid.includes('2acf')) {
-                reading = parseStepperData(value, deviceName, false);
-              } else if (uuid.includes('2ad0')) {
-                reading = parseStepperData(value, deviceName, true);
-              } else if (uuid.includes('2a37')) {
-                reading = parseHeartRate2A37(value, deviceName);
-              } else if (uuid.includes('2a53')) {
-                reading = parseRsc2A53(value, deviceName);
-              } else if (uuid.includes('2a63')) {
-                reading = parseCyclingPower2A63(value, deviceName);
-              }
-              if (reading) onReading(reading);
+              const reading = parseCardioCharacteristicValue(uuid, value, deviceName);
+              if (reading) onReading({ ...reading, deviceId });
             });
           } catch {
             // ignore characteristic refusing notifications
@@ -999,12 +1112,21 @@ async function attachToCardioDevice(
 
     connectingInProgress = false;
     reconnectAttempt = 0;
+    activeKind = detectedKind;
     activeMachineLabel = MACHINE_KIND_META[detectedKind].label;
+    upsertSavedCardioDevice({
+      id: deviceId,
+      name: deviceName,
+      machineKind: activeKind,
+      machineLabel: activeMachineLabel,
+    });
 
     onStatus({
       supported: true,
       state: 'reading',
+      deviceId,
       deviceName,
+      machineKind: activeKind,
       machineLabel: activeMachineLabel,
       lastSyncAt: Date.now(),
       message:
@@ -1025,7 +1147,9 @@ async function attachToCardioDevice(
     onStatus({
       supported: true,
       state: 'reconnecting',
+      deviceId,
       deviceName,
+      machineKind: activeKind,
       machineLabel: activeMachineLabel,
       reconnectAttempt,
       message: `Signal perdu — reconnexion automatique à ${deviceName} dans ${Math.round(delayMs / 1000)} s…`,
@@ -1056,6 +1180,7 @@ async function attachToCardioDevice(
   }
 
   return {
+    deviceId,
     deviceName,
     disconnect: () => {
       manualDisconnect = true;
@@ -1184,7 +1309,8 @@ export async function connectNativeCardioMachine(
   let connectingInProgress = true;
   let reconnectTimer: number | null = null;
   let reconnectAttempt = 0;
-  let activeMachineLabel = MACHINE_KIND_META[guessKindFromName(deviceName)].label;
+  let activeKind: FitnessMachineKind = guessKindFromName(deviceName);
+  let activeMachineLabel = MACHINE_KIND_META[activeKind].label;
 
   const clearReconnectTimer = () => {
     if (reconnectTimer !== null) {
@@ -1210,7 +1336,9 @@ export async function connectNativeCardioMachine(
           onStatus({
             supported: true,
             state: isReconnect ? 'reconnecting' : 'connected',
+            deviceId,
             deviceName,
+            machineKind: activeKind,
             machineLabel: activeMachineLabel,
             reconnectAttempt: isReconnect ? reconnectAttempt : undefined,
             message: isReconnect
@@ -1293,7 +1421,7 @@ export async function connectNativeCardioMachine(
           await BleClient.startNotifications(deviceId, svc.uuid, char.uuid, (value) => {
             if (!value || value.byteLength === 0) return;
             const reading = parseCardioCharacteristicValue(uuid, value, deviceName);
-            if (reading) onReading(reading);
+            if (reading) onReading({ ...reading, deviceId });
           });
           subscribed++;
         } catch {
@@ -1304,13 +1432,21 @@ export async function connectNativeCardioMachine(
 
     connectingInProgress = false;
     reconnectAttempt = 0;
+    activeKind = detectedKind;
     activeMachineLabel = MACHINE_KIND_META[detectedKind].label;
-    saveLastCardioMachineName(deviceName, deviceId);
+    upsertSavedCardioDevice({
+      id: deviceId,
+      name: deviceName,
+      machineKind: activeKind,
+      machineLabel: activeMachineLabel,
+    });
 
     onStatus({
       supported: true,
       state: 'reading',
+      deviceId,
       deviceName,
+      machineKind: activeKind,
       machineLabel: activeMachineLabel,
       lastSyncAt: Date.now(),
       message:
@@ -1331,7 +1467,9 @@ export async function connectNativeCardioMachine(
     onStatus({
       supported: true,
       state: 'reconnecting',
+      deviceId,
       deviceName,
+      machineKind: activeKind,
       machineLabel: activeMachineLabel,
       reconnectAttempt,
       message: `Signal perdu — reconnexion automatique à ${deviceName} dans ${Math.round(delayMs / 1000)} s…`,
@@ -1351,6 +1489,7 @@ export async function connectNativeCardioMachine(
     await ensureNativeBleReady();
     await connectAndSubscribe(false);
     return {
+      deviceId,
       deviceName,
       disconnect: () => {
         manualDisconnect = true;
@@ -1377,44 +1516,148 @@ export async function connectNativeCardioMachine(
   }
 }
 
-/** Attempts silent reconnect to the previously authorized cardio machine (Chrome / Android APK). */
-export async function tryReconnectCardioMachineBluetooth(
+/** Attempts silent reconnect to one or more saved cardio devices simultaneously. */
+export async function tryReconnectSavedCardioDevices(
+  savedDevices: SavedCardioDevice[],
+  skipDeviceIds: Set<string>,
+  onReading: (reading: CardioMachineReading) => void,
+  onStatus: (status: CardioBluetoothStatus) => void,
+  onHandle?: (handle: CardioBluetoothHandle) => void
+): Promise<CardioBluetoothHandle[]> {
+  const handles: CardioBluetoothHandle[] = [];
+  const targets = savedDevices.filter((d) => d.autoConnect && !skipDeviceIds.has(d.id));
+  if (targets.length === 0) return handles;
+
+  if (isNativeBluetoothPlatform()) {
+    // Connect sequentially on Android to prevent concurrent GATT status 133 collisions
+    for (const saved of targets) {
+      if (skipDeviceIds.has(saved.id)) continue;
+      try {
+        const handle = await connectNativeCardioMachine(
+          { deviceId: saved.id, name: saved.name },
+          onReading,
+          onStatus,
+          { silentFail: true }
+        );
+        if (handle) {
+          handles.push(handle);
+          onHandle?.(handle);
+        }
+      } catch {
+        // device likely out of range or powered off — try next saved device
+      }
+    }
+    return handles;
+  }
+
+  if (!isWebBluetoothSupported() || !isBluetoothAllowedByPolicy()) return handles;
+  const bt = (navigator as BtNav).bluetooth;
+  if (!bt.getDevices) return handles;
+
+  try {
+    const authorizedDevices = await bt.getDevices();
+    if (!authorizedDevices || authorizedDevices.length === 0) return handles;
+
+    for (const saved of targets) {
+      const matched = authorizedDevices.find(
+        (d) =>
+          (d.id && d.id === saved.id) ||
+          (d.name && d.name === saved.name)
+      );
+      if (!matched || !matched.gatt) continue;
+      const key = matched.id || `web:${matched.name || saved.name}`;
+      if (skipDeviceIds.has(key)) continue;
+
+      try {
+        const handle = await attachToCardioDevice(matched, onReading, onStatus, {
+          silentFail: true,
+        });
+        handles.push(handle);
+        onHandle?.(handle);
+      } catch {
+        // device out of range or busy — continue checking remaining saved devices
+      }
+    }
+  } catch {
+    // ignore getDevices failure
+  }
+
+  return handles;
+}
+
+/** Attempts silent reconnect to a single specific saved Web Bluetooth device by id/name. */
+export async function connectSavedWebCardioDevice(
+  saved: SavedCardioDevice,
   onReading: (reading: CardioMachineReading) => void,
   onStatus: (status: CardioBluetoothStatus) => void
 ): Promise<CardioBluetoothHandle | null> {
-  if (isNativeBluetoothPlatform()) {
-    const lastId = getLastCardioMachineId();
-    const lastName = getLastCardioMachineName();
-    if (!lastId) return null;
-    try {
-      return await connectNativeCardioMachine(
-        { deviceId: lastId, name: lastName || 'Machine cardio' },
-        onReading,
-        onStatus,
-        { silentFail: true }
-      );
-    } catch {
-      return null;
-    }
-  }
-
   if (!isWebBluetoothSupported() || !isBluetoothAllowedByPolicy()) return null;
   const bt = (navigator as BtNav).bluetooth;
   if (!bt.getDevices) return null;
 
   try {
-    const devices = await bt.getDevices();
-    if (!devices || devices.length === 0) return null;
-
-    const lastName = getLastCardioMachineName();
-    const matched =
-      (lastName && devices.find((d) => d.name === lastName)) ||
-      devices.find((d) => isLikelyCardioDeviceName(d.name));
-
+    const authorizedDevices = await bt.getDevices();
+    const matched = authorizedDevices.find(
+      (d) =>
+        (d.id && d.id === saved.id) ||
+        (d.name && d.name === saved.name)
+    );
     if (!matched || !matched.gatt) return null;
-
-    return await attachToCardioDevice(matched, onReading, onStatus);
-  } catch {
+    return await attachToCardioDevice(matched, onReading, onStatus, { silentFail: false });
+  } catch (err) {
+    onStatus({
+      supported: true,
+      state: 'error',
+      deviceId: saved.id,
+      deviceName: saved.name,
+      message: err instanceof Error ? err.message : `Impossible de reconnecter ${saved.name}.`,
+    });
     return null;
   }
+}
+
+/** Attempts silent reconnect to the previously authorized cardio machine (Chrome / Android APK). */
+export async function tryReconnectCardioMachineBluetooth(
+  onReading: (reading: CardioMachineReading) => void,
+  onStatus: (status: CardioBluetoothStatus) => void
+): Promise<CardioBluetoothHandle | null> {
+  const saved = loadSavedCardioDevices();
+  const fallbackTargets: SavedCardioDevice[] =
+    saved.length > 0
+      ? saved
+      : getLastCardioMachineId() || getLastCardioMachineName()
+      ? [
+          {
+            id: getLastCardioMachineId() || `web:${getLastCardioMachineName()}`,
+            name: getLastCardioMachineName() || 'Machine cardio',
+            machineKind: guessKindFromName(getLastCardioMachineName() || ''),
+            machineLabel: MACHINE_KIND_META[guessKindFromName(getLastCardioMachineName() || '')].label,
+            autoConnect: true,
+            lastConnectedAt: new Date().toISOString(),
+          },
+        ]
+      : [];
+  const handles = await tryReconnectSavedCardioDevices(
+    fallbackTargets,
+    new Set(),
+    onReading,
+    onStatus
+  );
+  if (handles.length > 0) return handles[0];
+
+  if (!isNativeBluetoothPlatform() && isWebBluetoothSupported() && isBluetoothAllowedByPolicy()) {
+    const bt = (navigator as BtNav).bluetooth;
+    if (bt.getDevices) {
+      try {
+        const devices = await bt.getDevices();
+        const matched = devices.find((d) => isLikelyCardioDeviceName(d.name));
+        if (matched && matched.gatt) {
+          return await attachToCardioDevice(matched, onReading, onStatus, { silentFail: true });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
 }

@@ -26,22 +26,17 @@ import {
 import type { CardioActivity, CardioSession, PedometerEntry } from '../types';
 import { PedometerSection } from './PedometerSection';
 import {
-  type CardioBluetoothHandle,
   type CardioBluetoothStatus,
-  type CardioMachineReading,
   type EnduranceZoneNumber,
+  type SavedCardioDevice,
   ENDURANCE_ZONES,
   computeEnduranceZone,
-  connectCardioMachineBluetooth,
-  connectNativeCardioMachine,
-  getLastCardioMachineName,
   isLikelyCardioScanResult,
-  tryReconnectCardioMachineBluetooth,
 } from '../lib/bluetoothCardio';
 import {
-  isBluetoothAllowedByPolicy,
-  isBluetoothSupported,
-} from '../lib/bluetoothScale';
+  type CardioManagerSnapshot,
+  cardioDeviceManager,
+} from '../lib/cardioDeviceManager';
 import {
   type DiscoveredBleDevice,
   isNativeBluetoothPlatform,
@@ -146,38 +141,91 @@ export function CardioView({
   const [notes, setNotes] = useState('');
   const [formMsg, setFormMsg] = useState<string | null>(null);
 
-  // Bluetooth fitness machine state
-  const [btStatus, setBtStatus] = useState<CardioBluetoothStatus>(() => {
-    const supported = isBluetoothSupported();
-    const isNative = isNativeBluetoothPlatform();
-    const allowed = isNative || isBluetoothAllowedByPolicy();
-    return {
-      supported,
-      blockedByPolicy: supported && !allowed,
-      state: 'idle',
-    };
-  });
+  // Persistent multi-device Bluetooth manager state (stays alive across tabs)
+  const [btSnap, setBtSnap] = useState<CardioManagerSnapshot>(() =>
+    cardioDeviceManager.getSnapshot()
+  );
   const [blePickerOpen, setBlePickerOpen] = useState(false);
-  const [liveMachine, setLiveMachine] = useState<CardioMachineReading | null>(null);
-  const [lastSavedMachineName] = useState<string | null>(() => getLastCardioMachineName());
 
-  const btHandleRef = useRef<CardioBluetoothHandle | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const hrSamplesRef = useRef<number[]>([]);
-  const speedSamplesRef = useRef<number[]>([]);
-  const powerSamplesRef = useRef<number[]>([]);
-  const cadenceSamplesRef = useRef<number[]>([]);
-  const machineSuppliesElapsedRef = useRef(false);
   const autoTimerStartedRef = useRef(false);
-  const hasReceivedReadingRef = useRef(false);
 
-  const isBtConnected =
-    btStatus.state === 'connected' ||
-    btStatus.state === 'reading' ||
-    btStatus.state === 'reconnecting';
+  const liveMachine = btSnap.mergedLive;
+  const activeDevices = btSnap.activeDevices;
+  const savedDevices = btSnap.savedDevices;
+  const isBtConnected = activeDevices.length > 0;
+  const isBtLive = activeDevices.some((d) => d.state === 'reading');
+  const isBtReconnecting =
+    activeDevices.length > 0 &&
+    activeDevices.every((d) => d.state === 'reconnecting');
 
-  const isBtLive = btStatus.state === 'reading';
-  const isBtReconnecting = btStatus.state === 'reconnecting';
+  // Legacy btStatus adapter for existing layout checks
+  const btStatus: CardioBluetoothStatus = {
+    supported: btSnap.supported,
+    blockedByPolicy: btSnap.blockedByPolicy,
+    state: btSnap.scanning
+      ? 'scanning'
+      : isBtLive
+      ? 'reading'
+      : isBtReconnecting
+      ? 'reconnecting'
+      : isBtConnected
+      ? 'connected'
+      : btSnap.lastError
+      ? 'error'
+      : 'idle',
+    deviceName: liveMachine?.deviceName || activeDevices[0]?.name,
+    machineLabel: liveMachine?.machineLabel || activeDevices[0]?.machineLabel,
+    lastSyncAt: activeDevices
+      .map((d) => d.lastSyncAt || 0)
+      .reduce((max, t) => Math.max(max, t), 0) || undefined,
+    message: btSnap.lastError || btSnap.statusMessage || undefined,
+  };
+
+  // Subscribe to persistent multi-device manager (does NOT disconnect on tab switch!)
+  useEffect(() => {
+    const unsubscribe = cardioDeviceManager.subscribe((next) => {
+      setBtSnap(next);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Sync merged live metrics into form fields and timer
+  useEffect(() => {
+    if (!liveMachine) return;
+
+    setActivity(liveMachine.suggestedActivity);
+
+    if (liveMachine.distanceKm !== undefined && liveMachine.distanceKm > 0) {
+      setDistanceKm(String(liveMachine.distanceKm));
+    }
+    if (liveMachine.calories !== undefined && liveMachine.calories > 0) {
+      setCalories(String(liveMachine.calories));
+    }
+    if (liveMachine.inclinePct !== undefined) {
+      setInclinePct(String(liveMachine.inclinePct));
+    }
+    if (btSnap.avgHr !== null) {
+      setAvgHr(String(btSnap.avgHr));
+    }
+    if (liveMachine.elapsedSec !== undefined && liveMachine.elapsedSec >= 0) {
+      setTimerSec(liveMachine.elapsedSec);
+      if (autoTimerStartedRef.current) {
+        autoTimerStartedRef.current = false;
+        setRunning(false);
+      }
+    } else if (
+      !btSnap.machineSuppliesElapsed &&
+      !autoTimerStartedRef.current &&
+      ((liveMachine.speedKmh ?? 0) > 0 ||
+        (liveMachine.cadenceRpm ?? 0) > 0 ||
+        (liveMachine.powerWatts ?? 0) > 0 ||
+        (liveMachine.heartRateBpm ?? 0) > 0)
+    ) {
+      autoTimerStartedRef.current = true;
+      setRunning(true);
+    }
+  }, [liveMachine, btSnap.avgHr, btSnap.machineSuppliesElapsed]);
 
   // Keep real-time clock ticking while on Cardio tab (1s while connected, 30s otherwise)
   useEffect(() => {
@@ -234,183 +282,50 @@ export function CardioView({
     };
   }, [isBtConnected]);
 
-  const handleReading = (reading: CardioMachineReading) => {
-    const now = Date.now();
-    setNowTs(now);
-
-    if (!hasReceivedReadingRef.current) {
-      hasReceivedReadingRef.current = true;
-      setSessionDateIso(new Date(now).toISOString());
-    }
-
-    setLiveMachine((prev) => ({
-      ...prev,
-      ...reading,
-      speedKmh: reading.speedKmh ?? prev?.speedKmh,
-      distanceKm: reading.distanceKm ?? prev?.distanceKm,
-      cadenceRpm: reading.cadenceRpm ?? prev?.cadenceRpm,
-      powerWatts: reading.powerWatts ?? prev?.powerWatts,
-      calories: reading.calories ?? prev?.calories,
-      heartRateBpm: reading.heartRateBpm ?? prev?.heartRateBpm,
-      inclinePct: reading.inclinePct ?? prev?.inclinePct,
-      resistanceLevel: reading.resistanceLevel ?? prev?.resistanceLevel,
-      met: reading.met ?? prev?.met,
-      elapsedSec: reading.elapsedSec ?? prev?.elapsedSec,
-    }));
-
-    setBtStatus((prev) => ({
-      ...prev,
-      state: 'reading',
-      lastSyncAt: now,
-      deviceName: reading.deviceName || prev.deviceName,
-      machineLabel: reading.machineLabel || prev.machineLabel,
-      message: `Synchronisée en direct avec ${reading.deviceName} (${reading.machineLabel}).`,
-    }));
-
-    setActivity(reading.suggestedActivity);
-
-    if (reading.distanceKm !== undefined && reading.distanceKm >= 0) {
-      setDistanceKm(reading.distanceKm > 0 ? String(reading.distanceKm) : '');
-    }
-    if (reading.calories !== undefined && reading.calories >= 0) {
-      setCalories(reading.calories > 0 ? String(reading.calories) : '');
-    }
-    if (reading.inclinePct !== undefined) {
-      setInclinePct(String(reading.inclinePct));
-    }
-    if (reading.heartRateBpm !== undefined && reading.heartRateBpm > 0) {
-      hrSamplesRef.current.push(reading.heartRateBpm);
-      const avg = Math.round(
-        hrSamplesRef.current.reduce((a, b) => a + b, 0) / hrSamplesRef.current.length
-      );
-      setAvgHr(String(avg));
-    }
-    if (reading.speedKmh !== undefined && reading.speedKmh > 0) {
-      speedSamplesRef.current.push(reading.speedKmh);
-    }
-    if (reading.powerWatts !== undefined && reading.powerWatts > 0) {
-      powerSamplesRef.current.push(reading.powerWatts);
-    }
-    if (reading.cadenceRpm !== undefined && reading.cadenceRpm > 0) {
-      cadenceSamplesRef.current.push(reading.cadenceRpm);
-    }
-
-    if (reading.elapsedSec !== undefined && reading.elapsedSec >= 0) {
-      machineSuppliesElapsedRef.current = true;
-      setTimerSec(reading.elapsedSec);
-      // Stop local increment when the machine supplies authoritative elapsed time
-      if (autoTimerStartedRef.current) {
-        autoTimerStartedRef.current = false;
-        setRunning(false);
-      }
-    } else if (
-      !machineSuppliesElapsedRef.current &&
-      !autoTimerStartedRef.current &&
-      ((reading.speedKmh ?? 0) > 0 ||
-        (reading.cadenceRpm ?? 0) > 0 ||
-        (reading.powerWatts ?? 0) > 0 ||
-        (reading.heartRateBpm ?? 0) > 0)
-    ) {
-      autoTimerStartedRef.current = true;
-      setRunning(true);
-    }
-  };
-
-  // Silent auto-reconnect to last authorized machine on mount (supported in Chrome / Android APK)
-  useEffect(() => {
-    let active = true;
-    void tryReconnectCardioMachineBluetooth(
-      (reading) => {
-        if (active) handleReading(reading);
-      },
-      (status) => {
-        if (!active) return;
-        if (status.state === 'idle' || status.state === 'error') {
-          btHandleRef.current = null;
-        }
-        setBtStatus(status);
-      }
-    ).then((handle) => {
-      if (!active) {
-        handle?.disconnect();
-        return;
-      }
-      if (handle) btHandleRef.current = handle;
-    });
-
-    return () => {
-      active = false;
-      btHandleRef.current?.disconnect();
-      btHandleRef.current = null;
-    };
-  }, []);
-
   useEffect(() => {
     if (!running) return;
     const t = window.setInterval(() => setTimerSec((s) => s + 1), 1000);
     return () => window.clearInterval(t);
   }, [running]);
 
+  useEffect(() => {
+    if (btSnap.hasReceivedReading && btSnap.sessionDateIso) {
+      setSessionDateIso(btSnap.sessionDateIso);
+    }
+  }, [btSnap.hasReceivedReading, btSnap.sessionDateIso]);
+
   const resetSampleAccumulators = () => {
-    hrSamplesRef.current = [];
-    speedSamplesRef.current = [];
-    powerSamplesRef.current = [];
-    cadenceSamplesRef.current = [];
-    machineSuppliesElapsedRef.current = false;
     autoTimerStartedRef.current = false;
-    hasReceivedReadingRef.current = false;
+    cardioDeviceManager.resetSessionMetrics();
   };
 
   const handleSelectNativeMachine = async (device: DiscoveredBleDevice) => {
     setBlePickerOpen(false);
-    btHandleRef.current = null;
-    resetSampleAccumulators();
-    setSessionDateIso(new Date().toISOString());
-
-    const handle = await connectNativeCardioMachine(device, handleReading, (status) => {
-      if (status.state === 'idle' || status.state === 'error') {
-        btHandleRef.current = null;
-      }
-      setBtStatus(status);
-    });
-    btHandleRef.current = handle;
+    await cardioDeviceManager.connectNativeDevice(device);
   };
 
   const handleConnectMachine = async () => {
-    if (btHandleRef.current && isBtConnected) {
-      btHandleRef.current.disconnect();
-      btHandleRef.current = null;
-      setRunning(false);
-      setLiveMachine(null);
-      resetSampleAccumulators();
-      setBtStatus({
-        supported: isBluetoothSupported(),
-        state: 'idle',
-        message: 'Machine cardio déconnectée.',
-      });
-      return;
-    }
-
     if (isNativeBluetoothPlatform()) {
       setBlePickerOpen(true);
       return;
     }
-
-    btHandleRef.current = null;
-    resetSampleAccumulators();
-    setSessionDateIso(new Date().toISOString());
-
-    const handle = await connectCardioMachineBluetooth(
-      handleReading,
-      (status) => {
-        if (status.state === 'idle' || status.state === 'error') {
-          btHandleRef.current = null;
-        }
-        setBtStatus(status);
-      }
-    );
-    btHandleRef.current = handle;
+    await cardioDeviceManager.connectNewWebDevice();
   };
+
+  const handleDisconnectAll = () => {
+    cardioDeviceManager.disconnectAll();
+    setRunning(false);
+    resetSampleAccumulators();
+  };
+
+  const handleConnectSaved = async (saved: SavedCardioDevice) => {
+    await cardioDeviceManager.connectSavedDevice(saved);
+  };
+
+  const disconnectedSavedDevices = useMemo(() => {
+    const activeIds = new Set(activeDevices.map((d) => d.id));
+    return savedDevices.filter((s) => !activeIds.has(s.id));
+  }, [activeDevices, savedDevices]);
 
   const liveEndurance = useMemo(() => {
     if (!liveMachine) return null;
@@ -429,11 +344,6 @@ export function CardioView({
     ? { ...ENDURANCE_ZONES[manualEndurance], source: 'fc' as const }
     : liveEndurance;
 
-  const avgOf = (arr: number[], decimals = 0): number | undefined => {
-    if (arr.length === 0) return undefined;
-    const val = arr.reduce((a, b) => a + b, 0) / arr.length;
-    return decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
-  };
 
   const toLocalYmd = (d: Date): string =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -543,7 +453,7 @@ export function CardioView({
     const cal = calories ? parseInt(calories, 10) : liveMachine?.calories;
     const hr = avgHr
       ? parseInt(avgHr, 10)
-      : avgOf(hrSamplesRef.current) ?? liveMachine?.heartRateBpm;
+      : btSnap.avgHr ?? liveMachine?.heartRateBpm;
     const inc = inclinePct
       ? parseFloat(inclinePct.replace(',', '.'))
       : liveMachine?.inclinePct;
@@ -562,9 +472,9 @@ export function CardioView({
       enduranceZone: chosenEndurance?.zone,
       enduranceLabel: chosenEndurance?.label,
       resistanceLevel: liveMachine?.resistanceLevel,
-      avgSpeedKmh: avgOf(speedSamplesRef.current, 1) ?? liveMachine?.speedKmh,
-      avgPowerWatts: avgOf(powerSamplesRef.current) ?? liveMachine?.powerWatts,
-      avgCadenceRpm: avgOf(cadenceSamplesRef.current) ?? liveMachine?.cadenceRpm,
+      avgSpeedKmh: btSnap.avgSpeedKmh ?? liveMachine?.speedKmh,
+      avgPowerWatts: btSnap.avgPowerWatts ?? liveMachine?.powerWatts,
+      avgCadenceRpm: btSnap.avgCadenceRpm ?? liveMachine?.cadenceRpm,
       machineName: liveMachine?.deviceName || (isBtConnected ? btStatus.deviceName : undefined),
       notes: notes.trim() || undefined,
     });
@@ -632,7 +542,7 @@ export function CardioView({
 
       {cardioTab === 'cardio' ? (
         <>
-          {/* Bluetooth Fitness Machine Live Sync Panel */}
+          {/* Bluetooth Fitness Machine Multi-Device Live Sync Panel */}
           <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
@@ -653,14 +563,16 @@ export function CardioView({
                 <BluetoothOff className="w-5 h-5" />
               )}
             </div>
-            {(isBtConnected || isBtReconnecting || btStatus.message || btStatus.blockedByPolicy) && (
+            {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy) && (
               <div className="min-w-0">
                 {(isBtConnected || isBtReconnecting) && (
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-[#111827]">
-                      {isBtConnected
-                        ? `Machine : ${btStatus.deviceName || 'Cardio'}${btStatus.machineLabel ? ` (${btStatus.machineLabel})` : ''}`
-                        : lastSavedMachineName || 'Cardio'}
+                      {activeDevices.length > 1
+                        ? `${activeDevices.length} appareils connectés`
+                        : `${activeDevices[0]?.name || btStatus.deviceName || 'Cardio'}${
+                            activeDevices[0]?.machineLabel ? ` (${activeDevices[0].machineLabel})` : ''
+                          }`}
                     </h2>
                     {isBtLive && (
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
@@ -676,7 +588,7 @@ export function CardioView({
                     )}
                   </div>
                 )}
-                {(btStatus.message || btStatus.blockedByPolicy) && (
+                {(btStatus.state === 'error' || btStatus.blockedByPolicy) && (
                   <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
                     {btStatus.message ||
                       'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
@@ -686,7 +598,7 @@ export function CardioView({
             )}
           </div>
 
-          <div className="shrink-0 flex items-center gap-2">
+          <div className="shrink-0 flex flex-wrap items-center gap-2">
             {isBtConnected && displayDurationSec >= 30 && (
               <button
                 type="button"
@@ -708,26 +620,195 @@ export function CardioView({
                 Ouvrir dans Chrome
               </a>
             ) : (
-              <button
-                type="button"
-                onClick={() => void handleConnectMachine()}
-                disabled={btStatus.state === 'scanning'}
-                className={`h-10 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60 ${
-                  isBtConnected
-                    ? 'border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2]'
-                    : 'bg-[#111827] text-white hover:bg-[#1F2937]'
-                }`}
-              >
-                <Bluetooth className="w-4 h-4" />
-                {btStatus.state === 'scanning'
-                  ? 'Recherche…'
-                  : isBtConnected
-                  ? 'Déconnecter'
-                  : 'Rechercher'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleConnectMachine()}
+                  disabled={btStatus.state === 'scanning'}
+                  className="h-10 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer hover:bg-[#1F2937] transition-colors disabled:opacity-60"
+                >
+                  <Bluetooth className="w-4 h-4" />
+                  {btStatus.state === 'scanning' ? 'Recherche…' : 'Rechercher'}
+                </button>
+                {isBtConnected && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectAll}
+                    className="h-10 px-3.5 rounded-xl border border-[#E5E9F0] text-sm font-medium text-[#DC3B2A] hover:bg-[#FEF2F2] whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    {activeDevices.length > 1 ? 'Tout déconnecter' : 'Déconnecter'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
+
+        {/* Saved & Simultaneously Connected Devices List */}
+        {(savedDevices.length > 0 || activeDevices.length > 0) && (
+          <div className="space-y-2.5 pt-3 border-t border-[#F1F4F8]">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#374151]">
+                Appareils enregistrés ({savedDevices.length})
+              </p>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={btSnap.autoConnectEnabled}
+                onClick={() =>
+                  cardioDeviceManager.toggleGlobalAutoConnect(!btSnap.autoConnectEnabled)
+                }
+                className="inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer"
+              >
+                <span>Connexion auto</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                    btSnap.autoConnectEnabled ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                      btSnap.autoConnectEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {activeDevices.map((dev) => {
+                const savedEntry = savedDevices.find((s) => s.id === dev.id);
+                const r = dev.reading;
+                const miniParts: string[] = [];
+                if (r?.heartRateBpm !== undefined) miniParts.push(`${r.heartRateBpm} bpm`);
+                if (r?.speedKmh !== undefined) miniParts.push(`${r.speedKmh} km/h`);
+                if (r?.powerWatts !== undefined) miniParts.push(`${r.powerWatts} W`);
+                if (r?.cadenceRpm !== undefined) miniParts.push(`${r.cadenceRpm} rpm`);
+                if (r?.distanceKm !== undefined) miniParts.push(`${r.distanceKm} km`);
+
+                return (
+                  <div
+                    key={dev.id}
+                    className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/60 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          dev.state === 'reading'
+                            ? 'bg-[#15803D] animate-pulse'
+                            : dev.state === 'reconnecting'
+                            ? 'bg-[#D97706]'
+                            : 'bg-[#16A34A]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#111827] truncate">
+                          {dev.name}
+                        </p>
+                        <p className="text-[11px] text-[#4B5563] tabular-nums truncate">
+                          {dev.machineLabel}
+                          {miniParts.length > 0
+                            ? ` · ${miniParts.join(' · ')}`
+                            : dev.state === 'reconnecting'
+                            ? ' · Reconnexion…'
+                            : ' · Connecté'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {savedEntry && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            cardioDeviceManager.toggleDeviceAutoConnect(
+                              dev.id,
+                              !savedEntry.autoConnect
+                            )
+                          }
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                            savedEntry.autoConnect
+                              ? 'border-[#86EFAC] bg-white text-[#15803D]'
+                              : 'border-[#E5E9F0] bg-white text-[#6B7280]'
+                          }`}
+                        >
+                          Auto {savedEntry.autoConnect ? 'ON' : 'OFF'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => cardioDeviceManager.disconnectDevice(dev.id)}
+                        className="h-7 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-[11px] font-medium text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
+                      >
+                        Couper
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Oublier ${dev.name}`}
+                        title="Oublier cet appareil"
+                        onClick={() => cardioDeviceManager.forgetSavedDevice(dev.id)}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-white cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {disconnectedSavedDevices.map((saved) => (
+                <div
+                  key={saved.id}
+                  className="rounded-xl border border-[#E5E9F0] bg-[#F8FAFC] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-[#9CA3AF] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#111827] truncate">
+                        {saved.name}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] truncate">
+                        {saved.machineLabel} · Hors ligne
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        cardioDeviceManager.toggleDeviceAutoConnect(saved.id, !saved.autoConnect)
+                      }
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                        saved.autoConnect
+                          ? 'border-[#D1D5DB] bg-white text-[#111827]'
+                          : 'border-[#E5E9F0] bg-white text-[#9CA3AF]'
+                      }`}
+                    >
+                      Auto {saved.autoConnect ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleConnectSaved(saved)}
+                      className="h-7 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-medium hover:bg-[#1F2937] cursor-pointer"
+                    >
+                      Connecter
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Oublier ${saved.name}`}
+                      title="Oublier cet appareil"
+                      onClick={() => cardioDeviceManager.forgetSavedDevice(saved.id)}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {(isBtConnected || liveMachine) && (
           <div className="space-y-3 pt-3 border-t border-[#F1F4F8]">

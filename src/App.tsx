@@ -131,6 +131,7 @@ import {
   syncNativePedometerProfile,
 } from './lib/pedometerSensor';
 import { estimatePedometerMetrics } from './components/PedometerSection';
+import { cardioDeviceManager } from './lib/cardioDeviceManager';
 
 const DRIVE_PREFS_KEY = 'kinetik_drive_prefs_v1';
 
@@ -654,6 +655,11 @@ export default function App() {
     if (shouldAutoResumePedometer() && typeof ctor?.requestPermission !== 'function') {
       void startLivePedometer();
     }
+  }, []);
+
+  // Boot cardio multi-device manager so saved Bluetooth cardio devices auto-connect across tabs
+  useEffect(() => {
+    return cardioDeviceManager.subscribe(() => {});
   }, []);
 
   const handleDeletePedometers = (ids: string[]) => {
