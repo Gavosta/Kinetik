@@ -244,9 +244,10 @@ public class PedometerPlugin extends Plugin implements PedometerForegroundServic
 
     @PluginMethod
     public void ackRollovers(PluginCall call) {
+        Context ctx = getContext();
         JSArray dates = call.getArray("dates");
         if (dates != null) {
-            PedometerForegroundService.acknowledgeRollovers(getContext(), (JSONArray) dates);
+            PedometerForegroundService.acknowledgeRollovers(ctx, (JSONArray) dates);
         }
         call.resolve(buildJsState(ctx));
     }
