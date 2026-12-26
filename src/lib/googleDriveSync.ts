@@ -82,6 +82,14 @@ async function driveFetch(url: string, token: string, init: RequestInit = {}): P
     } catch {
       // keep default message
     }
+    if (
+      detail.includes('Google Drive API has not been used') ||
+      detail.includes('accessNotConfigured') ||
+      detail.includes('is disabled')
+    ) {
+      detail =
+        'L’API Google Drive n’est pas encore activée dans le projet Google Cloud (448875308177). Activez « Google Drive API » dans API et services → Bibliothèque, patientez 1 à 2 minutes, puis réessayez.';
+    }
     throw new DriveAuthError(detail, res.status);
   }
   return res;

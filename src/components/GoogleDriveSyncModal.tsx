@@ -16,7 +16,7 @@ import type { GoogleDriveUser } from '../lib/googleAuth';
 import type { DriveFileMeta, DriveSyncPayload } from '../lib/googleDriveSync';
 import { formatDateShort } from '../lib/utils';
 
-type ConfirmAction = null | 'overwrite-drive' | 'restore-local' | 'delete-drive';
+type ConfirmAction = null | 'restore-local' | 'delete-drive';
 
 export interface GoogleDriveSyncPanelProps {
   user: GoogleDriveUser | null;
@@ -91,9 +91,7 @@ export function GoogleDriveSyncPanel({
   const handleConfirm = async () => {
     const action = confirmAction;
     setConfirmAction(null);
-    if (action === 'overwrite-drive') {
-      await onUploadToDrive();
-    } else if (action === 'restore-local') {
+    if (action === 'restore-local') {
       await onRestoreFromDrive();
     } else if (action === 'delete-drive') {
       await onDeleteRemote();
@@ -123,10 +121,10 @@ export function GoogleDriveSyncPanel({
           )}
 
           {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2">
+            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2 min-w-0 overflow-hidden">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p>{error}</p>
+              <div className="space-y-1 min-w-0 flex-1">
+                <p className="break-words [overflow-wrap:anywhere]">{error}</p>
               </div>
             </div>
           )}
@@ -243,8 +241,6 @@ export function GoogleDriveSyncPanel({
               {confirmAction ? (
                 <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 space-y-3">
                   <p className="text-xs font-medium text-[#92400E] leading-relaxed">
-                    {confirmAction === 'overwrite-drive' &&
-                      'Remplacer le fichier de sauvegarde existant sur Google Drive par vos données locales actuelles ?'}
                     {confirmAction === 'restore-local' &&
                       'Restaurer la sauvegarde Google Drive ? Cela remplacera vos données locales actuelles (profil, séances, cardio, poids et favoris).'}
                     {confirmAction === 'delete-drive' &&
@@ -277,9 +273,7 @@ export function GoogleDriveSyncPanel({
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() =>
-                      remoteFile ? setConfirmAction('overwrite-drive') : void onUploadToDrive()
-                    }
+                    onClick={() => void onUploadToDrive()}
                     className="w-full h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     {isBusy ? (

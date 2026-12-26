@@ -1221,6 +1221,20 @@ export default function App() {
             ? opts.remoteFileOverride?.id ?? null
             : driveRemoteFile?.id ?? null;
         const meta = await uploadSyncPayload(token, payload, targetFileId);
+        const cacheSnapMeta = await saveCacheSnapshot({
+          profile,
+          exercises,
+          bookmarks,
+          workouts,
+          cardio,
+          pedometer,
+          weights,
+          glucose,
+          photos,
+          photoFolders,
+          templates,
+        });
+        if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
         setDriveRemoteFile(meta);
         setDrivePrefs((prev) => ({
           ...prev,
@@ -1244,8 +1258,8 @@ export default function App() {
           const suffix = mediaParts.length > 0 ? ` (${mediaParts.join(', ')})` : '';
           notify(
             opts?.enableAutoSync
-              ? `Google Drive synchronisé${suffix}. Synchronisation automatique activée.`
-              : `Données synchronisées sur Google Drive${suffix}.`
+              ? `Google Drive et cache local synchronisés${suffix}. Synchronisation automatique activée.`
+              : `Données synchronisées sur Google Drive et en cache local${suffix}.`
           );
         }
       } catch (err) {
@@ -1378,24 +1392,36 @@ export default function App() {
     try {
       const payload = await downloadSyncPayload(googleToken, driveRemoteFile.id);
       const mediaRestore = await restoreMediaFromDrive(googleToken, payload);
+      const nextBookmarks = Array.isArray(payload.bookmarks) ? payload.bookmarks : [];
+      const nextWorkouts = Array.isArray(payload.workouts) ? payload.workouts : [];
+      const nextCardio = Array.isArray(payload.cardio) ? payload.cardio : [];
+      const nextPedometer = Array.isArray(payload.pedometer) ? payload.pedometer : pedometer;
+      const nextWeights = Array.isArray(payload.weights) ? payload.weights : [];
+      const nextGlucose = Array.isArray(payload.glucose) ? payload.glucose : glucose;
+      const nextPhotos = Array.isArray(payload.photos) ? payload.photos : [];
+      const nextPhotoFolders = Array.isArray(payload.photoFolders)
+        ? payload.photoFolders
+        : photoFolders;
+      const nextTemplates = Array.isArray(payload.templates) ? payload.templates : templates;
+
       skipAutoSyncRef.current = true;
       setProfile(payload.profile);
-      setBookmarks(Array.isArray(payload.bookmarks) ? payload.bookmarks : []);
-      setWorkouts(Array.isArray(payload.workouts) ? payload.workouts : []);
-      setCardio(Array.isArray(payload.cardio) ? payload.cardio : []);
+      setBookmarks(nextBookmarks);
+      setWorkouts(nextWorkouts);
+      setCardio(nextCardio);
       if (Array.isArray(payload.pedometer)) {
-        setPedometer(payload.pedometer);
+        setPedometer(nextPedometer);
       }
-      setWeights(Array.isArray(payload.weights) ? payload.weights : []);
+      setWeights(nextWeights);
       if (Array.isArray(payload.glucose)) {
-        setGlucose(payload.glucose);
+        setGlucose(nextGlucose);
       }
-      setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
+      setPhotos(nextPhotos);
       if (Array.isArray(payload.photoFolders)) {
-        setPhotoFolders(payload.photoFolders);
+        setPhotoFolders(nextPhotoFolders);
       }
       if (Array.isArray(payload.templates)) {
-        setTemplates(payload.templates);
+        setTemplates(nextTemplates);
       }
       const lastPerf = payload.exerciseLastPerformed || {};
       const customImages = payload.customExerciseImages || {};
@@ -1410,7 +1436,24 @@ export default function App() {
       const mergedCustom = customList
         .filter((e) => !existingIds.has(e.id))
         .map((e) => (lastPerf[e.id] ? { ...e, lastPerformedAt: lastPerf[e.id] } : e));
-      setExercises([...mergedCustom, ...mergedBuiltIns]);
+      const nextExercises = [...mergedCustom, ...mergedBuiltIns];
+      setExercises(nextExercises);
+
+      const cacheSnapMeta = await saveCacheSnapshot({
+        profile: payload.profile,
+        exercises: nextExercises,
+        bookmarks: nextBookmarks,
+        workouts: nextWorkouts,
+        cardio: nextCardio,
+        pedometer: nextPedometer,
+        weights: nextWeights,
+        glucose: nextGlucose,
+        photos: nextPhotos,
+        photoFolders: nextPhotoFolders,
+        templates: nextTemplates,
+      });
+      if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
+
       setDrivePrefs((prev) => ({
         ...prev,
         lastSyncedAt: new Date().toISOString(),
@@ -1421,7 +1464,7 @@ export default function App() {
         mediaRestore.downloaded > 0
           ? ` (${mediaRestore.downloaded} photo${mediaRestore.downloaded > 1 ? 's' : ''} restaurée${mediaRestore.downloaded > 1 ? 's' : ''})`
           : '';
-      notify(`Données restaurées depuis Google Drive${photoMsg}.`);
+      notify(`Données restaurées depuis Google Drive et cache local mis à jour${photoMsg}.`);
       return payload;
     } catch (err) {
       setDriveSyncState('error');
