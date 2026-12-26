@@ -185,8 +185,8 @@ jobs:
             const perms = [
               `<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />`,
               `<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />`,
-              `<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />`,
-              `<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />`,
+              `<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" tools:replace="android:maxSdkVersion" />`,
+              `<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" tools:replace="android:maxSdkVersion" />`,
               `<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />`,
               `<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="s" />`,
               `<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />`,
@@ -229,7 +229,7 @@ jobs:
               let gradle = fs.readFileSync(p, "utf8");
               if (!gradle.includes("com.google.android.gms:play-services-location")) {
                 gradle = gradle.replace(
-                  /dependencies\s*\{/,
+                  /^dependencies\s*\{/m,
                   "dependencies {\n    implementation \"com.google.android.gms:play-services-location:21.3.0\""
                 );
                 fs.writeFileSync(p, gradle, "utf8");
@@ -284,7 +284,9 @@ jobs:
           if ! ./gradlew assembleDebug --no-daemon --console=plain 2>&1 | tee gradle.log; then
             echo ""
             echo "===== GRADLE ERROR SUMMARY ====="
-            grep -nE "^(FAILURE:|> |e: |error:|Caused by:|\* What went wrong:)" gradle.log | head -n 40 || true
+            grep -vE "^> Task " gradle.log | grep -nE "(FAILURE:|^\* What went wrong:|^> |^e: |error:|cannot find symbol|Manifest merger failed|Execution failed|Caused by:|Duplicate class)" | head -n 60 || true
+            echo "===== LAST 50 LOG LINES ====="
+            tail -n 50 gradle.log || true
             echo "================================"
             exit 1
           fi
