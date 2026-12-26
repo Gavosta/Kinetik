@@ -124,6 +124,8 @@ export function CardioView({
   onDeletePedometer,
   onDeletePedometers,
 }: CardioViewProps) {
+  const [cardioTab, setCardioTab] = useState<'cardio' | 'pedometer'>('cardio');
+
   // Live timer state
   const [activity, setActivity] = useState<CardioActivity>('Course à pied');
   const [timerSec, setTimerSec] = useState(0);
@@ -595,15 +597,46 @@ export function CardioView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">Cardio</h1>
-        <p className="text-sm text-[#6B7280] mt-1">
-          Synchronisation temps réel avec vos machines cardio Bluetooth (minutes, date, calories, distance, type et endurance).
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">Cardio</h1>
+          <p className="text-sm text-[#6B7280] mt-1">
+            Synchronisation des machines cardio Bluetooth et suivi quotidien au podomètre.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-xl">
+            <button
+              type="button"
+              onClick={() => setCardioTab('cardio')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                cardioTab === 'cardio'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Cardio
+            </button>
+            <button
+              type="button"
+              onClick={() => setCardioTab('pedometer')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                cardioTab === 'pedometer'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Podomètre
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Bluetooth Fitness Machine Live Sync Panel */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 space-y-4">
+      {cardioTab === 'cardio' ? (
+        <>
+          {/* Bluetooth Fitness Machine Live Sync Panel */}
+          <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div
@@ -1254,16 +1287,18 @@ export function CardioView({
         </div>
       </div>
 
-      {/* Dedicated Pedometer space & history */}
-      <PedometerSection
-        entries={pedometer}
-        heightCm={heightCm}
-        latestWeightKg={latestWeightKg}
-        onAdd={onAddPedometer}
-        onUpdate={onUpdatePedometer}
-        onDelete={onDeletePedometer}
-        onDeleteMany={onDeletePedometers}
-      />
+        </>
+      ) : (
+        <PedometerSection
+          entries={pedometer}
+          heightCm={heightCm}
+          latestWeightKg={latestWeightKg}
+          onAdd={onAddPedometer}
+          onUpdate={onUpdatePedometer}
+          onDelete={onDeletePedometer}
+          onDeleteMany={onDeletePedometers}
+        />
+      )}
 
       <NativeBlePickerModal
         isOpen={blePickerOpen}

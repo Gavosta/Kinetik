@@ -8,9 +8,11 @@ import {
   YAxis,
 } from 'recharts';
 import { Check, CheckSquare, Trash2, Trophy, X } from 'lucide-react';
-import type { Exercise, UserProfile, WorkoutSession } from '../../types';
+import type { Exercise, MuscleGroup, UserProfile, WorkoutSession } from '../../types';
+import { MUSCLE_GROUPS } from '../../data/exercises';
 import { formatDateShort, kgToUnit } from '../../lib/utils';
 import { ExerciseImage } from '../ExerciseImage';
+import { MuscleIcon } from '../MuscleIcon';
 import {
   computePersonalRecords,
   formatRecordDate,
@@ -31,6 +33,20 @@ function formatCleanWeight(kg: number, unit: UserProfile['unit']): string {
     : val.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
+function formatSetLabel(setNumber: number, setsCount: number, reps: number): string {
+  if (setNumber > 0 && setsCount > 1) {
+    return `Série ${setNumber}/${setsCount} · ${reps} réps`;
+  }
+  if (setNumber > 0) {
+    return `Série ${setNumber} · ${reps} réps`;
+  }
+  return `${reps} réps`;
+}
+
+function getMuscleLabel(group: MuscleGroup): string {
+  return MUSCLE_GROUPS.find((m) => m.id === group)?.shortLabel || group;
+}
+
 export function PersonalRecordsCard({
   workouts,
   exercises,
@@ -38,6 +54,8 @@ export function PersonalRecordsCard({
   onStartWorkout,
   onDeleteWorkoutSets,
 }: PersonalRecordsCardProps) {
+  const [sortBy, setSortBy] = useState<'weight' | 'recent'>('weight');
+  const [showAll, setShowAll] = useState(false);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [selectRepsMode, setSelectRepsMode] = useState(false);
   const [selectedSetKeys, setSelectedSetKeys] = useState<string[]>([]);
@@ -47,6 +65,34 @@ export function PersonalRecordsCard({
     () => computePersonalRecords(workouts, exercises),
     [workouts, exercises]
   );
+
+  const topWeightRecords = useMemo(
+    () =>
+      [...records]
+        .sort((a, b) =>
+          b.bestWeightKg !== a.bestWeightKg
+            ? b.bestWeightKg - a.bestWeightKg
+            : b.bestReps - a.bestReps
+        )
+        .slice(0, 3),
+    [records]
+  );
+
+  const sortedRecords = useMemo(() => {
+    const copy = [...records];
+    if (sortBy === 'weight') {
+      copy.sort((a, b) =>
+        b.bestWeightKg !== a.bestWeightKg
+          ? b.bestWeightKg - a.bestWeightKg
+          : b.bestReps - a.bestReps
+      );
+    } else {
+      copy.sort((a, b) => b.bestDate.localeCompare(a.bestDate));
+    }
+    return copy;
+  }, [records, sortBy]);
+
+  const visibleRecords = showAll ? sortedRecords : sortedRecords.slice(0, 8);
 
   const selected = useMemo(
     () => records.find((r) => r.exerciseId === selectedExerciseId) || null,
@@ -58,6 +104,7 @@ export function PersonalRecordsCard({
     return selected.history.map((pt) => ({
       date: formatDateShort(pt.date),
       weight: kgToUnit(pt.weightKg, unit),
+      weightLbs: kgToUnit(pt.weightKg, 'lbs'),
       reps: pt.reps,
       oneRm: kgToUnit(pt.estimated1RM, unit),
     }));
@@ -71,20 +118,24 @@ export function PersonalRecordsCard({
       logId: string;
       setId: string;
       date: string;
+      setNumber: number;
       weightKg: number;
       reps: number;
     }> = [];
     for (const w of [...workouts].sort((a, b) => b.endedAt.localeCompare(a.endedAt))) {
       for (const log of w.exercises) {
         if (log.exerciseId !== selectedExerciseId) continue;
+        let idx = 0;
         for (const s of log.sets) {
           if (s.reps <= 0) continue;
+          idx += 1;
           items.push({
             key: `${w.id}::${log.id}::${s.id}`,
             workoutId: w.id,
             logId: log.id,
             setId: s.id,
             date: w.endedAt,
+            setNumber: idx,
             weightKg: s.weightKg,
             reps: s.reps,
           });
@@ -129,14 +180,43 @@ export function PersonalRecordsCard({
 
   return (
     <>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-[#111827]">
-            Records personnels
-          </h2>
-          <p className="text-sm text-[#6B7280] mt-0.5">
-            Découvre l’évolution de tes records et des tendances dans le temps
-          </p>
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold tracking-tight text-[#111827]">
+              Records personnels
+            </h2>
+            <p className="text-sm text-[#6B7280] mt-0.5">
+              Meilleurs records de poids par exercice, série, charge en lbs et évolution
+            </p>
+          </div>
+
+          {records.length > 0 && (
+            <div className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-xl self-start sm:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setSortBy('weight')}
+                className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  sortBy === 'weight'
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                Meilleurs poids
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortBy('recent')}
+                className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  sortBy === 'recent'
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                Plus récents
+              </button>
+            </div>
+          )}
         </div>
 
         {records.length === 0 ? (
@@ -157,42 +237,141 @@ export function PersonalRecordsCard({
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-[#F1F4F8]">
-            {records.slice(0, 8).map((rec) => {
-              const weightStr = formatCleanWeight(rec.bestWeightKg, unit);
-              return (
-                <button
-                  key={rec.exerciseId}
-                  type="button"
-                  onClick={() => setSelectedExerciseId(rec.exerciseId)}
-                  className="w-full py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">
-                      <ExerciseImage exercise={rec.exercise} />
+          <div className="space-y-5">
+            {/* Highlighted Top Weight Records */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                <Trophy className="w-3.5 h-3.5 text-[#D97706]" />
+                <span>Meilleurs records de poids</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {topWeightRecords.map((rec, idx) => {
+                  const lbsStr = formatCleanWeight(rec.bestWeightKg, 'lbs');
+                  const kgStr = formatCleanWeight(rec.bestWeightKg, 'kg');
+                  const displayName = rec.exercise.frenchName || rec.exercise.name;
+                  return (
+                    <button
+                      key={`top-${rec.exerciseId}`}
+                      type="button"
+                      onClick={() => setSelectedExerciseId(rec.exerciseId)}
+                      className={`text-left rounded-2xl border p-3.5 flex items-center gap-3 transition-all cursor-pointer hover:shadow-[0_4px_12px_rgba(17,24,39,0.06)] ${
+                        idx === 0
+                          ? 'bg-[#FFFBEB]/60 border-[#FDE68A] hover:border-[#F59E0B]'
+                          : 'bg-[#F8FAFC] border-[#E5E9F0] hover:border-[#CBD5E1]'
+                      }`}
+                    >
+                      <div className="relative w-14 h-14 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">
+                        <ExerciseImage exercise={rec.exercise} compact />
+                        {rec.exercise.imageUrl && (
+                          <div
+                            title={getMuscleLabel(rec.exercise.muscleGroup)}
+                            className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-white/95 border border-[#E5E9F0] flex items-center justify-center shadow-2xs"
+                          >
+                            <MuscleIcon group={rec.exercise.muscleGroup} size={14} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                              idx === 0
+                                ? 'bg-[#FEF3C7] text-[#B45309]'
+                                : 'bg-[#E5E9F0]/70 text-[#4B5563]'
+                            }`}
+                          >
+                            #{idx + 1}
+                          </span>
+                          <span className="text-[11px] text-[#6B7280] truncate">
+                            {getMuscleLabel(rec.exercise.muscleGroup)}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-[#111827] truncate">
+                          {displayName}
+                        </p>
+                        <p className="text-sm font-bold font-mono tabular-nums text-[#111827] leading-tight">
+                          {lbsStr} lbs
+                          {unit === 'kg' && (
+                            <span className="text-[11px] font-medium text-[#6B7280] ml-1.5">
+                              ({kgStr} kg)
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[#6B7280] tabular-nums truncate">
+                          {formatSetLabel(rec.bestSetNumber, rec.bestSessionSetsCount, rec.bestReps)}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Complete Exercise Records List */}
+            <div className="divide-y divide-[#F1F4F8] border-t border-[#F1F4F8] pt-1">
+              {visibleRecords.map((rec) => {
+                const primaryStr = formatCleanWeight(rec.bestWeightKg, unit);
+                const lbsStr = formatCleanWeight(rec.bestWeightKg, 'lbs');
+                const displayName = rec.exercise.frenchName || rec.exercise.name;
+                return (
+                  <button
+                    key={rec.exerciseId}
+                    type="button"
+                    onClick={() => setSelectedExerciseId(rec.exerciseId)}
+                    className="w-full py-3 first:pt-2 last:pb-1 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="relative w-12 h-12 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">
+                        <ExerciseImage exercise={rec.exercise} compact />
+                        {rec.exercise.imageUrl && (
+                          <div
+                            title={getMuscleLabel(rec.exercise.muscleGroup)}
+                            className="absolute bottom-0.5 right-0.5 w-4.5 h-4.5 rounded-md bg-white/95 border border-[#E5E9F0] flex items-center justify-center"
+                          >
+                            <MuscleIcon group={rec.exercise.muscleGroup} size={12} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm sm:text-base font-semibold text-[#111827] truncate">
+                          {displayName}
+                        </p>
+                        <p className="text-xs text-[#6B7280] tabular-nums truncate">
+                          {getMuscleLabel(rec.exercise.muscleGroup)} · {formatRecordDate(rec.bestDate)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm sm:text-base font-semibold text-[#111827] truncate">
-                        {rec.exercise.name}
+
+                    <div className="text-right shrink-0">
+                      <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#111827]">
+                        {primaryStr} {unit}
+                        {unit === 'kg' && (
+                          <span className="text-xs font-medium text-[#6B7280] ml-1">
+                            ({lbsStr} lbs)
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-[#6B7280] tabular-nums">
-                        {formatRecordDate(rec.bestDate)}
+                        {formatSetLabel(rec.bestSetNumber, rec.bestSessionSetsCount, rec.bestReps)}
                       </p>
                     </div>
-                  </div>
+                  </button>
+                );
+              })}
+            </div>
 
-                  <div className="text-right shrink-0">
-                    <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#111827]">
-                      {weightStr} {unit}
-                    </p>
-                    <p className="text-xs text-[#6B7280] tabular-nums">
-                      {weightStr}
-                      {unit} x {rec.bestReps} réps
-                    </p>
-                  </div>
+            {sortedRecords.length > 8 && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="h-9 px-4 rounded-xl border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+                >
+                  {showAll ? 'Réduire' : `Voir tous les records (${sortedRecords.length})`}
                 </button>
-              );
-            })}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -208,15 +387,20 @@ export function PersonalRecordsCard({
           >
             <div className="px-5 py-4 border-b border-[#E5E9F0] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">
-                  <ExerciseImage exercise={selected.exercise} />
+                <div className="w-12 h-12 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">
+                  <ExerciseImage exercise={selected.exercise} compact />
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-[#111827] truncate">
-                    {selected.exercise.name}
+                    {selected.exercise.frenchName || selected.exercise.name}
                   </h3>
-                  <p className="text-xs text-[#6B7280]">
-                    Record : {formatCleanWeight(selected.bestWeightKg, unit)} {unit} × {selected.bestReps} réps
+                  <p className="text-xs text-[#6B7280] tabular-nums">
+                    {getMuscleLabel(selected.exercise.muscleGroup)} ·{' '}
+                    {formatSetLabel(
+                      selected.bestSetNumber,
+                      selected.bestSessionSetsCount,
+                      selected.bestReps
+                    )}
                   </p>
                 </div>
               </div>
@@ -231,18 +415,38 @@ export function PersonalRecordsCard({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
-              <div className="grid grid-cols-2 gap-3 text-center">
+              <div className="grid grid-cols-3 gap-2.5 text-center">
                 <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
                   <p className="text-[11px] text-[#6B7280]">Meilleur poids</p>
-                  <p className="text-base font-bold font-mono text-[#111827] tabular-nums mt-0.5">
-                    {formatCleanWeight(selected.bestWeightKg, unit)} {unit}
+                  <p className="text-sm font-bold font-mono text-[#111827] tabular-nums mt-0.5">
+                    {formatCleanWeight(selected.bestWeightKg, 'lbs')} lbs
+                  </p>
+                  {unit === 'kg' && (
+                    <p className="text-[10px] font-mono text-[#6B7280] tabular-nums">
+                      {formatCleanWeight(selected.bestWeightKg, 'kg')} kg
+                    </p>
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
+                  <p className="text-[11px] text-[#6B7280]">Meilleure série</p>
+                  <p className="text-sm font-bold font-mono text-[#111827] tabular-nums mt-0.5">
+                    #{selected.bestSetNumber || 1}
+                    {selected.bestSessionSetsCount > 1 ? `/${selected.bestSessionSetsCount}` : ''}
+                  </p>
+                  <p className="text-[10px] text-[#6B7280] tabular-nums">
+                    {selected.bestReps} réps
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
                   <p className="text-[11px] text-[#6B7280]">1RM estimé</p>
-                  <p className="text-base font-bold font-mono text-[#111827] tabular-nums mt-0.5">
-                    {formatCleanWeight(selected.estimated1RM, unit)} {unit}
+                  <p className="text-sm font-bold font-mono text-[#111827] tabular-nums mt-0.5">
+                    {formatCleanWeight(selected.estimated1RM, 'lbs')} lbs
                   </p>
+                  {unit === 'kg' && (
+                    <p className="text-[10px] font-mono text-[#6B7280] tabular-nums">
+                      {formatCleanWeight(selected.estimated1RM, 'kg')} kg
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -357,6 +561,7 @@ export function PersonalRecordsCard({
                   <div className="divide-y divide-[#F1F4F8] max-h-48 overflow-y-auto">
                     {recordedSets.map((it) => {
                       const isSel = selectedSetKeys.includes(it.key);
+                      const lbsStr = formatCleanWeight(it.weightKg, 'lbs');
                       return (
                         <div
                           key={it.key}
@@ -377,10 +582,15 @@ export function PersonalRecordsCard({
                                 <Check className="w-3 h-3" strokeWidth={2.5} />
                               </span>
                             )}
-                            <span className="text-[#6B7280] tabular-nums">{formatDateShort(it.date)}</span>
+                            <span className="text-[#6B7280] tabular-nums">
+                              {formatDateShort(it.date)} · S{it.setNumber}
+                            </span>
                           </div>
                           <span className="font-mono font-medium tabular-nums text-[#111827]">
-                            {formatCleanWeight(it.weightKg, unit)} {unit} × {it.reps} réps
+                            {lbsStr} lbs
+                            {unit === 'kg' && ` (${formatCleanWeight(it.weightKg, 'kg')} kg)`}
+                            {' × '}
+                            {it.reps} réps
                           </span>
                         </div>
                       );

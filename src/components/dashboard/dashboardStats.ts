@@ -290,6 +290,8 @@ export interface RecordHistoryPoint {
   date: string;
   weightKg: number;
   reps: number;
+  setNumber: number;
+  setsCount: number;
   estimated1RM: number;
 }
 
@@ -298,6 +300,8 @@ export interface PersonalRecordItem {
   exercise: Exercise;
   bestWeightKg: number;
   bestReps: number;
+  bestSetNumber: number;
+  bestSessionSetsCount: number;
   bestDate: string;
   estimated1RM: number;
   history: RecordHistoryPoint[];
@@ -314,6 +318,8 @@ export function computePersonalRecords(
       exercise: Exercise;
       bestWeightKg: number;
       bestReps: number;
+      bestSetNumber: number;
+      bestSessionSetsCount: number;
       bestDate: string;
       estimated1RM: number;
       history: RecordHistoryPoint[];
@@ -329,15 +335,19 @@ export function computePersonalRecords(
 
       let sessionBestWeight = -1;
       let sessionBestReps = 0;
+      let sessionBestSetNumber = 0;
+      let sessionSetsCount = 0;
 
       for (const s of log.sets) {
         if (!s.completed || s.type === 'warmup' || s.weightKg <= 0 || s.reps <= 0) continue;
+        sessionSetsCount += 1;
         if (
           s.weightKg > sessionBestWeight ||
           (s.weightKg === sessionBestWeight && s.reps > sessionBestReps)
         ) {
           sessionBestWeight = s.weightKg;
           sessionBestReps = s.reps;
+          sessionBestSetNumber = sessionSetsCount;
         }
       }
 
@@ -350,6 +360,8 @@ export function computePersonalRecords(
           exercise: ex,
           bestWeightKg: sessionBestWeight,
           bestReps: sessionBestReps,
+          bestSetNumber: sessionBestSetNumber,
+          bestSessionSetsCount: sessionSetsCount,
           bestDate: w.endedAt,
           estimated1RM: session1RM,
           history: [
@@ -357,6 +369,8 @@ export function computePersonalRecords(
               date: w.endedAt,
               weightKg: sessionBestWeight,
               reps: sessionBestReps,
+              setNumber: sessionBestSetNumber,
+              setsCount: sessionSetsCount,
               estimated1RM: session1RM,
             },
           ],
@@ -366,6 +380,8 @@ export function computePersonalRecords(
           date: w.endedAt,
           weightKg: sessionBestWeight,
           reps: sessionBestReps,
+          setNumber: sessionBestSetNumber,
+          setsCount: sessionSetsCount,
           estimated1RM: session1RM,
         });
         if (
@@ -374,6 +390,8 @@ export function computePersonalRecords(
         ) {
           existing.bestWeightKg = sessionBestWeight;
           existing.bestReps = sessionBestReps;
+          existing.bestSetNumber = sessionBestSetNumber;
+          existing.bestSessionSetsCount = sessionSetsCount;
           existing.bestDate = w.endedAt;
           existing.estimated1RM = session1RM;
         }

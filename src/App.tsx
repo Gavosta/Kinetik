@@ -87,10 +87,18 @@ import {
   downloadSyncPayload,
   DriveAuthError,
   findSyncFile,
+  restoreMediaFromDrive,
+  syncMediaWithDrive,
   uploadSyncPayload,
   type DriveFileMeta,
   type DriveSyncPayload,
 } from './lib/googleDriveSync';
+import {
+  loadCacheSnapshot,
+  readCacheMeta,
+  saveCacheSnapshot,
+  type CacheMeta,
+} from './lib/dataCache';
 import { INITIAL_EXERCISES } from './data/exercises';
 import {
   isBluetoothAllowedByPolicy,
@@ -114,19 +122,24 @@ import { isNativeBluetoothPlatform, type DiscoveredBleDevice } from './lib/nativ
 
 const DRIVE_PREFS_KEY = 'kinetik_drive_prefs_v1';
 
-function readDrivePrefs(): { lastSyncedAt: string | null; autoSync: boolean } {
+function readDrivePrefs(): { lastSyncedAt: string | null; autoSync: boolean; pendingSync: boolean } {
   try {
     const raw =
       localStorage.getItem(DRIVE_PREFS_KEY) ??
       localStorage.getItem('kineform_drive_prefs_v1');
-    if (!raw) return { lastSyncedAt: null, autoSync: false };
-    const parsed = JSON.parse(raw) as Partial<{ lastSyncedAt: string | null; autoSync: boolean }>;
+    if (!raw) return { lastSyncedAt: null, autoSync: false, pendingSync: false };
+    const parsed = JSON.parse(raw) as Partial<{
+      lastSyncedAt: string | null;
+      autoSync: boolean;
+      pendingSync: boolean;
+    }>;
     return {
       lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
       autoSync: Boolean(parsed.autoSync),
+      pendingSync: Boolean(parsed.pendingSync),
     };
   } catch {
-    return { lastSyncedAt: null, autoSync: false };
+    return { lastSyncedAt: null, autoSync: false, pendingSync: false };
   }
 }
 
@@ -182,12 +195,31 @@ export default function App() {
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [driveSigningIn, setDriveSigningIn] = useState(false);
   const [driveBusy, setDriveBusy] = useState(false);
+  const [driveSyncState, setDriveSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [driveRemoteFile, setDriveRemoteFile] = useState<DriveFileMeta | null>(null);
   const [driveError, setDriveError] = useState<string | null>(null);
-  const [drivePrefs, setDrivePrefs] = useState<{ lastSyncedAt: string | null; autoSync: boolean }>(
-    () => readDrivePrefs()
+  const [drivePrefs, setDrivePrefs] = useState<{
+    lastSyncedAt: string | null;
+    autoSync: boolean;
+    pendingSync: boolean;
+  }>(() => readDrivePrefs());
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [cacheMeta, setCacheMeta] = useState<CacheMeta | null>(() => readCacheMeta());
   const skipAutoSyncRef = useRef(false);
+  const hasMountedDataRef = useRef(false);
+  const inFlightSyncRef = useRef(false);
+  const pendingResyncRef = useRef(false);
+  const pendingSyncAfterSignInRef = useRef(false);
+  const latestUploadRef = useRef<
+    (opts?: {
+      silent?: boolean;
+      enableAutoSync?: boolean;
+      tokenOverride?: string;
+      remoteFileOverride?: DriveFileMeta | null;
+    }) => Promise<void>
+  >(async () => {});
 
   // Global Bluetooth glucose meter auto-detection state
   const [glucoseBtStatus, setGlucoseBtStatus] = useState<BluetoothStatus>(() => {
@@ -233,6 +265,89 @@ export default function App() {
       // ignore quota/private mode
     }
   }, [drivePrefs]);
+
+  // Hydrate missing domain records from IndexedDB offline cache on boot (e.g. after WebView storage eviction)
+  useEffect(() => {
+    let active = true;
+    void loadCacheSnapshot().then((snap) => {
+      if (!active) return;
+      if (!snap) return;
+      const localEmpty =
+        workouts.length === 0 &&
+        cardio.length === 0 &&
+        pedometer.length === 0 &&
+        weights.length === 0 &&
+        glucose.length === 0 &&
+        photos.length === 0 &&
+        templates.length === 0;
+      const cacheHasData =
+        snap.workouts.length > 0 ||
+        snap.cardio.length > 0 ||
+        snap.pedometer.length > 0 ||
+        snap.weights.length > 0 ||
+        snap.glucose.length > 0 ||
+        snap.photos.length > 0 ||
+        snap.templates.length > 0;
+      if (localEmpty && cacheHasData) {
+        skipAutoSyncRef.current = true;
+        setProfile(snap.profile);
+        setExercises(snap.exercises);
+        setBookmarks(snap.bookmarks);
+        setWorkouts(snap.workouts);
+        setCardio(snap.cardio);
+        setPedometer(snap.pedometer);
+        setWeights(snap.weights);
+        setGlucose(snap.glucose);
+        setPhotos(snap.photos);
+        setTemplates(snap.templates);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Mirror all app state to IndexedDB offline cache (debounced)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void saveCacheSnapshot({
+        profile,
+        exercises,
+        bookmarks,
+        workouts,
+        cardio,
+        pedometer,
+        weights,
+        glucose,
+        photos,
+        templates,
+      }).then((meta) => {
+        if (meta) setCacheMeta(meta);
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
+
+  const handleRefreshCache = useCallback(() => {
+    void saveCacheSnapshot({
+      profile,
+      exercises,
+      bookmarks,
+      workouts,
+      cardio,
+      pedometer,
+      weights,
+      glucose,
+      photos,
+      templates,
+    }).then((meta) => {
+      if (meta) {
+        setCacheMeta(meta);
+        notify('Cache local mis à jour.');
+      }
+    });
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
 
   useEffect(() => {
     return initGoogleAuth(
@@ -886,6 +1001,131 @@ export default function App() {
     [googleToken, handleDriveError]
   );
 
+  const handleUploadToDrive = useCallback(
+    async (opts?: {
+      silent?: boolean;
+      enableAutoSync?: boolean;
+      tokenOverride?: string;
+      remoteFileOverride?: DriveFileMeta | null;
+    }) => {
+      const token = opts?.tokenOverride ?? googleToken;
+      if (!token) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setDrivePrefs((prev) => (prev.pendingSync ? prev : { ...prev, pendingSync: true }));
+        setDriveSyncState('idle');
+        if (!opts?.silent) {
+          notify(
+            'Aucune connexion internet : données conservées en cache local. La synchronisation reprendra automatiquement au retour du réseau.'
+          );
+        }
+        return;
+      }
+
+      if (inFlightSyncRef.current) {
+        pendingResyncRef.current = true;
+        return;
+      }
+
+      inFlightSyncRef.current = true;
+      setDriveBusy(true);
+      setDriveSyncState('syncing');
+      setDriveError(null);
+      try {
+        const mediaResult = await syncMediaWithDrive(token, photos, exercises);
+        const payload = buildSyncPayload({
+          profile,
+          bookmarks,
+          workouts,
+          cardio,
+          pedometer,
+          weights,
+          glucose,
+          photos,
+          exercises,
+          templates,
+          photoFileMap: mediaResult.photoFileMap,
+        });
+        const targetFileId =
+          opts && 'remoteFileOverride' in opts
+            ? opts.remoteFileOverride?.id ?? null
+            : driveRemoteFile?.id ?? null;
+        const meta = await uploadSyncPayload(token, payload, targetFileId);
+        setDriveRemoteFile(meta);
+        setDrivePrefs((prev) => ({
+          ...prev,
+          lastSyncedAt: payload.updatedAt,
+          autoSync: opts?.enableAutoSync ? true : prev.autoSync,
+          pendingSync: false,
+        }));
+        setDriveSyncState('synced');
+        if (!opts?.silent) {
+          const mediaParts: string[] = [];
+          if (mediaResult.uploaded > 0) {
+            mediaParts.push(
+              `${mediaResult.uploaded} photo${mediaResult.uploaded > 1 ? 's' : ''} envoyée${mediaResult.uploaded > 1 ? 's' : ''}`
+            );
+          }
+          if (mediaResult.deleted > 0) {
+            mediaParts.push(
+              `${mediaResult.deleted} photo${mediaResult.deleted > 1 ? 's' : ''} supprimée${mediaResult.deleted > 1 ? 's' : ''}`
+            );
+          }
+          const suffix = mediaParts.length > 0 ? ` (${mediaParts.join(', ')})` : '';
+          notify(
+            opts?.enableAutoSync
+              ? `Google Drive synchronisé${suffix}. Synchronisation automatique activée.`
+              : `Données synchronisées sur Google Drive${suffix}.`
+          );
+        }
+      } catch (err) {
+        const offlineFailure =
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          err instanceof TypeError;
+        if (offlineFailure) {
+          setDrivePrefs((prev) => (prev.pendingSync ? prev : { ...prev, pendingSync: true }));
+          setDriveSyncState('idle');
+          if (!opts?.silent) {
+            notify(
+              'Connexion perdue : données enregistrées en cache local en attendant le retour du réseau.'
+            );
+          }
+        } else {
+          setDriveSyncState('error');
+          handleDriveError(err);
+        }
+      } finally {
+        inFlightSyncRef.current = false;
+        setDriveBusy(false);
+        if (pendingResyncRef.current) {
+          pendingResyncRef.current = false;
+          window.setTimeout(() => {
+            void latestUploadRef.current({ silent: true });
+          }, 500);
+        }
+      }
+    },
+    [
+      googleToken,
+      profile,
+      bookmarks,
+      workouts,
+      cardio,
+      pedometer,
+      weights,
+      glucose,
+      photos,
+      exercises,
+      templates,
+      driveRemoteFile,
+      handleDriveError,
+    ]
+  );
+
+  useEffect(() => {
+    latestUploadRef.current = handleUploadToDrive;
+  }, [handleUploadToDrive]);
+
   const handleDriveSignIn = async () => {
     setDriveSigningIn(true);
     setDriveError(null);
@@ -893,32 +1133,36 @@ export default function App() {
       const { user, accessToken } = await signInWithGoogleDrive();
       setGoogleUser(user);
       setGoogleToken(accessToken);
-      await checkDriveFile(accessToken);
-      notify('Connecté à Google Drive.');
+      const found = await findSyncFile(accessToken);
+      setDriveRemoteFile(found);
+      if (pendingSyncAfterSignInRef.current) {
+        pendingSyncAfterSignInRef.current = false;
+        if (!found) {
+          await handleUploadToDrive({
+            enableAutoSync: true,
+            tokenOverride: accessToken,
+            remoteFileOverride: null,
+          });
+          return;
+        }
+        notify('Compte Google Drive connecté. Confirmez pour synchroniser ou restaurer.');
+      } else {
+        notify('Connecté à Google Drive.');
+      }
     } catch (err) {
+      pendingSyncAfterSignInRef.current = false;
       handleDriveError(err);
     } finally {
       setDriveSigningIn(false);
     }
   };
 
-  const handleDriveSignOut = async () => {
-    await signOutGoogleDrive();
-    setGoogleUser(null);
-    setGoogleToken(null);
-    setDriveRemoteFile(null);
-    setDriveError(null);
-    setDrivePrefs((prev) => ({ ...prev, autoSync: false }));
-    notify('Déconnecté de Google Drive.');
-  };
-
-  const handleUploadToDrive = useCallback(async () => {
-    if (!googleToken) return;
-    setDriveBusy(true);
-    setDriveError(null);
-    try {
-      const payload = buildSyncPayload({
+  const handleQuickDriveSync = () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setDrivePrefs((prev) => (prev.pendingSync ? prev : { ...prev, pendingSync: true }));
+      void saveCacheSnapshot({
         profile,
+        exercises,
         bookmarks,
         workouts,
         cardio,
@@ -926,26 +1170,42 @@ export default function App() {
         weights,
         glucose,
         photos,
-        exercises,
         templates,
+      }).then((meta) => {
+        if (meta) setCacheMeta(meta);
       });
-      const meta = await uploadSyncPayload(googleToken, payload, driveRemoteFile?.id ?? null);
-      setDriveRemoteFile(meta);
-      setDrivePrefs((prev) => ({ ...prev, lastSyncedAt: payload.updatedAt }));
-      notify('Données synchronisées sur Google Drive.');
-    } catch (err) {
-      handleDriveError(err);
-    } finally {
-      setDriveBusy(false);
+      notify(
+        'Aucune connexion Wi-Fi ou mobile : données mises en cache local. La synchro démarrera automatiquement au retour du réseau.'
+      );
+      return;
     }
-  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, exercises, templates, driveRemoteFile, handleDriveError]);
+    if (!googleToken) {
+      pendingSyncAfterSignInRef.current = true;
+      void handleDriveSignIn();
+      return;
+    }
+    void handleUploadToDrive({ enableAutoSync: true });
+  };
+
+  const handleDriveSignOut = async () => {
+    await signOutGoogleDrive();
+    setGoogleUser(null);
+    setGoogleToken(null);
+    setDriveRemoteFile(null);
+    setDriveSyncState('idle');
+    setDriveError(null);
+    setDrivePrefs((prev) => ({ ...prev, autoSync: false }));
+    notify('Déconnecté de Google Drive.');
+  };
 
   const handleRestoreFromDrive = async (): Promise<DriveSyncPayload | null> => {
     if (!googleToken || !driveRemoteFile) return null;
     setDriveBusy(true);
+    setDriveSyncState('syncing');
     setDriveError(null);
     try {
       const payload = await downloadSyncPayload(googleToken, driveRemoteFile.id);
+      const mediaRestore = await restoreMediaFromDrive(googleToken, payload);
       skipAutoSyncRef.current = true;
       setProfile(payload.profile);
       setBookmarks(Array.isArray(payload.bookmarks) ? payload.bookmarks : []);
@@ -963,19 +1223,33 @@ export default function App() {
         setTemplates(payload.templates);
       }
       const lastPerf = payload.exerciseLastPerformed || {};
+      const customImages = payload.customExerciseImages || {};
       const customList = Array.isArray(payload.customExercises) ? payload.customExercises : [];
-      const mergedBuiltIns = INITIAL_EXERCISES.map((ex) =>
-        lastPerf[ex.id] ? { ...ex, lastPerformedAt: lastPerf[ex.id] } : ex
-      );
+      const mergedBuiltIns = INITIAL_EXERCISES.map((ex) => {
+        let next = ex;
+        if (lastPerf[ex.id]) next = { ...next, lastPerformedAt: lastPerf[ex.id] };
+        if (customImages[ex.id]) next = { ...next, imageUrl: customImages[ex.id] };
+        return next;
+      });
       const existingIds = new Set(mergedBuiltIns.map((e) => e.id));
       const mergedCustom = customList
         .filter((e) => !existingIds.has(e.id))
         .map((e) => (lastPerf[e.id] ? { ...e, lastPerformedAt: lastPerf[e.id] } : e));
       setExercises([...mergedCustom, ...mergedBuiltIns]);
-      setDrivePrefs((prev) => ({ ...prev, lastSyncedAt: new Date().toISOString() }));
-      notify('Données restaurées depuis Google Drive.');
+      setDrivePrefs((prev) => ({
+        ...prev,
+        lastSyncedAt: new Date().toISOString(),
+        pendingSync: false,
+      }));
+      setDriveSyncState('synced');
+      const photoMsg =
+        mediaRestore.downloaded > 0
+          ? ` (${mediaRestore.downloaded} photo${mediaRestore.downloaded > 1 ? 's' : ''} restaurée${mediaRestore.downloaded > 1 ? 's' : ''})`
+          : '';
+      notify(`Données restaurées depuis Google Drive${photoMsg}.`);
       return payload;
     } catch (err) {
+      setDriveSyncState('error');
       handleDriveError(err);
       return null;
     } finally {
@@ -990,6 +1264,7 @@ export default function App() {
     try {
       await deleteSyncFile(googleToken, driveRemoteFile.id);
       setDriveRemoteFile(null);
+      setDriveSyncState('idle');
       setDrivePrefs((prev) => ({ ...prev, autoSync: false }));
       notify('Sauvegarde Google Drive supprimée.');
     } catch (err) {
@@ -999,19 +1274,49 @@ export default function App() {
     }
   };
 
-  // Optional debounced auto-sync (only after user enabled it and created a remote file)
+  // Track Wi-Fi / mobile connectivity changes
   useEffect(() => {
-    if (!drivePrefs.autoSync || !googleToken || !driveRemoteFile) return;
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Mark pending changes when offline or before Google Drive is set up, and auto-sync when ready
+  useEffect(() => {
+    if (!hasMountedDataRef.current) {
+      hasMountedDataRef.current = true;
+      return;
+    }
     if (skipAutoSyncRef.current) {
       skipAutoSyncRef.current = false;
       return;
     }
+    if (!drivePrefs.autoSync || !googleToken || !driveRemoteFile || !isOnline) {
+      setDrivePrefs((prev) => (prev.pendingSync ? prev : { ...prev, pendingSync: true }));
+      return;
+    }
     const timer = window.setTimeout(() => {
-      void handleUploadToDrive();
-    }, 2500);
+      void handleUploadToDrive({ silent: true });
+    }, 1800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates, drivePrefs.autoSync]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
+
+  // Flush queued local-cache changes as soon as Wi-Fi / mobile data returns & Drive is ready
+  useEffect(() => {
+    if (!isOnline || !drivePrefs.pendingSync || !drivePrefs.autoSync || !googleToken || !driveRemoteFile) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void latestUploadRef.current({ silent: true });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [isOnline, drivePrefs.pendingSync, drivePrefs.autoSync, googleToken, driveRemoteFile]);
 
   const hasOngoingSession = Boolean(workoutStartedAt);
 
@@ -1219,11 +1524,16 @@ export default function App() {
                   notify(`Unité définie sur ${unit === 'kg' ? 'kilogrammes (kg)' : 'livres (lbs)'}.`);
                 }}
                 onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
+                cacheMeta={cacheMeta}
+                onRefreshCache={handleRefreshCache}
                 driveProps={{
                   user: googleUser,
                   hasActiveToken: Boolean(googleToken),
+                  isOnline,
+                  pendingSync: drivePrefs.pendingSync,
                   isSigningIn: driveSigningIn,
                   isBusy: driveBusy,
+                  syncState: driveSyncState,
                   remoteFile: driveRemoteFile,
                   lastSyncedAt: drivePrefs.lastSyncedAt,
                   error: driveError,
@@ -1231,14 +1541,18 @@ export default function App() {
                   localSummary: {
                     workouts: workouts.length,
                     cardio: cardio.length,
+                    pedometer: pedometer.length,
                     weights: weights.length,
+                    glucose: glucose.length,
+                    photos: photos.length,
                     bookmarks: bookmarks.length,
                     customExercises: exercises.filter((e) => e.isCustom).length,
                   },
                   onSignIn: () => void handleDriveSignIn(),
+                  onQuickSync: handleQuickDriveSync,
                   onSignOut: () => void handleDriveSignOut(),
                   onCheckRemote: () => void checkDriveFile(),
-                  onUploadToDrive: handleUploadToDrive,
+                  onUploadToDrive: () => handleUploadToDrive({ enableAutoSync: true }),
                   onRestoreFromDrive: handleRestoreFromDrive,
                   onDeleteRemote: handleDeleteRemoteDrive,
                   onToggleAutoSync: (next) =>

@@ -21,8 +21,11 @@ type ConfirmAction = null | 'overwrite-drive' | 'restore-local' | 'delete-drive'
 export interface GoogleDriveSyncPanelProps {
   user: GoogleDriveUser | null;
   hasActiveToken: boolean;
+  isOnline?: boolean;
+  pendingSync?: boolean;
   isSigningIn: boolean;
   isBusy: boolean;
+  syncState?: 'idle' | 'syncing' | 'synced' | 'error';
   remoteFile: DriveFileMeta | null;
   lastSyncedAt: string | null;
   error: string | null;
@@ -30,11 +33,15 @@ export interface GoogleDriveSyncPanelProps {
   localSummary: {
     workouts: number;
     cardio: number;
+    pedometer?: number;
     weights: number;
+    glucose?: number;
+    photos?: number;
     bookmarks: number;
     customExercises: number;
   };
   onSignIn: () => void;
+  onQuickSync?: () => void;
   onSignOut: () => void;
   onCheckRemote: () => void;
   onUploadToDrive: () => Promise<void>;
@@ -61,6 +68,8 @@ function formatDateTime(iso: string | null | undefined): string {
 export function GoogleDriveSyncPanel({
   user,
   hasActiveToken,
+  isOnline = true,
+  pendingSync = false,
   isSigningIn,
   isBusy,
   remoteFile,
@@ -93,6 +102,26 @@ export function GoogleDriveSyncPanel({
 
   return (
     <div className="space-y-4">
+          {!isOnline && (
+            <div className="p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] flex items-start gap-2">
+              <CloudOff className="w-4 h-4 shrink-0 mt-0.5" />
+              <p>
+                Aucune connexion Wi-Fi ou mobile détectée. Vos ajouts, modifications, suppressions et photos sont conservés en <span className="font-semibold">cache local</span> et seront synchronisés automatiquement dès le retour du réseau.
+              </p>
+            </div>
+          )}
+
+          {isOnline && pendingSync && (
+            <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs text-[#1E3A8A] flex items-start gap-2">
+              <Cloud className="w-4 h-4 shrink-0 mt-0.5" />
+              <p>
+                {isConnected
+                  ? 'Des modifications locales sont en attente de synchronisation vers Google Drive.'
+                  : 'Des données sont sauvegardées en cache local en attendant la configuration de Google Drive.'}
+              </p>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -105,18 +134,19 @@ export function GoogleDriveSyncPanel({
           {!isConnected ? (
             <div className="space-y-4">
               <p className="text-sm text-[#374151] leading-relaxed">
-                Connectez votre compte Google pour sauvegarder et synchroniser vos données
-                d’entraînement (<span className="font-medium">profil, séances, cardio, poids, favoris et exercices personnalisés</span>)
-                uniquement dans votre dossier <span className="font-medium">Kinetik</span> sur Google Drive.
+                Connectez votre compte Google pour sauvegarder et synchroniser automatiquement toutes vos données
+                (<span className="font-medium">profil, séances, cardio, podomètre, poids, glycémie, photos, favoris et exercices personnalisés</span>)
+                dans votre dossier <span className="font-medium">Kinetik</span> sur Google Drive.
               </p>
 
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3 text-xs text-[#4B5563] space-y-1">
                 <p className="font-medium text-[#111827]">Données locales actuelles</p>
-                <p>
+                <p className="tabular-nums">
                   {localSummary.workouts} séance{localSummary.workouts > 1 ? 's' : ''} ·{' '}
-                  {localSummary.cardio} cardio · {localSummary.weights} pesée
-                  {localSummary.weights > 1 ? 's' : ''} · {localSummary.bookmarks} favori
-                  {localSummary.bookmarks > 1 ? 's' : ''}
+                  {localSummary.cardio} cardio · {localSummary.pedometer ?? 0} podomètre ·{' '}
+                  {localSummary.weights} pesée{localSummary.weights > 1 ? 's' : ''} ·{' '}
+                  {localSummary.glucose ?? 0} glycémie{(localSummary.glucose ?? 0) > 1 ? 's' : ''} ·{' '}
+                  {localSummary.photos ?? 0} photo{(localSummary.photos ?? 0) > 1 ? 's' : ''}
                 </p>
               </div>
 
@@ -292,7 +322,7 @@ export function GoogleDriveSyncPanel({
                     Synchronisation automatique
                   </p>
                   <p className="text-[11px] text-[#6B7280]">
-                    Sauvegarde automatiquement sur Google Drive après chaque modification.
+                    Synchronise automatiquement chaque modification, ajout, suppression et photo (dossier <span className="font-mono">Kinetik/photos</span>).
                   </p>
                 </div>
                 <input

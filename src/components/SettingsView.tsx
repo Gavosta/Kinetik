@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  CloudUpload,
+  Database,
   Download,
   Loader2,
   RefreshCw,
@@ -11,6 +13,8 @@ import {
   Tag,
 } from 'lucide-react';
 import type { UserProfile } from '../types';
+import type { CacheMeta } from '../lib/dataCache';
+import { formatDateShort } from '../lib/utils';
 import { GoogleDriveSyncPanel, type GoogleDriveSyncPanelProps } from './GoogleDriveSyncModal';
 
 interface SettingsViewProps {
@@ -19,6 +23,8 @@ interface SettingsViewProps {
   onChangeUnit: (unit: 'kg' | 'lbs') => void;
   onOpenReleaseNotes: () => void;
   driveProps: GoogleDriveSyncPanelProps;
+  cacheMeta: CacheMeta | null;
+  onRefreshCache: () => void;
 }
 
 type UpdateCheckState =
@@ -50,12 +56,24 @@ function isNewerVersion(candidate: string, current: string): boolean {
   return a[2] > b[2];
 }
 
+function formatCacheTime(iso: string | undefined): string {
+  if (!iso) return 'En attente';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'En attente';
+  return `${formatDateShort(iso)} à ${d.toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+}
+
 export function SettingsView({
   profile,
   currentVersion,
   onChangeUnit,
   onOpenReleaseNotes,
   driveProps,
+  cacheMeta,
+  onRefreshCache,
 }: SettingsViewProps) {
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
   const isDriveConnected = Boolean(driveProps.user && driveProps.hasActiveToken);
@@ -149,7 +167,7 @@ export function SettingsView({
           Paramètres
         </h1>
         <p className="text-sm text-[#6B7280] mt-1">
-          Unités de poids, sauvegarde Google Drive et gestion des mises à jour.
+          Unités de poids, cache local hors ligne, synchronisation Google Drive et mises à jour.
         </p>
       </div>
 
@@ -197,27 +215,115 @@ export function SettingsView({
 
       {/* Google Drive Sync Card */}
       <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-5">
-        <div className="flex items-start gap-3.5 pb-4 border-b border-[#E5E9F0]">
-          <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-              isDriveConnected
-                ? 'bg-[#DCFCE7] text-[#15803D]'
-                : 'bg-[#F1F4FB] text-[#6B7280]'
-            }`}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#E5E9F0]">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                isDriveConnected
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : 'bg-[#F1F4FB] text-[#6B7280]'
+              }`}
+            >
+              {isDriveConnected ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Synchronisation Google Drive
+                </h2>
+                {driveProps.isOnline === false ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+                    Hors ligne · cache local
+                  </span>
+                ) : isDriveConnected && driveProps.autoSyncEnabled ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />
+                    {driveProps.syncState === 'syncing'
+                      ? 'Synchro…'
+                      : driveProps.pendingSync
+                      ? 'En attente de synchro'
+                      : 'Auto-sync active'}
+                  </span>
+                ) : driveProps.pendingSync ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                    En attente de configuration
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-sm text-[#6B7280] mt-0.5">
+                Sauvegarde automatique dans <span className="font-mono text-[#111827]">Kinetik</span> dès qu’un compte et une connexion sont disponibles.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={driveProps.isBusy || driveProps.isSigningIn}
+            onClick={() =>
+              driveProps.onQuickSync ? driveProps.onQuickSync() : driveProps.onSignIn()
+            }
+            className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-center"
           >
-            {isDriveConnected ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-[#111827]">
-              Synchronisation Google Drive
-            </h2>
-            <p className="text-sm text-[#6B7280] mt-0.5">
-              Sauvegarde privée dans votre dossier <span className="font-mono text-[#111827]">Kinetik</span> — aucune autre base externe.
-            </p>
-          </div>
+            {driveProps.isBusy || driveProps.isSigningIn ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CloudUpload className="w-4 h-4" />
+            )}
+            Synchroniser avec Google Drive
+          </button>
         </div>
 
         <GoogleDriveSyncPanel {...driveProps} />
+      </section>
+
+      {/* Local Offline Cache Card */}
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+            <Database className="w-5 h-5" />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-[#111827]">Cache local hors ligne</h2>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                Actif
+              </span>
+              {driveProps.pendingSync && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
+                  Synchro différée
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#4B5563]">
+              Conservé en attente de la configuration Google Drive ou du retour du Wi-Fi / réseau mobile.
+            </p>
+            <p className="text-sm text-[#6B7280]">
+              Dernière mise en cache :{' '}
+              <span className="font-medium text-[#111827] tabular-nums">
+                {formatCacheTime(cacheMeta?.cachedAt)}
+              </span>
+            </p>
+            {cacheMeta && (
+              <p className="text-xs text-[#6B7280] tabular-nums">
+                {cacheMeta.counts.workouts} séance{cacheMeta.counts.workouts > 1 ? 's' : ''} ·{' '}
+                {cacheMeta.counts.cardio} cardio · {cacheMeta.counts.pedometer} podomètre ·{' '}
+                {cacheMeta.counts.weights} pesée{cacheMeta.counts.weights > 1 ? 's' : ''} ·{' '}
+                {cacheMeta.counts.glucose} glycémie{cacheMeta.counts.glucose > 1 ? 's' : ''} ·{' '}
+                {cacheMeta.counts.photos} photo{cacheMeta.counts.photos > 1 ? 's' : ''}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefreshCache}
+          className="h-10 px-3.5 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs sm:text-sm font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+        >
+          <RefreshCw className="w-4 h-4 text-[#6B7280]" />
+          Mettre à jour le cache
+        </button>
       </section>
 
       {/* Updates & Version Card */}
