@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: '1.7.23',
+    date: '2026-12-26',
+    title: 'Signature APK permanente & connexion Google Android',
+    added: [],
+    changed: [
+      'Bascule automatique vers le mode alternatif Android (GetGoogleIdOption) en cas d’erreur [16] et affichage du détail exact pour le diagnostic.',
+      'Suppression des captures et images inutilisées du dépôt (plus de 20 Mo libérés).',
+    ],
+  },
+  {
     version: '1.7.10',
     date: '2026-12-24',
     title: 'Bouton ON / OFF pour le repos automatique',

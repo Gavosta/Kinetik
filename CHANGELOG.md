@@ -2,6 +2,12 @@
 
 Toutes les versions et modifications notables de **Kinetik** sont documentées dans ce fichier.
 
+## [1.7.23] - 2026-12-26
+
+### Modifications
+- **Connexion Google Android fiabilisée** : bascule automatique vers le mode alternatif Android (`GetGoogleIdOption`) en cas d'erreur `[16]` et affichage du détail exact de l'erreur.
+- **Nettoyage du dépôt** : suppression de captures et images inutilisées de `public/assets/aistudio/` (plus de 20 Mo libérés).
+
 ## [1.7.10] - 2026-12-24
 
 ### Ajouts
