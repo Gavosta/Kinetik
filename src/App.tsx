@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bluetooth,
   Camera,
@@ -16,6 +16,7 @@ import type {
   GlucoseEntry,
   GlucoseMealContext,
   PedometerEntry,
+  PhotoFolder,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -29,6 +30,7 @@ import {
   loadExercises,
   loadGlucose,
   loadPedometer,
+  loadPhotoFolders,
   loadPhotos,
   loadProfile,
   loadTemplates,
@@ -39,6 +41,7 @@ import {
   saveExercises,
   saveGlucose,
   savePedometer,
+  savePhotoFolders,
   savePhotos,
   saveProfile,
   saveTemplates,
@@ -119,6 +122,15 @@ import {
   type GlucoseSyncSummary,
 } from './lib/bluetoothGlucose';
 import { isNativeBluetoothPlatform, type DiscoveredBleDevice } from './lib/nativeBluetooth';
+import {
+  getLivePedometerStrideM,
+  registerPedometerMetricsEstimator,
+  registerPedometerRolloverHandler,
+  shouldAutoResumePedometer,
+  startLivePedometer,
+  syncNativePedometerProfile,
+} from './lib/pedometerSensor';
+import { estimatePedometerMetrics } from './components/PedometerSection';
 
 const DRIVE_PREFS_KEY = 'kinetik_drive_prefs_v1';
 
@@ -176,6 +188,7 @@ export default function App() {
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
   const [glucose, setGlucose] = useState<GlucoseEntry[]>(() => loadGlucose());
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
+  const [photoFolders, setPhotoFolders] = useState<PhotoFolder[]>(() => loadPhotoFolders());
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => loadTemplates());
   const [exerciseSubTab, setExerciseSubTab] = useState<'catalog' | 'lists'>('catalog');
 
@@ -257,6 +270,7 @@ export default function App() {
   useEffect(() => saveWeights(weights), [weights]);
   useEffect(() => saveGlucose(glucose), [glucose]);
   useEffect(() => savePhotos(photos), [photos]);
+  useEffect(() => savePhotoFolders(photoFolders), [photoFolders]);
   useEffect(() => saveTemplates(templates), [templates]);
   useEffect(() => {
     try {
@@ -299,6 +313,9 @@ export default function App() {
         setWeights(snap.weights);
         setGlucose(snap.glucose);
         setPhotos(snap.photos);
+        if (Array.isArray(snap.photoFolders)) {
+          setPhotoFolders(snap.photoFolders);
+        }
         setTemplates(snap.templates);
       }
     });
@@ -321,13 +338,14 @@ export default function App() {
         weights,
         glucose,
         photos,
+        photoFolders,
         templates,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
 
   const handleRefreshCache = useCallback(() => {
     void saveCacheSnapshot({
@@ -340,6 +358,7 @@ export default function App() {
       weights,
       glucose,
       photos,
+      photoFolders,
       templates,
     }).then((meta) => {
       if (meta) {
@@ -347,7 +366,7 @@ export default function App() {
         notify('Cache local mis à jour.');
       }
     });
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
 
   useEffect(() => {
     return initGoogleAuth(
@@ -551,6 +570,91 @@ export default function App() {
   const handleDeletePedometer = (id: string) => {
     setPedometer((prev) => prev.filter((item) => item.id !== id));
   };
+
+  // Wire pedometer metrics estimator & automatic daily midnight rollover into BOTH Podomètre and Cardio
+  const latestWeightKgForPedo = useMemo(() => {
+    if (weights.length === 0) return undefined;
+    return [...weights].sort((a, b) => b.date.localeCompare(a.date))[0]?.weightKg;
+  }, [weights]);
+
+  useEffect(() => {
+    registerPedometerMetricsEstimator((stepCount) =>
+      estimatePedometerMetrics(
+        stepCount,
+        profile.heightCm,
+        latestWeightKgForPedo,
+        getLivePedometerStrideM()
+      )
+    );
+    syncNativePedometerProfile(profile.heightCm, latestWeightKgForPedo);
+  }, [profile.heightCm, latestWeightKgForPedo]);
+
+  useEffect(() => {
+    registerPedometerRolloverHandler((record) => {
+      const est = estimatePedometerMetrics(
+        record.steps,
+        profile.heightCm,
+        latestWeightKgForPedo,
+        getLivePedometerStrideM()
+      );
+      const durationSec = Math.max(60, record.elapsedSec);
+      const durationMin = Math.max(1, Math.round(durationSec / 60));
+      const pedoId = `pedo_auto_${record.dateYmd}`;
+      const cardioId = `cardio_auto_${record.dateYmd}`;
+      const [y, m, d] = record.dateYmd.split('-').map(Number);
+      const endOfDayIso =
+        Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)
+          ? new Date(y, m - 1, d, 23, 59, 0).toISOString()
+          : new Date().toISOString();
+
+      setPedometer((prev) => {
+        if (prev.some((e) => e.id === pedoId)) return prev;
+        return [
+          {
+            id: pedoId,
+            date: record.dateYmd,
+            steps: record.steps,
+            durationMin,
+            distanceKm: est.distanceKm,
+            calories: est.calories,
+            notes: 'Podomètre automatique (remise à zéro minuit)',
+            createdAt: endOfDayIso,
+          },
+          ...prev,
+        ];
+      });
+
+      setCardio((prev) => {
+        if (prev.some((c) => c.id === cardioId)) return prev;
+        return [
+          {
+            id: cardioId,
+            activity: 'Marche rapide',
+            date: endOfDayIso,
+            durationSec,
+            distanceKm: est.distanceKm,
+            calories: est.calories,
+            notes: `Podomètre automatique · ${record.steps.toLocaleString('fr-FR')} pas`,
+          },
+          ...prev,
+        ];
+      });
+
+      notify(
+        `Journée du ${record.dateYmd} enregistrée (${record.steps.toLocaleString('fr-FR')} pas) dans Cardio et Podomètre.`
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.heightCm, latestWeightKgForPedo]);
+
+  // Resume active pedometer automatically on boot (Android/Chrome without iOS prompt)
+  useEffect(() => {
+    const ctor = (window as unknown as { DeviceMotionEvent?: { requestPermission?: unknown } })
+      .DeviceMotionEvent;
+    if (shouldAutoResumePedometer() && typeof ctor?.requestPermission !== 'function') {
+      void startLivePedometer();
+    }
+  }, []);
 
   const handleDeletePedometers = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -868,7 +972,7 @@ export default function App() {
 
   const handleReadAllGlucose = () => {
     if (!glucoseHandleRef.current) {
-      const msg = 'Lecteur non connecté. Appuyez sur « Connecter (BLE) » pour relancer la connexion.';
+      const msg = 'Lecteur non connecté. Appuyez sur « Rechercher » pour relancer la connexion.';
       setGlucoseBtStatus({
         supported: isBluetoothSupported(),
         state: 'idle',
@@ -883,7 +987,7 @@ export default function App() {
 
   const handleReadLatestGlucose = () => {
     if (!glucoseHandleRef.current) {
-      const msg = 'Lecteur non connecté. Appuyez sur « Connecter (BLE) » pour relancer la connexion.';
+      const msg = 'Lecteur non connecté. Appuyez sur « Rechercher » pour relancer la connexion.';
       setGlucoseBtStatus({
         supported: isBluetoothSupported(),
         state: 'idle',
@@ -934,6 +1038,65 @@ export default function App() {
     const idSet = new Set(ids);
     setPhotos((prev) => prev.filter((p) => !idSet.has(p.id)));
     notify(`${ids.length} photo${ids.length > 1 ? 's' : ''} supprimée${ids.length > 1 ? 's' : ''}.`);
+  };
+
+  const handleCreatePhotoFolder = (name: string): PhotoFolder | null => {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const now = new Date().toISOString();
+    const folder: PhotoFolder = {
+      id: generateId('pf'),
+      name: trimmed,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setPhotoFolders((prev) => [...prev, folder]);
+    notify(`Dossier « ${trimmed} » créé.`);
+    return folder;
+  };
+
+  const handleRenamePhotoFolder = (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const now = new Date().toISOString();
+    setPhotoFolders((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, name: trimmed, updatedAt: now } : f))
+    );
+    notify(`Dossier renommé en « ${trimmed} ».`);
+  };
+
+  const handleDeletePhotoFolder = (id: string) => {
+    const target = photoFolders.find((f) => f.id === id);
+    const affectedCount = photos.filter((p) => p.folderId === id).length;
+    setPhotoFolders((prev) => prev.filter((f) => f.id !== id));
+    if (affectedCount > 0) {
+      setPhotos((prev) =>
+        prev.map((p) => (p.folderId === id ? { ...p, folderId: undefined } : p))
+      );
+    }
+    if (target) {
+      notify(
+        affectedCount > 0
+          ? `Dossier « ${target.name} » effacé (${affectedCount} photo${affectedCount > 1 ? 's' : ''} déplacée${affectedCount > 1 ? 's' : ''} vers Sans dossier).`
+          : `Dossier « ${target.name} » effacé.`
+      );
+    }
+  };
+
+  const handleMovePhotosToFolder = (photoIds: string[], folderId: string | undefined) => {
+    if (photoIds.length === 0) return;
+    const idSet = new Set(photoIds);
+    setPhotos((prev) =>
+      prev.map((p) => (idSet.has(p.id) ? { ...p, folderId: folderId || undefined } : p))
+    );
+    const folderName = folderId
+      ? photoFolders.find((f) => f.id === folderId)?.name || 'le dossier'
+      : 'Sans dossier';
+    notify(
+      photoIds.length === 1
+        ? `Photo déplacée vers « ${folderName} ».`
+        : `${photoIds.length} photos déplacées vers « ${folderName} ».`
+    );
   };
 
   const handleDeleteWorkoutSets = (
@@ -1042,6 +1205,7 @@ export default function App() {
           weights,
           glucose,
           photos,
+          photoFolders,
           exercises,
           templates,
           photoFileMap: mediaResult.photoFileMap,
@@ -1115,6 +1279,7 @@ export default function App() {
       weights,
       glucose,
       photos,
+      photoFolders,
       exercises,
       templates,
       driveRemoteFile,
@@ -1170,6 +1335,7 @@ export default function App() {
         weights,
         glucose,
         photos,
+        photoFolders,
         templates,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
@@ -1219,6 +1385,9 @@ export default function App() {
         setGlucose(payload.glucose);
       }
       setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
+      if (Array.isArray(payload.photoFolders)) {
+        setPhotoFolders(payload.photoFolders);
+      }
       if (Array.isArray(payload.templates)) {
         setTemplates(payload.templates);
       }
@@ -1305,7 +1474,7 @@ export default function App() {
     }, 1800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
 
   // Flush queued local-cache changes as soon as Wi-Fi / mobile data returns & Drive is ready
   useEffect(() => {
@@ -1507,11 +1676,16 @@ export default function App() {
             {activeTab === 'photos' && (
               <PhotosView
                 photos={photos}
+                folders={photoFolders}
                 weights={weights}
                 unit={profile.unit}
                 onAddPhoto={handleAddPhoto}
                 onDeletePhoto={handleDeletePhoto}
                 onDeletePhotos={handleDeletePhotos}
+                onCreateFolder={handleCreatePhotoFolder}
+                onRenameFolder={handleRenamePhotoFolder}
+                onDeleteFolder={handleDeletePhotoFolder}
+                onMovePhotosToFolder={handleMovePhotosToFolder}
               />
             )}
 

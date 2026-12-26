@@ -552,9 +552,6 @@ export function ScaleView({
               Santé
             </h1>
           </div>
-          <p className="text-sm text-[#6B7280] mt-1">
-            Balance connectée Bluetooth, lecteur de glycémie sanguin, diagrammes et historique complet.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -692,42 +689,40 @@ export function ScaleView({
       </div>
 
       {/* Bluetooth Connection Panel */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
+      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                 isConnected ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#F1F4FB] text-[#111827]'
               }`}
             >
-              {isConnected ? <Bluetooth className="w-6 h-6" /> : <BluetoothOff className="w-6 h-6" />}
+              {isConnected ? <Bluetooth className="w-5 h-5" /> : <BluetoothOff className="w-5 h-5" />}
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                {isConnected
-                  ? `Connectée : ${btStatus.deviceName}`
-                  : 'Appairer une balance Bluetooth'}
-              </h2>
-              <p className="text-sm text-[#6B7280] mt-0.5 max-w-2xl">
-                {btStatus.message ||
-                  (btStatus.blockedByPolicy
-                    ? 'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans un onglet Chrome (ou utilisez l’app installée / APK Android) pour connecter votre balance, ou importez un fichier CSV.'
-                    : btStatus.supported
-                    ? isNativeBluetoothPlatform()
-                      ? 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis appuyez sur « Connecter (BLE) » pour l’appairer directement depuis l’application.'
-                      : 'Allumez votre balance (Weight Watchers, Renpho, Beurer, Eufy, Mi Scale) puis lancez la détection directe via Web Bluetooth.'
-                    : 'Bluetooth non disponible sur ce navigateur (ex. Safari iOS ou fenêtre intégrée). Utilisez l’APK Android, Chrome en HTTPS, ou importez directement votre export CSV Renpho / Weight Watchers.')}
-              </p>
-            </div>
+            {(isConnected || btStatus.message || btStatus.blockedByPolicy) && (
+              <div className="min-w-0">
+                {isConnected && (
+                  <h2 className="text-base font-semibold text-[#111827]">
+                    Connectée : {btStatus.deviceName}
+                  </h2>
+                )}
+                {(btStatus.message || btStatus.blockedByPolicy) && (
+                  <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+                    {btStatus.message ||
+                      'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {btStatus.blockedByPolicy ? (
               <a
                 href={typeof window !== 'undefined' ? window.location.href : '/'}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="h-11 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap hover:bg-[#1F2937] transition-colors"
+                className="h-10 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap hover:bg-[#1F2937] transition-colors"
               >
                 <ExternalLink className="w-4 h-4" />
                 Ouvrir dans Chrome
@@ -737,7 +732,7 @@ export function ScaleView({
                 type="button"
                 onClick={handleConnect}
                 disabled={btStatus.state === 'scanning'}
-                className={`h-11 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`h-10 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
                   isConnected
                     ? 'border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2]'
                     : 'bg-[#111827] text-white hover:bg-[#1F2937]'
@@ -748,14 +743,14 @@ export function ScaleView({
                   ? 'Recherche…'
                   : isConnected
                   ? 'Déconnecter'
-                  : 'Connecter (BLE)'}
+                  : 'Rechercher'}
               </button>
             )}
 
             <button
               type="button"
               onClick={() => csvRef.current?.click()}
-              className="h-11 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Importer CSV

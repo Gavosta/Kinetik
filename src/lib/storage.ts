@@ -4,6 +4,7 @@ import type {
   Exercise,
   GlucoseEntry,
   PedometerEntry,
+  PhotoFolder,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -21,6 +22,7 @@ const KEYS = {
   weights: 'kinetik_weights_v1',
   glucose: 'kinetik_glucose_v1',
   photos: 'kinetik_photos_v1',
+  photoFolders: 'kinetik_photo_folders_v1',
   templates: 'kinetik_templates_v1',
 };
 
@@ -151,6 +153,14 @@ export function loadPhotos(): ProgressPhoto[] {
 }
 export function savePhotos(photos: ProgressPhoto[]): void {
   writeJson(KEYS.photos, photos);
+}
+
+export function loadPhotoFolders(): PhotoFolder[] {
+  const saved = readJson<PhotoFolder[]>(KEYS.photoFolders, []);
+  return Array.isArray(saved) ? saved : [];
+}
+export function savePhotoFolders(folders: PhotoFolder[]): void {
+  writeJson(KEYS.photoFolders, folders);
 }
 
 export function loadTemplates(): WorkoutTemplate[] {

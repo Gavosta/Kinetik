@@ -858,7 +858,7 @@ async function attachToWebScaleDevice(
       deviceName,
       message: autoReconnect
         ? `En écoute automatique · Montez sur « ${deviceName} » pour ajouter votre poids.`
-        : `${deviceName} s’est mise en veille. Montez dessus puis appuyez sur « Connecter (BLE) ».`,
+        : `${deviceName} s’est mise en veille. Montez dessus puis appuyez sur « Rechercher ».`,
     });
     startAdvertisementWatch();
     scheduleReconnect();
@@ -1096,7 +1096,7 @@ export async function connectNativeBluetoothScale(
               supported: true,
               state: 'idle',
               deviceName,
-              message: `${deviceName} s’est mise en veille. Montez sur la balance pour la réveiller puis appuyez sur « Connecter (BLE) ».`,
+              message: `${deviceName} s’est mise en veille. Montez sur la balance pour la réveiller puis appuyez sur « Rechercher ».`,
             });
           },
           { timeout: silentFail ? 6_000 : 10_000 }
@@ -1391,7 +1391,7 @@ async function watchNativeScale(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Connecter (BLE) ».`,
+        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Rechercher ».`,
       });
     }
   };
@@ -1467,7 +1467,7 @@ export async function startScaleAutoDetect(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Ce navigateur ne permet pas la détection automatique de « ${lastName || 'votre balance'} ». Appuyez sur « Connecter (BLE) » ou utilisez l’APK Android.`,
+        message: `Ce navigateur ne permet pas la détection automatique de « ${lastName || 'votre balance'} ». Appuyez sur « Rechercher » ou utilisez l’APK Android.`,
       });
     }
     return null;
@@ -1481,7 +1481,7 @@ export async function startScaleAutoDetect(
           supported: true,
           state: 'idle',
           deviceName: lastName || undefined,
-          message: `Autorisation requise pour reconnecter « ${lastName || 'votre balance'} » automatiquement. Appuyez une fois sur « Connecter (BLE) ».`,
+          message: `Autorisation requise pour reconnecter « ${lastName || 'votre balance'} » automatiquement. Appuyez une fois sur « Rechercher ».`,
         });
       }
       return null;
@@ -1498,7 +1498,7 @@ export async function startScaleAutoDetect(
           supported: true,
           state: 'idle',
           deviceName: lastName || undefined,
-          message: `Balance « ${lastName || 'enregistrée'} » introuvable dans les autorisations Chrome. Appuyez sur « Connecter (BLE) ».`,
+          message: `Balance « ${lastName || 'enregistrée'} » introuvable dans les autorisations Chrome. Appuyez sur « Rechercher ».`,
         });
       }
       return null;

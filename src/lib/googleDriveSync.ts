@@ -3,6 +3,7 @@ import type {
   Exercise,
   GlucoseEntry,
   PedometerEntry,
+  PhotoFolder,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
@@ -29,6 +30,7 @@ export interface DriveSyncPayload {
   weights: WeightEntry[];
   glucose?: GlucoseEntry[];
   photos: ProgressPhoto[];
+  photoFolders?: PhotoFolder[];
   customExercises: Exercise[];
   customExerciseImages?: Record<string, string>; // built-in exerciseId -> imageUrl (e.g. idb:...)
   photoFileMap?: Record<string, string>; // local imageKey -> Drive fileId
@@ -464,6 +466,7 @@ export function buildSyncPayload(state: {
   weights: WeightEntry[];
   glucose?: GlucoseEntry[];
   photos: ProgressPhoto[];
+  photoFolders?: PhotoFolder[];
   exercises: Exercise[];
   templates?: WorkoutTemplate[];
   photoFileMap?: Record<string, string>;
@@ -490,6 +493,7 @@ export function buildSyncPayload(state: {
     weights: state.weights,
     glucose: state.glucose ?? [],
     photos: state.photos,
+    photoFolders: state.photoFolders ?? [],
     customExercises,
     customExerciseImages,
     photoFileMap: state.photoFileMap ?? {},

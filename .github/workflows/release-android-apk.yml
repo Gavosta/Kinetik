@@ -170,7 +170,7 @@ jobs:
             '
           fi
 
-          # Ensure AndroidManifest.xml declares BLE permissions for Android 12+ (neverForLocation) and Android <=11
+          # Ensure AndroidManifest.xml declares BLE permissions and native 24/7 Pedometer foreground service
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -190,6 +190,16 @@ jobs:
               `<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />`,
               `<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="s" />`,
               `<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />`,
+              `<uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />`,
+              `<uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" />`,
+              `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />`,
+              `<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />`,
+              `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />`,
+              `<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />`,
+              `<uses-permission android:name="android.permission.WAKE_LOCK" />`,
+              `<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />`,
+              `<uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.sensor.stepdetector" android:required="false" />`,
             ].filter((line) => {
               const nameMatch = line.match(/android:name="([^"]+)"/);
               return !nameMatch || !xml.includes(`android:name="${nameMatch[1]}"`);
@@ -197,49 +207,42 @@ jobs:
             if (perms.length > 0) {
               xml = xml.replace(
                 "</manifest>",
-                `    <!-- Native BLE (Balance & Cardio) -->\n    ${perms.join("\n    ")}\n</manifest>`
+                `    <!-- Native BLE & 24/7 Hardware Pedometer -->\n    ${perms.join("\n    ")}\n</manifest>`
               );
-              fs.writeFileSync(manifestPath, xml, "utf8");
-              console.log("Updated AndroidManifest.xml with BLE permissions");
+              console.log("Updated AndroidManifest.xml with BLE & Pedometer permissions");
             }
+
+            if (!xml.includes(".PedometerForegroundService")) {
+              const serviceBlock = `        <service\n            android:name=".PedometerForegroundService"\n            android:enabled="true"\n            android:exported="false"\n            android:foregroundServiceType="health" />\n        <receiver\n            android:name=".PedometerBootReceiver"\n            android:enabled="true"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n        <receiver\n            android:name=".ActivityTransitionReceiver"\n            android:enabled="true"\n            android:exported="false" />\n`;
+              xml = xml.replace("</application>", `${serviceBlock}    </application>`);
+              console.log("Registered PedometerForegroundService, PedometerBootReceiver & ActivityTransitionReceiver in AndroidManifest.xml");
+            }
+
+            fs.writeFileSync(manifestPath, xml, "utf8");
           '
 
-          # Update MainActivity.java so @capgo/capacitor-social-login supports custom Google Drive scope (drive.file)
-          MAIN_ACTIVITY="android/app/src/main/java/com/kinetik/app/MainActivity.java"
-          if [ -f "$MAIN_ACTIVITY" ]; then
-            cat > "$MAIN_ACTIVITY" <<'JAVA'
-          package com.kinetik.app;
-
-          import android.content.Intent;
-          import com.getcapacitor.BridgeActivity;
-          import com.getcapacitor.Plugin;
-          import com.getcapacitor.PluginHandle;
-          import ee.forgr.capacitor.social.login.GoogleProvider;
-          import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
-          import ee.forgr.capacitor.social.login.SocialLoginPlugin;
-
-          public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
-              @Override
-              public void onActivityResult(int requestCode, int resultCode, Intent data) {
-                  super.onActivityResult(requestCode, resultCode, data);
-                  if (requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN && requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX) {
-                      PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
-                      if (pluginHandle != null) {
-                          Plugin plugin = pluginHandle.getInstance();
-                          if (plugin instanceof SocialLoginPlugin) {
-                              ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
-                          }
-                      }
-                  }
+          # Add Google Play Services Location for low-power ActivityRecognition (vehicle/bicycle blocking)
+          if [ -f "android/app/build.gradle" ]; then
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let gradle = fs.readFileSync(p, "utf8");
+              if (!gradle.includes("com.google.android.gms:play-services-location")) {
+                gradle = gradle.replace(
+                  /dependencies\s*\{/,
+                  "dependencies {\n    implementation \"com.google.android.gms:play-services-location:21.3.0\""
+                );
+                fs.writeFileSync(p, gradle, "utf8");
+                console.log("Added play-services-location:21.3.0 to android/app/build.gradle");
               }
+            '
+          fi
 
-              @Override
-              public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {
-                  // Required by @capgo/capacitor-social-login for custom Google OAuth scopes
-              }
-          }
-          JAVA
-            echo "Updated MainActivity.java for native Google Sign-In"
+          # Copy native Android Java sources (MainActivity + hardware 24/7 Pedometer foreground service)
+          APP_JAVA_DIR="android/app/src/main/java/com/kinetik/app"
+          if [ -d "native/android" ] && [ -d "$APP_JAVA_DIR" ]; then
+            cp native/android/*.java "$APP_JAVA_DIR/"
+            echo "Copied native Android Java sources (SocialLogin + KinetikPedometer)"
           fi
 
           # Ensure Gradle can locate Android SDK

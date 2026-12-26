@@ -166,6 +166,13 @@ export interface GlucoseEntry {
 
 export type PhotoAngle = 'face' | 'dos' | 'profil-gauche' | 'profil-droit' | 'contraction';
 
+export interface PhotoFolder {
+  id: string;
+  name: string;
+  createdAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
 export interface ProgressPhoto {
   id: string;
   date: string; // YYYY-MM-DD
@@ -174,6 +181,7 @@ export interface ProgressPhoto {
   weightKg?: number;
   note?: string;
   imageId: string; // IndexedDB key
+  folderId?: string; // Optional PhotoFolder id (undefined = "Sans dossier")
 }
 
 export interface UserProfile {

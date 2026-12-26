@@ -389,6 +389,7 @@ export function DashboardView({
             exercises={exercises}
             activeStreakWeeks={weeklySummary.streakWeeks}
             unit={profile.unit}
+            heightCm={profile.heightCm}
             onChangeMonth={(year, month) => setViewDate({ year, month })}
             onStartWorkout={onStartWorkout}
           />

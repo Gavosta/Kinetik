@@ -623,7 +623,7 @@ async function attachToWebGlucoseDevice(
         supported: true,
         state: 'error',
         deviceName,
-        message: 'Le lecteur n’est plus connecté. Appuyez sur « Connecter (BLE) » puis réessayez.',
+        message: 'Le lecteur n’est plus connecté. Appuyez sur « Rechercher » puis réessayez.',
       });
       return;
     }
@@ -1700,7 +1700,7 @@ async function watchNativeGlucoseMeter(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Connecter (BLE) ».`,
+        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Rechercher ».`,
       });
     }
   };
@@ -1812,7 +1812,7 @@ export async function startGlucoseAutoDetect(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Ce navigateur ne permet pas la détection automatique de « ${lastName || 'votre lecteur'} ». Appuyez sur « Connecter (BLE) » ou utilisez l’APK Android.`,
+        message: `Ce navigateur ne permet pas la détection automatique de « ${lastName || 'votre lecteur'} ». Appuyez sur « Rechercher » ou utilisez l’APK Android.`,
       });
     }
     return null;
@@ -1826,7 +1826,7 @@ export async function startGlucoseAutoDetect(
           supported: true,
           state: 'idle',
           deviceName: lastName || undefined,
-          message: `Autorisation requise pour reconnecter « ${lastName || 'votre lecteur'} » automatiquement. Appuyez une fois sur « Connecter (BLE) ».`,
+          message: `Autorisation requise pour reconnecter « ${lastName || 'votre lecteur'} » automatiquement. Appuyez une fois sur « Rechercher ».`,
         });
       }
       return null;
@@ -1843,7 +1843,7 @@ export async function startGlucoseAutoDetect(
           supported: true,
           state: 'idle',
           deviceName: lastName || undefined,
-          message: `Lecteur « ${lastName || 'enregistré'} » introuvable dans les autorisations Chrome. Appuyez sur « Connecter (BLE) ».`,
+          message: `Lecteur « ${lastName || 'enregistré'} » introuvable dans les autorisations Chrome. Appuyez sur « Rechercher ».`,
         });
       }
       return null;

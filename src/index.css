@@ -83,3 +83,26 @@ h1, h2, h3, .font-display {
   mask-position: center;
 }
 
+/* Freeze background page scroll whenever any popup/modal overlay is open */
+html.modal-open,
+body.modal-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body.modal-open {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: 100%;
+}
+
+.fixed.inset-0.z-50 {
+  overscroll-behavior: contain;
+}
+
+.fixed.inset-0.z-50 .overflow-y-auto,
+.fixed.inset-0.z-50 .overflow-auto {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}

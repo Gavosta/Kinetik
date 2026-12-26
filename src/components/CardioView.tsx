@@ -600,9 +600,6 @@ export function CardioView({
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">Cardio</h1>
-          <p className="text-sm text-[#6B7280] mt-1">
-            Synchronisation des machines cardio Bluetooth et suivi quotidien au podomètre.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -636,9 +633,9 @@ export function CardioView({
       {cardioTab === 'cardio' ? (
         <>
           {/* Bluetooth Fitness Machine Live Sync Panel */}
-          <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
+          <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                 isBtReconnecting
@@ -656,39 +653,37 @@ export function CardioView({
                 <BluetoothOff className="w-5 h-5" />
               )}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-[#111827]">
-                  {isBtConnected
-                    ? `Machine : ${btStatus.deviceName || 'Cardio'}${btStatus.machineLabel ? ` (${btStatus.machineLabel})` : ''}`
-                    : 'Connecter une machine cardio Bluetooth'}
-                </h2>
-                {isBtLive && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse" />
-                    En direct
-                    {btStatus.lastSyncAt ? ` · ${formatClockTime(btStatus.lastSyncAt)}` : ''}
-                  </span>
+            {(isBtConnected || isBtReconnecting || btStatus.message || btStatus.blockedByPolicy) && (
+              <div className="min-w-0">
+                {(isBtConnected || isBtReconnecting) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-[#111827]">
+                      {isBtConnected
+                        ? `Machine : ${btStatus.deviceName || 'Cardio'}${btStatus.machineLabel ? ` (${btStatus.machineLabel})` : ''}`
+                        : lastSavedMachineName || 'Cardio'}
+                    </h2>
+                    {isBtLive && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse" />
+                        En direct
+                        {btStatus.lastSyncAt ? ` · ${formatClockTime(btStatus.lastSyncAt)}` : ''}
+                      </span>
+                    )}
+                    {isBtReconnecting && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                        Reconnexion auto…
+                      </span>
+                    )}
+                  </div>
                 )}
-                {isBtReconnecting && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
-                    Reconnexion auto…
-                  </span>
+                {(btStatus.message || btStatus.blockedByPolicy) && (
+                  <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+                    {btStatus.message ||
+                      'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
+                  </p>
                 )}
               </div>
-              <p className="text-sm text-[#6B7280] mt-0.5 max-w-2xl">
-                {btStatus.message ||
-                  (btStatus.blockedByPolicy
-                    ? 'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome (ou via l’application Android) pour appairer un tapis roulant, vélo stationnaire, rameur ou elliptique.'
-                    : btStatus.supported
-                    ? lastSavedMachineName
-                      ? `Dernière machine : ${lastSavedMachineName}. L’application maintient la synchronisation active avec reconnexion automatique pendant toute votre séance.`
-                      : isNativeBluetoothPlatform()
-                      ? 'Détecte directement vos machines d’entraînement compatibles Bluetooth (FTMS, vélo stationnaire, tapis roulant, rameur, elliptique et capteur cardiaque) sans passer par le navigateur.'
-                      : 'Détecte uniquement les machines d’entraînement compatibles Bluetooth (FTMS, vélo stationnaire, tapis roulant, rameur, elliptique et capteur cardiaque) et reste synchronisée en direct.'
-                    : 'Bluetooth non disponible sur ce navigateur. Utilisez l’APK Android ou Chrome/Edge en HTTPS.')}
-              </p>
-            </div>
+            )}
           </div>
 
           <div className="shrink-0 flex items-center gap-2">
@@ -728,7 +723,7 @@ export function CardioView({
                   ? 'Recherche…'
                   : isBtConnected
                   ? 'Déconnecter'
-                  : 'Rechercher (BLE)'}
+                  : 'Rechercher'}
               </button>
             )}
           </div>
@@ -1294,6 +1289,7 @@ export function CardioView({
           heightCm={heightCm}
           latestWeightKg={latestWeightKg}
           onAdd={onAddPedometer}
+          onAddCardio={onAddSession}
           onUpdate={onUpdatePedometer}
           onDelete={onDeletePedometer}
           onDeleteMany={onDeletePedometers}

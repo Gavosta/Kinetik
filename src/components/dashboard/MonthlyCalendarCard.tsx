@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -29,6 +29,12 @@ import {
   type CalendarDayCell,
 } from './dashboardStats';
 import { ExerciseImage } from '../ExerciseImage';
+import {
+  getLivePedometerSnapshot,
+  subscribeLivePedometer,
+  type LivePedometerSnapshot,
+} from '../../lib/pedometerSensor';
+import { estimatePedometerMetrics } from '../PedometerSection';
 
 interface MonthlyCalendarCardProps {
   year: number;
@@ -40,6 +46,7 @@ interface MonthlyCalendarCardProps {
   exercises: Exercise[];
   activeStreakWeeks: number;
   unit: UserProfile['unit'];
+  heightCm?: number;
   onChangeMonth: (year: number, month: number) => void;
   onStartWorkout: () => void;
 }
@@ -78,10 +85,18 @@ export function MonthlyCalendarCard({
   exercises,
   activeStreakWeeks,
   unit,
+  heightCm = 175,
   onChangeMonth,
   onStartWorkout,
 }: MonthlyCalendarCardProps) {
   const [selectedDay, setSelectedDay] = useState<CalendarDayCell | null>(null);
+  const [livePedo, setLivePedo] = useState<LivePedometerSnapshot>(() =>
+    getLivePedometerSnapshot()
+  );
+
+  useEffect(() => {
+    return subscribeLivePedometer(setLivePedo);
+  }, []);
 
   const todayMidnight = useMemo(() => {
     const now = new Date();
@@ -141,28 +156,67 @@ export function MonthlyCalendarCard({
     else onChangeMonth(year, month + 1);
   };
 
+  const latestWeightKg = useMemo(() => {
+    if (weights.length === 0) return undefined;
+    return [...weights].sort((a, b) => b.date.localeCompare(a.date))[0]?.weightKg;
+  }, [weights]);
+
+  const livePedoMetrics = useMemo(
+    () =>
+      estimatePedometerMetrics(
+        livePedo.steps,
+        heightCm,
+        latestWeightKg,
+        livePedo.customStrideM
+      ),
+    [livePedo.steps, heightCm, latestWeightKg, livePedo.customStrideM]
+  );
+
   const selectedCardio = selectedDay ? cardioByDay.get(selectedDay.key) ?? [] : [];
   const selectedPedometer = selectedDay ? pedometerByDay.get(selectedDay.key) ?? [] : [];
   const selectedWeights = selectedDay ? weightsByDay.get(selectedDay.key) ?? [] : [];
+  const selectedHasLivePedo = Boolean(selectedDay?.isToday && livePedo.steps > 0);
+  const selectedSessionCount = selectedDay
+    ? selectedDay.workouts.length + selectedCardio.length
+    : 0;
+  const selectedTotalSteps =
+    selectedPedometer.reduce((acc, p) => acc + p.steps, 0) +
+    (selectedHasLivePedo ? livePedo.steps : 0);
   const selectedHasActivity =
     selectedDay !== null &&
-    (selectedDay.workouts.length > 0 ||
-      selectedCardio.length > 0 ||
-      selectedPedometer.length > 0);
+    (selectedSessionCount > 0 || selectedPedometer.length > 0 || selectedHasLivePedo);
   const selectedTotalDurationSec = selectedDay
     ? selectedDay.workouts.reduce((acc, w) => acc + w.durationSec, 0) +
       selectedCardio.reduce((acc, c) => acc + c.durationSec, 0) +
-      selectedPedometer.reduce((acc, p) => acc + p.durationMin * 60, 0)
+      selectedPedometer.reduce((acc, p) => acc + p.durationMin * 60, 0) +
+      (selectedHasLivePedo ? livePedo.elapsedSec : 0)
     : 0;
   const selectedTotalCalories =
     selectedCardio.reduce((acc, c) => acc + (c.calories || 0), 0) +
-    selectedPedometer.reduce((acc, p) => acc + p.calories, 0);
+    selectedPedometer.reduce((acc, p) => acc + p.calories, 0) +
+    (selectedHasLivePedo ? livePedoMetrics.calories : 0);
   const selectedTotalDistanceKm =
     selectedCardio.reduce((acc, c) => acc + (c.distanceKm || 0), 0) +
-    selectedPedometer.reduce((acc, p) => acc + p.distanceKm, 0);
+    selectedPedometer.reduce((acc, p) => acc + p.distanceKm, 0) +
+    (selectedHasLivePedo ? livePedoMetrics.distanceKm : 0);
   const selectedTotalVolumeKg = selectedDay
     ? selectedDay.workouts.reduce((acc, w) => acc + w.totalVolumeKg, 0)
     : 0;
+
+  const selectedSubtitle = useMemo(() => {
+    const parts: string[] = [];
+    if (selectedSessionCount > 0) {
+      parts.push(
+        `${selectedSessionCount} séance${selectedSessionCount > 1 ? 's' : ''} enregistrée${
+          selectedSessionCount > 1 ? 's' : ''
+        }`
+      );
+    }
+    if (selectedTotalSteps > 0) {
+      parts.push(`${selectedTotalSteps.toLocaleString('fr-FR')} pas`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : 'Aucun entraînement ce jour-là';
+  }, [selectedSessionCount, selectedTotalSteps]);
 
   return (
     <>
@@ -233,6 +287,9 @@ export function MonthlyCalendarCard({
             <div key={week.weekKey} className="contents">
               {week.days.map((cell) => {
                 const dayCardio = cardioByDay.get(cell.key) ?? [];
+                const dayPedo = pedometerByDay.get(cell.key) ?? [];
+                const hasPedometer =
+                  dayPedo.length > 0 || (cell.isToday && livePedo.steps > 0);
                 const hasWorkout = cell.workouts.length > 0 || dayCardio.length > 0;
                 const cellMidnight = new Date(
                   cell.date.getFullYear(),
@@ -247,9 +304,13 @@ export function MonthlyCalendarCard({
                     type="button"
                     onClick={() => setSelectedDay(cell)}
                     aria-label={`${formatFullFrenchDate(cell.date)}${
-                      hasWorkout ? ' — entraînement enregistré' : isMissedPastDay ? ' — aucun entraînement' : ''
-                    }`}
-                    className={`mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${
+                      hasWorkout
+                        ? ' — entraînement enregistré'
+                        : isMissedPastDay
+                        ? ' — aucun entraînement'
+                        : ''
+                    }${hasPedometer ? ' — données podomètre disponibles' : ''}`}
+                    className={`relative mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${
                       cell.isToday
                         ? hasWorkout
                           ? 'bg-[#0EA5E9] text-white font-semibold ring-2 ring-[#0EA5E9] ring-offset-1'
@@ -266,6 +327,12 @@ export function MonthlyCalendarCard({
                     }`}
                   >
                     {cell.dayNum}
+                    {hasPedometer && !hasWorkout && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#16A34A]"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -325,6 +392,10 @@ export function MonthlyCalendarCard({
             <span className="w-2.5 h-2.5 rounded-full border-2 border-[#DC3B2A] bg-[#FEF2F2]" />
             Sans entraînement
           </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+            Podomètre
+          </span>
         </div>
       </section>
 
@@ -344,14 +415,8 @@ export function MonthlyCalendarCard({
                 <h3 className="text-base font-semibold text-[#111827] capitalize truncate">
                   {formatFullFrenchDate(selectedDay.date)}
                 </h3>
-                <p className="text-xs text-[#6B7280] mt-0.5">
-                  {selectedHasActivity
-                    ? `${selectedDay.workouts.length + selectedCardio.length} séance${
-                        selectedDay.workouts.length + selectedCardio.length > 1 ? 's' : ''
-                      } enregistrée${
-                        selectedDay.workouts.length + selectedCardio.length > 1 ? 's' : ''
-                      }`
-                    : 'Aucun entraînement ce jour-là'}
+                <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
+                  {selectedSubtitle}
                 </p>
               </div>
               <button
@@ -369,7 +434,19 @@ export function MonthlyCalendarCard({
               {selectedHasActivity ? (
                 <>
                   {/* Day summary strip */}
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div
+                    className={`grid gap-2.5 ${
+                      selectedTotalSteps > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    {selectedTotalSteps > 0 && (
+                      <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] p-3">
+                        <p className="text-[11px] text-[#15803D]">Pas</p>
+                        <p className="text-base font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                          {selectedTotalSteps.toLocaleString('fr-FR')}
+                        </p>
+                      </div>
+                    )}
                     <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
                       <p className="text-[11px] text-[#6B7280]">Durée</p>
                       <p className="text-base font-bold font-mono tabular-nums text-[#111827] mt-0.5">
@@ -502,6 +579,33 @@ export function MonthlyCalendarCard({
                       {c.notes && <p className="text-xs italic text-[#6B7280]">{c.notes}</p>}
                     </div>
                   ))}
+
+                  {/* Live Pedometer (Today) */}
+                  {selectedHasLivePedo && (
+                    <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/60 p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+                          <Footprints className="w-4 h-4 text-[#16A34A]" />
+                          Podomètre en direct · {livePedo.steps.toLocaleString('fr-FR')} pas
+                        </span>
+                        <span className="text-xs text-[#15803D] tabular-nums">
+                          {livePedo.elapsedSec > 0
+                            ? formatDurationWords(livePedo.elapsedSec)
+                            : 'En cours'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#374151] tabular-nums">
+                        {livePedoMetrics.distanceKm.toLocaleString('fr-FR')} km ·{' '}
+                        {livePedoMetrics.calories} kcal
+                        {livePedo.dailyGoal > 0
+                          ? ` · ${Math.min(
+                              100,
+                              Math.round((selectedTotalSteps / livePedo.dailyGoal) * 100)
+                            )}% de l’objectif`
+                          : ''}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Pedometer Entries */}
                   {selectedPedometer.map((p) => (

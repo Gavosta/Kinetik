@@ -166,9 +166,6 @@ export function SettingsView({
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
           Paramètres
         </h1>
-        <p className="text-sm text-[#6B7280] mt-1">
-          Unités de poids, cache local hors ligne, synchronisation Google Drive et mises à jour.
-        </p>
       </div>
 
       {/* Units Card: kg / lbs */}

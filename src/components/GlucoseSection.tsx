@@ -486,7 +486,7 @@ export function GlucoseSection({
                   ? 'Recherche…'
                   : isConnected
                   ? 'Déconnecter'
-                  : 'Connecter (BLE)'}
+                  : 'Rechercher'}
               </button>
             )}
 

@@ -1,21 +1,43 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BatteryCharging,
+  Bell,
+  BellOff,
+  Car,
   CheckSquare,
   Footprints,
   Pencil,
+  Play,
   Plus,
+  RotateCcw,
+  Ruler,
+  Save,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import type { PedometerEntry } from '../types';
-import { formatDurationWords, generateId } from '../lib/utils';
+import type { CardioSession, PedometerEntry } from '../types';
+import { formatDuration, formatDurationWords, generateId } from '../lib/utils';
+import {
+  getLivePedometerSnapshot,
+  requestBatteryOptimizationExemption,
+  resetLivePedometer,
+  setLivePedometerGoal,
+  setLivePedometerNotificationsEnabled,
+  setLivePedometerSensitivity,
+  setLivePedometerStrideM,
+  startLivePedometer,
+  subscribeLivePedometer,
+  type LivePedometerSnapshot,
+  type PedometerSensitivity,
+} from '../lib/pedometerSensor';
 
 interface PedometerSectionProps {
   entries: PedometerEntry[];
   heightCm: number;
   latestWeightKg?: number;
   onAdd: (entry: PedometerEntry) => void;
+  onAddCardio?: (session: CardioSession) => void;
   onUpdate: (entry: PedometerEntry) => void;
   onDelete: (id: string) => void;
   onDeleteMany: (ids: string[]) => void;
@@ -44,12 +66,22 @@ function formatDateLocal(ymd: string): string {
 export function estimatePedometerMetrics(
   steps: number,
   heightCm: number,
-  weightKg?: number
+  weightKg?: number,
+  customStrideM?: number | null
 ): { distanceKm: number; calories: number } {
   if (!Number.isFinite(steps) || steps <= 0) {
     return { distanceKm: 0, calories: 0 };
   }
-  const strideM = heightCm > 0 ? (heightCm * 0.415) / 100 : 0.74;
+  const hasCustom =
+    typeof customStrideM === 'number' &&
+    Number.isFinite(customStrideM) &&
+    customStrideM >= 0.4 &&
+    customStrideM <= 1.4;
+  const strideM = hasCustom
+    ? customStrideM
+    : heightCm > 0
+    ? (heightCm * 0.415) / 100
+    : 0.74;
   const distanceKm = Number(((steps * strideM) / 1000).toFixed(2));
   const refWeight = weightKg && weightKg > 0 ? weightKg : 75;
   const calories = Math.round(distanceKm * refWeight * 0.75);
@@ -61,6 +93,7 @@ export function PedometerSection({
   heightCm,
   latestWeightKg,
   onAdd,
+  onAddCardio,
   onUpdate,
   onDelete,
   onDeleteMany,
@@ -81,6 +114,123 @@ export function PedometerSection({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
+  // Built-in live pedometer state (singleton continues counting across tab switches)
+  const [live, setLive] = useState<LivePedometerSnapshot>(() => getLivePedometerSnapshot());
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalInput, setGoalInput] = useState(() => String(getLivePedometerSnapshot().dailyGoal));
+  const [showCalib, setShowCalib] = useState(false);
+  const [calibDistanceM, setCalibDistanceM] = useState('');
+  const [calibSteps, setCalibSteps] = useState('');
+  const [calibStrideCm, setCalibStrideCm] = useState('');
+  const [confirmResetLive, setConfirmResetLive] = useState(false);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeLivePedometer(setLive);
+  }, []);
+
+  const defaultStrideM = heightCm > 0 ? (heightCm * 0.415) / 100 : 0.74;
+  const activeStrideM = live.customStrideM ?? defaultStrideM;
+  const activeStrideCm = Math.round(activeStrideM * 100);
+
+  const todayYmd = getTodayDateInput();
+  const todaySavedSteps = useMemo(
+    () => entries.filter((e) => e.date === todayYmd).reduce((acc, e) => acc + e.steps, 0),
+    [entries, todayYmd]
+  );
+  const totalTodaySteps = todaySavedSteps + live.steps;
+  const goalPct = Math.min(100, Math.round((totalTodaySteps / Math.max(1, live.dailyGoal)) * 100));
+  const liveMetrics = useMemo(
+    () => estimatePedometerMetrics(live.steps, heightCm, latestWeightKg, live.customStrideM),
+    [live.steps, heightCm, latestWeightKg, live.customStrideM]
+  );
+
+  const handleSaveCalibration = (e: React.FormEvent) => {
+    e.preventDefault();
+    const dist = parseFloat(calibDistanceM.replace(',', '.'));
+    const st = parseInt(calibSteps, 10);
+    const directCm = parseFloat(calibStrideCm.replace(',', '.'));
+
+    let nextStrideM: number | null = null;
+    if (Number.isFinite(dist) && dist >= 10 && Number.isFinite(st) && st >= 10) {
+      nextStrideM = dist / st;
+    } else if (Number.isFinite(directCm) && directCm >= 40 && directCm <= 140) {
+      nextStrideM = directCm / 100;
+    }
+
+    if (nextStrideM === null || nextStrideM < 0.4 || nextStrideM > 1.4) {
+      setLiveNotice('Entrez une distance (min 10 m) et un nombre de pas, ou une foulée entre 40 et 140 cm.');
+      window.setTimeout(() => setLiveNotice(null), 3500);
+      return;
+    }
+
+    setLivePedometerStrideM(nextStrideM);
+    setCalibDistanceM('');
+    setCalibSteps('');
+    setCalibStrideCm(String(Math.round(nextStrideM * 100)));
+    setShowCalib(false);
+    setLiveNotice(`Foulée calibrée à ${Math.round(nextStrideM * 100)} cm/pas.`);
+    window.setTimeout(() => setLiveNotice(null), 3000);
+  };
+
+  const handleSaveLiveSteps = () => {
+    if (live.steps <= 0) return;
+    const durationSec = Math.max(60, live.elapsedSec);
+    const durationMin = Math.max(1, Math.round(durationSec / 60));
+    const nowIso = new Date().toISOString();
+    const today = getTodayDateInput();
+    onAdd({
+      id: generateId('pedo'),
+      date: today,
+      steps: live.steps,
+      durationMin,
+      distanceKm: liveMetrics.distanceKm,
+      calories: liveMetrics.calories,
+      notes: 'Podomètre intégré',
+      createdAt: nowIso,
+    });
+    if (onAddCardio) {
+      onAddCardio({
+        id: generateId('cardio'),
+        activity: 'Marche rapide',
+        date: nowIso,
+        durationSec,
+        distanceKm: liveMetrics.distanceKm,
+        calories: liveMetrics.calories,
+        notes: `Podomètre intégré · ${live.steps.toLocaleString('fr-FR')} pas`,
+      });
+    }
+    const savedCount = live.steps;
+    resetLivePedometer();
+    setConfirmResetLive(false);
+    setLiveNotice(
+      onAddCardio
+        ? `${savedCount.toLocaleString('fr-FR')} pas enregistrés dans Podomètre et Cardio.`
+        : `${savedCount.toLocaleString('fr-FR')} pas enregistrés dans l’historique.`
+    );
+    window.setTimeout(() => setLiveNotice(null), 3400);
+  };
+
+  const handleToggleNotifications = async () => {
+    const result = await setLivePedometerNotificationsEnabled(!live.notificationsEnabled);
+    if (!result.ok && result.message) {
+      setLiveNotice(result.message);
+      window.setTimeout(() => setLiveNotice(null), 4000);
+    } else if (!live.notificationsEnabled) {
+      setLiveNotice('Notification permanente activée dans le panneau des notifications.');
+      window.setTimeout(() => setLiveNotice(null), 3000);
+    }
+  };
+
+  const handleSaveGoal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseInt(goalInput, 10);
+    if (Number.isFinite(val) && val >= 500 && val <= 100000) {
+      setLivePedometerGoal(val);
+    }
+    setEditingGoal(false);
+  };
+
   const sortedEntries = useMemo(
     () => [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
     [entries]
@@ -88,8 +238,8 @@ export function PedometerSection({
 
   const parsedSteps = parseInt(steps, 10) || 0;
   const estimated = useMemo(
-    () => estimatePedometerMetrics(parsedSteps, heightCm, latestWeightKg),
-    [parsedSteps, heightCm, latestWeightKg]
+    () => estimatePedometerMetrics(parsedSteps, heightCm, latestWeightKg, live.customStrideM),
+    [parsedSteps, heightCm, latestWeightKg, live.customStrideM]
   );
 
   const resetForm = () => {
@@ -228,8 +378,391 @@ export function PedometerSection({
       .reduce((acc, e) => acc + e.steps, 0);
   }, [entries]);
 
+  const ringRadius = 54;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - goalPct / 100);
+
   return (
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <div className="space-y-5">
+      {/* Live Built-in Pedometer Card */}
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                live.status === 'listening'
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : 'bg-[#F1F4FB] text-[#111827]'
+              }`}
+            >
+              <Footprints className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Podomètre intégré en direct
+                </h2>
+                {live.status === 'listening' && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />
+                    Actif 24/7
+                  </span>
+                )}
+                {live.inTransit && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">
+                    <Car className="w-3 h-3" />
+                    {live.transitType === 'bicycle' ? 'Vélo · bloqué' : 'Véhicule · bloqué'}
+                  </span>
+                )}
+                {(live.status === 'unsupported' || live.status === 'no-signal' || live.status === 'permission-denied') && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[#4B5563] border border-[#E5E9F0]">
+                    Capteur indisponible
+                  </span>
+                )}
+              </div>
+              {live.status === 'listening' && !live.gaitConfirmed && live.pendingSteps > 0 && (
+                <p className="text-[11px] text-[#1D4ED8] mt-1 tabular-nums">
+                  Vérification de la marche ({live.pendingSteps}/{live.mode === 'android-native' ? 6 : 8} foulées régulières)…
+                </p>
+              )}
+              {live.rejectedCount > 0 && (
+                <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
+                  {live.rejectedCount} vibration{live.rejectedCount > 1 ? 's' : ''} / manipulation{live.rejectedCount > 1 ? 's' : ''} ignorée{live.rejectedCount > 1 ? 's' : ''} aujourd’hui.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleToggleNotifications()}
+              className={`h-9 px-3 rounded-xl text-[11px] font-medium inline-flex items-center gap-1.5 border cursor-pointer transition-colors whitespace-nowrap ${
+                live.notificationsEnabled
+                  ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                  : 'bg-white border-[#E5E9F0] text-[#374151] hover:bg-[#F7F8FA]'
+              }`}
+            >
+              {live.notificationsEnabled ? (
+                <Bell className="w-3.5 h-3.5" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" />
+              )}
+              {live.notificationsEnabled ? 'Notification active' : 'Panneau notifications'}
+            </button>
+
+            {live.mode !== 'android-native' && (
+              <div className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-xl">
+                {([
+                  ['low', 'Faible'],
+                  ['normal', 'Normale'],
+                  ['high', 'Haute'],
+                ] as Array<[PedometerSensitivity, string]>).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    title={`Sensibilité ${label.toLowerCase()}`}
+                    onClick={() => setLivePedometerSensitivity(val)}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      live.sensitivity === val
+                        ? 'bg-white text-[#111827] shadow-xs'
+                        : 'text-[#6B7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {live.error && (
+          <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2.5 text-xs text-[#92400E]">
+            {live.error}
+          </div>
+        )}
+
+        {liveNotice && (
+          <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] px-3.5 py-2.5 text-xs text-[#15803D]">
+            {liveNotice}
+          </div>
+        )}
+
+        <div className="flex flex-col md:flex-row md:items-center gap-5">
+          {/* Progress Ring */}
+          <div className="relative w-32 h-32 mx-auto md:mx-0 shrink-0">
+            <svg viewBox="0 0 128 128" className="w-full h-full -rotate-90">
+              <circle
+                cx="64"
+                cy="64"
+                r={ringRadius}
+                fill="none"
+                stroke="#F1F4F8"
+                strokeWidth="10"
+              />
+              <circle
+                cx="64"
+                cy="64"
+                r={ringRadius}
+                fill="none"
+                stroke={goalPct >= 100 ? '#16A34A' : '#DC3B2A'}
+                strokeWidth="10"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-all duration-300"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-2xl font-bold font-mono tabular-nums text-[#111827] leading-none">
+                {totalTodaySteps.toLocaleString('fr-FR')}
+              </span>
+              <span className="text-[10px] text-[#6B7280] mt-1 tabular-nums">
+                / {live.dailyGoal.toLocaleString('fr-FR')} pas
+              </span>
+              <span className="text-[10px] font-semibold text-[#DC3B2A] tabular-nums mt-0.5">
+                {goalPct}%
+              </span>
+            </div>
+          </div>
+
+          {/* KPI Readouts & Controls */}
+          <div className="flex-1 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
+                <p className="text-[11px] text-[#6B7280]">Session en cours</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {live.steps.toLocaleString('fr-FR')}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
+                <p className="text-[11px] text-[#6B7280]">Distance</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {liveMetrics.distanceKm.toLocaleString('fr-FR')} km
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
+                <p className="text-[11px] text-[#6B7280]">Calories</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {liveMetrics.calories} kcal
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
+                <p className="text-[11px] text-[#6B7280]">Durée</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {formatDuration(live.elapsedSec)}
+                </p>
+                {live.cadenceSpm > 0 && (
+                  <p className="text-[10px] text-[#15803D] tabular-nums">
+                    {live.cadenceSpm} pas/min
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {live.status === 'listening' ? (
+                <div className="h-10 px-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] text-xs font-semibold inline-flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
+                  Suivi continu actif
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void startLivePedometer()}
+                  className="h-10 px-4 rounded-xl bg-[#DC3B2A] hover:bg-[#C23222] text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-4 h-4" />
+                  Activer le suivi continu
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={live.steps <= 0}
+                onClick={handleSaveLiveSteps}
+                className="h-10 px-4 rounded-xl bg-white border border-[#E5E9F0] hover:bg-[#F7F8FA] text-[#111827] text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
+              >
+                <Save className="w-4 h-4" />
+                Enregistrer les pas
+              </button>
+
+              {(live.steps > 0 || live.elapsedSec > 0) &&
+                (confirmResetLive ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetLivePedometer();
+                        setConfirmResetLive(false);
+                      }}
+                      className="h-10 px-3 rounded-xl bg-[#DC3B2A] text-white text-xs font-medium cursor-pointer"
+                    >
+                      Confirmer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetLive(false)}
+                      className="h-10 px-3 rounded-xl border border-[#E5E9F0] bg-white text-xs text-[#4B5563] cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetLive(true)}
+                    className="h-10 px-3 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs font-medium text-[#6B7280] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Réinitialiser
+                  </button>
+                ))}
+
+              <div className="flex flex-wrap items-center gap-3 ml-auto">
+                {live.mode === 'android-native' && !live.batteryOptimizationIgnored && (
+                  <button
+                    type="button"
+                    onClick={() => void requestBatteryOptimizationExemption()}
+                    className="h-8 px-2.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#FEF3C7]"
+                  >
+                    <BatteryCharging className="w-3.5 h-3.5" />
+                    Batterie illimitée
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalibStrideCm(String(activeStrideCm));
+                    setShowCalib((prev) => !prev);
+                  }}
+                  className="text-xs text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1 underline cursor-pointer"
+                >
+                  <Ruler className="w-3.5 h-3.5" />
+                  Foulée : {activeStrideCm} cm{live.customStrideM ? ' (calibrée)' : ''}
+                </button>
+
+                {editingGoal ? (
+                  <form onSubmit={handleSaveGoal} className="inline-flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="500"
+                      max="100000"
+                      step="500"
+                      value={goalInput}
+                      onChange={(e) => setGoalInput(e.target.value)}
+                      className="w-24 h-9 px-2.5 rounded-lg border border-[#E5E9F0] text-xs font-mono tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-2.5 rounded-lg bg-[#111827] text-white text-xs font-medium cursor-pointer"
+                    >
+                      OK
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoalInput(String(live.dailyGoal));
+                      setEditingGoal(true);
+                    }}
+                    className="text-xs text-[#6B7280] hover:text-[#111827] underline cursor-pointer"
+                  >
+                    Objectif : {live.dailyGoal.toLocaleString('fr-FR')} pas
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {showCalib && (
+              <form
+                onSubmit={handleSaveCalibration}
+                className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#111827]">
+                    Calibration de la foulée
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowCalib(false)}
+                    className="w-6 h-6 rounded-md text-[#6B7280] hover:bg-[#E5E9F0] flex items-center justify-center cursor-pointer"
+                    aria-label="Fermer la calibration"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-[#4B5563] mb-1">Distance parcourue (m)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="ex. 100"
+                      value={calibDistanceM}
+                      onChange={(e) => setCalibDistanceM(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#4B5563] mb-1">Pas comptés</label>
+                    <input
+                      type="number"
+                      min="1"
+                      inputMode="numeric"
+                      placeholder="ex. 132"
+                      value={calibSteps}
+                      onChange={(e) => setCalibSteps(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#4B5563] mb-1">Ou foulée directe (cm)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder={String(activeStrideCm)}
+                      value={calibStrideCm}
+                      onChange={(e) => setCalibStrideCm(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-medium cursor-pointer hover:bg-[#1F2937]"
+                  >
+                    Enregistrer la foulée
+                  </button>
+                  {live.customStrideM !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLivePedometerStrideM(null);
+                        setCalibStrideCm(String(Math.round(defaultStrideM * 100)));
+                        setShowCalib(false);
+                        setLiveNotice('Foulée réinitialisée selon votre taille.');
+                        window.setTimeout(() => setLiveNotice(null), 2600);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-white border border-[#E5E9F0] text-xs text-[#4B5563] hover:text-[#111827] cursor-pointer"
+                    >
+                      Auto ({Math.round(defaultStrideM * 100)} cm selon taille)
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Pedometer entry / edit form */}
       <form
         ref={formRef}
@@ -536,6 +1069,7 @@ export function PedometerSection({
           </div>
         )}
       </div>
-    </section>
+      </section>
+    </div>
   );
 }
