@@ -143,6 +143,27 @@ export interface WeightEntry {
   note?: string;
 }
 
+export type GlucoseUnit = 'mmol/L' | 'mg/dL';
+
+export type GlucoseMealContext =
+  | 'fasting'
+  | 'before-meal'
+  | 'after-meal'
+  | 'bedtime'
+  | 'other';
+
+export interface GlucoseEntry {
+  id: string;
+  date: string; // ISO timestamp (date + heure)
+  valueMgDl: number; // canonical unit in mg/dL
+  mealContext?: GlucoseMealContext;
+  sampleLocation?: string;
+  source: 'manual' | 'bluetooth-glucose' | 'csv-import';
+  deviceName?: string;
+  sequenceNumber?: number;
+  note?: string;
+}
+
 export type PhotoAngle = 'face' | 'dos' | 'profil-gauche' | 'profil-droit' | 'contraction';
 
 export interface ProgressPhoto {
@@ -160,6 +181,7 @@ export interface UserProfile {
   heightCm: number;
   targetWeightKg: number;
   unit: 'kg' | 'lbs';
+  glucoseUnit?: GlucoseUnit;
   weeklyWorkoutGoal: number;
   weeklyCardioMinGoal: number;
 }

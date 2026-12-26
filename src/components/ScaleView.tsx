@@ -19,17 +19,24 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { UserProfile, WeightEntry } from '../types';
+import type { GlucoseEntry, GlucoseUnit, UserProfile, WeightEntry } from '../types';
+import type { GlucoseReading } from '../lib/bluetoothGlucose';
+import { GlucoseSection } from './GlucoseSection';
 import {
   type BluetoothConnectionHandle,
   type BluetoothStatus,
   type ScaleReading,
+  clearLastScale,
   connectBluetoothScale,
   connectNativeBluetoothScale,
+  getLastScaleName,
+  getScaleAutoDetectEnabled,
   isBluetoothAllowedByPolicy,
   isBluetoothSupported,
   isLikelyScaleScanResult,
   parseScaleCsv,
+  setScaleAutoDetectEnabled,
+  startScaleAutoDetect,
 } from '../lib/bluetoothScale';
 import {
   type DiscoveredBleDevice,
@@ -48,12 +55,32 @@ import {
 
 interface ScaleViewProps {
   weights: WeightEntry[];
+  glucose: GlucoseEntry[];
   profile: UserProfile;
   onAddWeight: (entry: WeightEntry) => void;
   onBulkAddWeights: (entries: WeightEntry[]) => void;
   onDeleteWeight: (id: string) => void;
   onDeleteWeights: (ids: string[]) => void;
+  onAddGlucose: (entry: GlucoseEntry) => void;
+  onBulkAddGlucose: (entries: GlucoseEntry[]) => void;
+  onDeleteGlucose: (id: string) => void;
+  onDeleteGlucoseBulk: (ids: string[]) => void;
   onUpdateProfile: (profile: UserProfile) => void;
+  glucoseBtProps: {
+    btStatus: BluetoothStatus;
+    liveReading: GlucoseReading | null;
+    pairedDeviceName: string | null;
+    autoDetectEnabled: boolean;
+    onToggleAutoDetect: (enabled: boolean) => void;
+    onConnectWeb: () => void;
+    onConnectNative: (device: DiscoveredBleDevice) => void;
+    onDisconnect: () => void;
+    onRequestAllRecords: () => void;
+    onRequestLatestRecord: () => void;
+    onForgetDevice: () => void;
+    onPauseAutoDetect?: () => void;
+    onResumeAutoDetect?: () => void;
+  };
 }
 
 type RangeFilter = '7d' | '30d' | '90d' | 'all';
@@ -68,13 +95,21 @@ const SOURCE_LABEL: Record<WeightEntry['source'], string> = {
 
 export function ScaleView({
   weights,
+  glucose,
   profile,
   onAddWeight,
   onBulkAddWeights,
   onDeleteWeight,
   onDeleteWeights,
+  onAddGlucose,
+  onBulkAddGlucose,
+  onDeleteGlucose,
+  onDeleteGlucoseBulk,
   onUpdateProfile,
+  glucoseBtProps,
 }: ScaleViewProps) {
+  const [healthTab, setHealthTab] = useState<'scale' | 'glucose'>('scale');
+  const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
   const [btStatus, setBtStatus] = useState<BluetoothStatus>(() => {
     const supported = isBluetoothSupported();
     const isNative = isNativeBluetoothPlatform();
@@ -87,13 +122,36 @@ export function ScaleView({
   });
   const [blePickerOpen, setBlePickerOpen] = useState(false);
   const [liveReading, setLiveReading] = useState<ScaleReading | null>(null);
+  const [pairedScaleName, setPairedScaleName] = useState<string | null>(() => getLastScaleName());
+  const [scaleAutoDetect, setScaleAutoDetect] = useState<boolean>(() => getScaleAutoDetectEnabled());
   const btHandleRef = useRef<BluetoothConnectionHandle | null>(null);
+  const scaleAutoDetectRef = useRef(scaleAutoDetect);
+  const scalePickerOpenRef = useRef(false);
+  const scaleSelectedFromPickerRef = useRef(false);
+  const profileUnitRef = useRef(profile.unit);
+  const onAddWeightRef = useRef(onAddWeight);
+  const pauseGlucoseRef = useRef(glucoseBtProps.onPauseAutoDetect);
+  const resumeGlucoseRef = useRef(glucoseBtProps.onResumeAutoDetect);
   const lastAutoSaveRef = useRef<{
     weightKg: number;
     savedAt: number;
     lastPacketAt: number;
   } | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    scaleAutoDetectRef.current = scaleAutoDetect;
+  }, [scaleAutoDetect]);
+  useEffect(() => {
+    profileUnitRef.current = profile.unit;
+  }, [profile.unit]);
+  useEffect(() => {
+    onAddWeightRef.current = onAddWeight;
+  }, [onAddWeight]);
+  useEffect(() => {
+    pauseGlucoseRef.current = glucoseBtProps.onPauseAutoDetect;
+    resumeGlucoseRef.current = glucoseBtProps.onResumeAutoDetect;
+  }, [glucoseBtProps.onPauseAutoDetect, glucoseBtProps.onResumeAutoDetect]);
 
   const [range, setRange] = useState<RangeFilter>('30d');
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -117,14 +175,6 @@ export function ScaleView({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
-
-  // Quick-add form directly inside Historique des pesées
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickDate, setQuickDate] = useState(new Date().toISOString().slice(0, 10));
-  const [quickWeight, setQuickWeight] = useState('');
-  const [quickBodyFat, setQuickBodyFat] = useState('');
-  const [quickMuscle, setQuickMuscle] = useState('');
-  const [quickError, setQuickError] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -157,8 +207,9 @@ export function ScaleView({
   const totalDelta = latest && first ? latest.weightKg - first.weightKg : 0;
   const targetDelta = latest ? latest.weightKg - profile.targetWeightKg : 0;
 
-  const handleScaleReading = (reading: ScaleReading) => {
+  const handleScaleReading = useRef((reading: ScaleReading) => {
     setLiveReading(reading);
+    setPairedScaleName(reading.deviceName);
     const now = Date.now();
     const prev = lastAutoSaveRef.current;
 
@@ -186,7 +237,7 @@ export function ScaleView({
       lastPacketAt: now,
     };
 
-    onAddWeight({
+    onAddWeightRef.current({
       id: generateId('wt'),
       date: new Date().toISOString(),
       weightKg: reading.weightKg,
@@ -198,29 +249,142 @@ export function ScaleView({
       source: reading.source,
       deviceName: reading.deviceName,
     });
+    const formatted = formatWeight(reading.weightKg, profileUnitRef.current);
     setBtStatus((prevStatus) => ({
       ...prevStatus,
       state: 'connected',
-      message: `Pesée enregistrée depuis ${reading.deviceName} : ${formatWeight(reading.weightKg, profile.unit)}`,
+      deviceName: reading.deviceName,
+      message: `Pesée ajoutée automatiquement depuis ${reading.deviceName} : ${formatted}`,
     }));
-  };
+    setImportNotice(`Pesée enregistrée automatiquement : ${formatted}`);
+    window.setTimeout(() => setImportNotice(null), 3500);
+  }).current;
 
-  const handleScaleStatus = (status: BluetoothStatus) => {
-    if (status.state === 'idle' || status.state === 'error') {
-      btHandleRef.current = null;
+  const handleScaleStatus = useRef((status: BluetoothStatus) => {
+    if (status.deviceName) {
+      setPairedScaleName(getLastScaleName() || status.deviceName);
     }
     setBtStatus(status);
-  };
+  }).current;
+
+  const launchScaleAutoDetect = useRef(async () => {
+    if (!scaleAutoDetectRef.current || scalePickerOpenRef.current || btHandleRef.current) return;
+    if (isNativeBluetoothPlatform() && (getLastScaleName() || null)) {
+      pauseGlucoseRef.current?.();
+    }
+    const handle = await startScaleAutoDetect(handleScaleReading, handleScaleStatus);
+    if (!scaleAutoDetectRef.current || scalePickerOpenRef.current) {
+      handle?.disconnect();
+      return;
+    }
+    if (handle && !btHandleRef.current) {
+      btHandleRef.current = handle;
+    } else if (handle) {
+      handle.disconnect();
+    }
+  }).current;
+
+  // Automatically watch for the saved smart scale while viewing Santé -> Balance
+  useEffect(() => {
+    if (healthTab !== 'scale' || !scaleAutoDetect) {
+      btHandleRef.current?.disconnect();
+      btHandleRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const hasPaired = Boolean(getLastScaleName());
+    if (isNativeBluetoothPlatform() && hasPaired) {
+      pauseGlucoseRef.current?.();
+    }
+
+    void startScaleAutoDetect(handleScaleReading, handleScaleStatus).then((handle) => {
+      if (cancelled || !scaleAutoDetectRef.current || scalePickerOpenRef.current) {
+        handle?.disconnect();
+        return;
+      }
+      if (handle) {
+        btHandleRef.current = handle;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      btHandleRef.current?.disconnect();
+      btHandleRef.current = null;
+      if (isNativeBluetoothPlatform() && hasPaired) {
+        resumeGlucoseRef.current?.();
+      }
+    };
+  }, [healthTab, scaleAutoDetect, handleScaleReading, handleScaleStatus]);
 
   const handleSelectNativeScale = async (device: DiscoveredBleDevice) => {
+    scaleSelectedFromPickerRef.current = true;
+    scalePickerOpenRef.current = false;
     setBlePickerOpen(false);
+    btHandleRef.current?.disconnect();
     btHandleRef.current = null;
     const handle = await connectNativeBluetoothScale(
       device,
       handleScaleReading,
-      handleScaleStatus
+      handleScaleStatus,
+      {
+        onDisconnected: () => {
+          btHandleRef.current = null;
+          if (scaleAutoDetectRef.current && !scalePickerOpenRef.current) {
+            window.setTimeout(() => {
+              void launchScaleAutoDetect();
+            }, 1_500);
+          } else {
+            setBtStatus({
+              supported: true,
+              state: 'idle',
+              deviceName: device.name,
+              message: `${device.name} s’est mise en veille.`,
+            });
+          }
+        },
+      }
     );
     btHandleRef.current = handle;
+    if (handle) {
+      setPairedScaleName(handle.deviceName);
+    }
+  };
+
+  const handleCloseNativeScalePicker = () => {
+    scalePickerOpenRef.current = false;
+    setBlePickerOpen(false);
+    if (!scaleSelectedFromPickerRef.current && scaleAutoDetectRef.current) {
+      void launchScaleAutoDetect();
+    } else if (!scaleSelectedFromPickerRef.current) {
+      resumeGlucoseRef.current?.();
+    }
+    scaleSelectedFromPickerRef.current = false;
+  };
+
+  const handleToggleScaleAutoDetect = (next: boolean) => {
+    setScaleAutoDetectEnabled(next);
+    setScaleAutoDetect(next);
+    if (!next) {
+      btHandleRef.current?.disconnect();
+      btHandleRef.current = null;
+      resumeGlucoseRef.current?.();
+    }
+  };
+
+  const handleForgetScale = () => {
+    btHandleRef.current?.disconnect();
+    btHandleRef.current = null;
+    clearLastScale();
+    setPairedScaleName(null);
+    setLiveReading(null);
+    setBtStatus({
+      supported: isBluetoothSupported(),
+      state: 'idle',
+      message: 'Balance dissociée. Vous pouvez appairer une nouvelle balance.',
+    });
+    resumeGlucoseRef.current?.();
   };
 
   const handleConnect = async () => {
@@ -229,18 +393,32 @@ export function ScaleView({
       btHandleRef.current.disconnect();
       btHandleRef.current = null;
       setLiveReading(null);
-      setBtStatus({ supported: isBluetoothSupported(), state: 'idle', message: 'Balance déconnectée.' });
+      setBtStatus({
+        supported: isBluetoothSupported(),
+        state: 'idle',
+        deviceName: pairedScaleName || undefined,
+        message: 'Balance déconnectée.',
+      });
       return;
     }
 
     if (isNativeBluetoothPlatform()) {
+      scaleSelectedFromPickerRef.current = false;
+      scalePickerOpenRef.current = true;
+      btHandleRef.current?.disconnect();
+      btHandleRef.current = null;
+      pauseGlucoseRef.current?.();
       setBlePickerOpen(true);
       return;
     }
 
+    btHandleRef.current?.disconnect();
     btHandleRef.current = null;
     const handle = await connectBluetoothScale(handleScaleReading, handleScaleStatus);
     btHandleRef.current = handle;
+    if (handle) {
+      setPairedScaleName(handle.deviceName);
+    }
   };
 
   const handleSaveLiveReading = () => {
@@ -358,55 +536,79 @@ export function ScaleView({
     exitSelectMode();
   };
 
-  const handleQuickAddSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const wVal = parseFloat(quickWeight.replace(',', '.'));
-    if (!Number.isFinite(wVal) || wVal <= 0) {
-      setQuickError(`Indiquez un poids valide en ${profile.unit}.`);
-      return;
-    }
-    setQuickError(null);
-    const parseOpt = (v: string) => {
-      const n = parseFloat(v.replace(',', '.'));
-      return Number.isFinite(n) && n > 0 ? n : undefined;
-    };
-    const muscleVal = parseOpt(quickMuscle);
-    onAddWeight({
-      id: generateId('wt'),
-      date: new Date(`${quickDate}T08:00:00`).toISOString(),
-      weightKg: unitToKg(wVal, profile.unit),
-      bodyFatPct: parseOpt(quickBodyFat),
-      muscleMassKg: muscleVal ? unitToKg(muscleVal, profile.unit) : undefined,
-      source: 'manual',
-    });
-    setQuickWeight('');
-    setQuickBodyFat('');
-    setQuickMuscle('');
-    setQuickAddOpen(false);
-  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
-            Balance connectée
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/t_l_chargement__1__596b8ae5.webp"
+              alt=""
+              aria-hidden="true"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
+            />
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
+              Santé
+            </h1>
+          </div>
           <p className="text-sm text-[#6B7280] mt-1">
-            Synchronisation Bluetooth Weight Watchers, Renpho, Beurer, Eufy et import CSV direct.
+            Balance connectée Bluetooth, lecteur de glycémie sanguin, diagrammes et historique complet.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setEditingProfile((v) => !v)}
-            className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] cursor-pointer whitespace-nowrap"
-          >
-            Objectif & taille
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-xl">
+            <button
+              type="button"
+              onClick={() => setHealthTab('scale')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                healthTab === 'scale'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Balance
+            </button>
+            <button
+              type="button"
+              onClick={() => setHealthTab('glucose')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                healthTab === 'glucose'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Glycémie
+            </button>
+          </div>
+
+          {healthTab === 'scale' && (
+            <button
+              type="button"
+              onClick={() => setEditingProfile((v) => !v)}
+              className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] cursor-pointer whitespace-nowrap"
+            >
+              Objectif & taille
+            </button>
+          )}
         </div>
       </div>
+
+      {healthTab === 'glucose' ? (
+        <GlucoseSection
+          entries={glucose}
+          unit={glucoseUnit}
+          onChangeUnit={(nextUnit) => onUpdateProfile({ ...profile, glucoseUnit: nextUnit })}
+          onAddEntry={onAddGlucose}
+          onBulkAddEntries={onBulkAddGlucose}
+          onDeleteEntry={onDeleteGlucose}
+          onDeleteEntries={onDeleteGlucoseBulk}
+          isNativePlatform={isNativeBluetoothPlatform()}
+          {...glucoseBtProps}
+        />
+      ) : (
+        <>
 
       {/* Editable Profile Strip */}
       {editingProfile && (
@@ -568,6 +770,53 @@ export function ScaleView({
           </div>
         </div>
 
+        {/* Auto-detect & paired scale strip */}
+        <div className="pt-3 border-t border-[#F1F4F8] flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={scaleAutoDetect}
+              onClick={() => handleToggleScaleAutoDetect(!scaleAutoDetect)}
+              className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${
+                scaleAutoDetect ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${
+                  scaleAutoDetect ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
+              {scaleAutoDetect &&
+                !isConnected &&
+                Boolean(btStatus.message?.toLowerCase().includes('écoute automatique')) && (
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full bg-[#15803D] animate-pulse shrink-0"
+                  />
+                )}
+              Détection et ajout automatique du poids dès que la balance s’allume
+            </span>
+          </label>
+
+          {pairedScaleName && (
+            <div className="flex items-center gap-2 text-xs text-[#6B7280]">
+              <span>
+                Balance liée : <strong className="text-[#111827]">{pairedScaleName}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={handleForgetScale}
+                className="text-[#DC3B2A] hover:underline font-medium cursor-pointer"
+              >
+                Oublier
+              </button>
+            </div>
+          )}
+        </div>
+
         {liveReading && (
           <div className="p-4 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -597,94 +846,266 @@ export function ScaleView({
         )}
       </div>
 
-      {/* Chart + Manual Entry Split */}
+      {/* Unified Chart + History & Manual Entry Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Weight Chart */}
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E5E9F0] p-5 space-y-4">
+        {/* Unified Weight Evolution & History Card */}
+        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-[#111827]">Évolution du poids</h2>
-            <div className="flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-lg">
-              {([
-                ['7d', '7j'],
-                ['30d', '30j'],
-                ['90d', '90j'],
-                ['all', 'Tout'],
-              ] as Array<[RangeFilter, string]>).map(([val, lbl]) => (
+            <h2 className="text-base font-semibold text-[#111827]">
+              Évolution &amp; historique du poids
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-lg">
+                {([
+                  ['7d', '7j'],
+                  ['30d', '30j'],
+                  ['90d', '90j'],
+                  ['all', 'Tout'],
+                ] as Array<[RangeFilter, string]>).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setRange(val)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                      range === val ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {historyDesc.length > 0 && (
                 <button
-                  key={val}
                   type="button"
-                  onClick={() => setRange(val)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors ${
-                    range === val ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
+                  onClick={() => {
+                    if (selectMode) {
+                      exitSelectMode();
+                    } else {
+                      setSelectMode(true);
+                    }
+                  }}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    selectMode
+                      ? 'border-[#111827] bg-[#111827] text-white'
+                      : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
                   }`}
                 >
-                  {lbl}
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  {selectMode ? 'Terminer' : 'Sélectionner'}
                 </button>
-              ))}
+              )}
             </div>
           </div>
 
-          {filteredChart.length === 0 ? (
-            <div className="h-[240px] flex flex-col items-center justify-center text-center text-sm text-[#6B7280] bg-[#F7F8FA] rounded-xl">
-              <p className="font-medium text-[#111827]">Aucune pesée sur cette période</p>
-              <p className="text-xs mt-1">Synchronisez votre balance, importez un CSV ou ajoutez une pesée manuelle.</p>
+          {sortedAsc.length === 0 ? (
+            <div className="h-[240px] flex flex-col items-center justify-center text-center text-sm text-[#6B7280] bg-[#F7F8FA] rounded-xl px-6">
+              <p className="font-medium text-[#111827]">Aucune pesée enregistrée</p>
+              <p className="text-xs mt-1">
+                Synchronisez votre balance, importez un CSV ou ajoutez une pesée manuelle.
+              </p>
             </div>
           ) : (
-            <div className="h-[260px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={filteredChart} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.18} />
-                      <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F4F8" />
-                  <XAxis
-                    dataKey="dateLabel"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: '#6B7280' }}
-                  />
-                  <YAxis
-                    domain={['dataMin - 1.5', 'dataMax + 1.5']}
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: '#9CA3AF' }}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: 12,
-                      border: '1px solid #E5E9F0',
-                      fontSize: 12,
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
-                    }}
-                    formatter={(val: unknown) => [`${val} ${profile.unit}`, 'Poids']}
-                  />
-                  <ReferenceLine
-                    y={kgToUnit(profile.targetWeightKg, profile.unit)}
-                    stroke="#111827"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `Cible ${kgToUnit(profile.targetWeightKg, profile.unit)}`,
-                      position: 'insideTopRight',
-                      fontSize: 11,
-                      fill: '#374151',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="weight"
-                    stroke="#DC3B2A"
-                    strokeWidth={2.5}
-                    fillOpacity={1}
-                    fill="url(#weightGrad)"
-                    dot={{ r: 3, fill: '#DC3B2A', strokeWidth: 0 }}
-                    activeDot={{ r: 5 }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+            <>
+              {filteredChart.length === 0 ? (
+                <div className="h-[180px] flex flex-col items-center justify-center text-center text-sm text-[#6B7280] bg-[#F7F8FA] rounded-xl px-6">
+                  <p className="font-medium text-[#111827]">Aucune pesée sur cette période</p>
+                  <p className="text-xs mt-1">
+                    Sélectionnez une période plus large pour afficher la courbe.
+                  </p>
+                </div>
+              ) : (
+                <div className="h-[240px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={filteredChart} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.18} />
+                          <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F4F8" />
+                      <XAxis
+                        dataKey="dateLabel"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 11, fill: '#6B7280' }}
+                      />
+                      <YAxis
+                        domain={['dataMin - 1.5', 'dataMax + 1.5']}
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 11, fill: '#9CA3AF' }}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: 12,
+                          border: '1px solid #E5E9F0',
+                          fontSize: 12,
+                          boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
+                        }}
+                        formatter={(val: unknown) => [`${val} ${profile.unit}`, 'Poids']}
+                      />
+                      <ReferenceLine
+                        y={kgToUnit(profile.targetWeightKg, profile.unit)}
+                        stroke="#111827"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: `Cible ${kgToUnit(profile.targetWeightKg, profile.unit)}`,
+                          position: 'insideTopRight',
+                          fontSize: 11,
+                          fill: '#374151',
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="weight"
+                        stroke="#DC3B2A"
+                        strokeWidth={2.5}
+                        fillOpacity={1}
+                        fill="url(#weightGrad)"
+                        dot={{ r: 3, fill: '#DC3B2A', strokeWidth: 0 }}
+                        activeDot={{ r: 5 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-[#F1F4F8] space-y-3 overflow-x-auto">
+                {selectMode && (
+                  <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllWeights}
+                        className="font-medium text-[#111827] hover:underline cursor-pointer"
+                      >
+                        {allWeightsSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                      </button>
+                      <span className="text-[#6B7280] tabular-nums">
+                        {selectedIds.length} sélectionnée{selectedIds.length > 1 ? 's' : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {confirmDeleteBulk ? (
+                        <>
+                          <span className="text-xs font-medium text-[#DC3B2A]">Confirmer ?</span>
+                          <button
+                            type="button"
+                            onClick={handleConfirmDeleteWeights}
+                            className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium hover:bg-[#B91C1C] cursor-pointer"
+                          >
+                            Effacer ({selectedIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteBulk(false)}
+                            className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled={selectedIds.length === 0}
+                            onClick={() => setConfirmDeleteBulk(true)}
+                            className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#B91C1C] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Effacer ({selectedIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={exitSelectMode}
+                            className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <table className="w-full text-left text-sm min-w-[540px]">
+                  <thead>
+                    <tr className="border-b border-[#E5E9F0] text-xs font-medium text-[#6B7280]">
+                      {selectMode && <th className="py-2 pr-3 w-8" />}
+                      <th className="py-2 pr-4">Date</th>
+                      <th className="py-2 pr-4">Poids</th>
+                      <th className="py-2 pr-4">Masse grasse</th>
+                      <th className="py-2 pr-4">Muscle</th>
+                      <th className="py-2 pr-4">Source</th>
+                      {!selectMode && <th className="py-2 text-right">Action</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F4F8]">
+                    {historyDesc.map((w) => {
+                      const isSelected = selectedIds.includes(w.id);
+                      return (
+                        <tr
+                          key={w.id}
+                          onClick={() => selectMode && toggleSelectWeight(w.id)}
+                          className={`transition-colors ${selectMode ? 'cursor-pointer' : ''} ${
+                            isSelected ? 'bg-[#FEF2F2]' : selectMode ? 'hover:bg-[#F8FAFC]' : ''
+                          }`}
+                        >
+                          {selectMode && (
+                            <td className="py-2.5 pr-3">
+                              <button
+                                type="button"
+                                aria-label={isSelected ? 'Désélectionner la pesée' : 'Sélectionner la pesée'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSelectWeight(w.id);
+                                }}
+                                className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#DC3B2A] border-[#DC3B2A] text-white'
+                                    : 'bg-white border-[#CBD5E1] text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                              </button>
+                            </td>
+                          )}
+                          <td className="py-2.5 pr-4 text-[#4B5563] whitespace-nowrap">
+                            {formatDateShort(w.date)}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono font-semibold tabular-nums text-[#111827]">
+                            {formatWeight(w.weightKg, profile.unit)}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
+                            {w.bodyFatPct ? `${w.bodyFatPct} %` : '—'}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
+                            {w.muscleMassKg ? formatWeight(w.muscleMassKg, profile.unit) : '—'}
+                          </td>
+                          <td className="py-2.5 pr-4 text-xs text-[#6B7280]">
+                            {w.deviceName || SOURCE_LABEL[w.source]}
+                          </td>
+                          {!selectMode && (
+                            <td className="py-2.5 text-right">
+                              <button
+                                type="button"
+                                aria-label="Supprimer la mesure"
+                                onClick={() => onDeleteWeight(w.id)}
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 
@@ -793,268 +1214,6 @@ export function ScaleView({
         </form>
       </div>
 
-      {/* History Table */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-3 overflow-x-auto">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#111827]">Historique des pesées</h2>
-          <div className="flex items-center gap-2">
-            {!selectMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickError(null);
-                  setQuickAddOpen((v) => !v);
-                }}
-                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
-                  quickAddOpen
-                    ? 'border-[#111827] bg-[#111827] text-white'
-                    : 'border-[#E5E9F0] bg-white text-[#111827] hover:bg-[#F7F8FA]'
-                }`}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                {quickAddOpen ? 'Fermer' : 'Ajouter'}
-              </button>
-            )}
-            {historyDesc.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectMode) {
-                    exitSelectMode();
-                  } else {
-                    setQuickAddOpen(false);
-                    setSelectMode(true);
-                  }
-                }}
-                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
-                  selectMode
-                    ? 'border-[#111827] bg-[#111827] text-white'
-                    : 'border-[#E5E9F0] bg-white text-[#374151] hover:bg-[#F7F8FA]'
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                {selectMode ? 'Terminer' : 'Sélectionner'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {quickAddOpen && !selectMode && (
-          <form
-            onSubmit={handleQuickAddSubmit}
-            className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3.5 space-y-3"
-          >
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-medium text-[#374151] mb-1">Date</label>
-                <input
-                  type="date"
-                  value={quickDate}
-                  onChange={(e) => setQuickDate(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs focus:outline-none focus:border-[#111827]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-[#374151] mb-1">
-                  Poids ({profile.unit}) *
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  required
-                  placeholder={profile.unit === 'kg' ? 'ex. 78.5' : 'ex. 173'}
-                  value={quickWeight}
-                  onChange={(e) => setQuickWeight(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-[#374151] mb-1">
-                  Masse grasse (%)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="Optionnel"
-                  value={quickBodyFat}
-                  onChange={(e) => setQuickBodyFat(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-[#374151] mb-1">
-                  Muscle ({profile.unit})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="Optionnel"
-                  value={quickMuscle}
-                  onChange={(e) => setQuickMuscle(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
-                />
-              </div>
-            </div>
-            {quickError && <p className="text-xs text-[#DC3B2A]">{quickError}</p>}
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setQuickAddOpen(false)}
-                className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                className="h-8 px-3.5 rounded-lg bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Enregistrer
-              </button>
-            </div>
-          </form>
-        )}
-
-        {selectMode && historyDesc.length > 0 && (
-          <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 text-xs">
-              <button
-                type="button"
-                onClick={toggleSelectAllWeights}
-                className="font-medium text-[#111827] hover:underline cursor-pointer"
-              >
-                {allWeightsSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
-              </button>
-              <span className="text-[#6B7280] tabular-nums">
-                {selectedIds.length} sélectionnée{selectedIds.length > 1 ? 's' : ''}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {confirmDeleteBulk ? (
-                <>
-                  <span className="text-xs font-medium text-[#DC3B2A]">Confirmer ?</span>
-                  <button
-                    type="button"
-                    onClick={handleConfirmDeleteWeights}
-                    className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium hover:bg-[#B91C1C] cursor-pointer"
-                  >
-                    Effacer ({selectedIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteBulk(false)}
-                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={selectedIds.length === 0}
-                    onClick={() => setConfirmDeleteBulk(true)}
-                    className="h-8 px-3 rounded-lg bg-[#DC3B2A] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#B91C1C] disabled:opacity-40 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Effacer ({selectedIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={exitSelectMode}
-                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {sortedAsc.length === 0 ? (
-          <p className="text-sm text-[#6B7280] py-6 text-center">
-            Aucune pesée enregistrée.
-          </p>
-        ) : (
-          <table className="w-full text-left text-sm min-w-[540px]">
-            <thead>
-              <tr className="border-b border-[#E5E9F0] text-xs font-medium text-[#6B7280]">
-                {selectMode && <th className="py-2 pr-3 w-8" />}
-                <th className="py-2 pr-4">Date</th>
-                <th className="py-2 pr-4">Poids</th>
-                <th className="py-2 pr-4">Masse grasse</th>
-                <th className="py-2 pr-4">Muscle</th>
-                <th className="py-2 pr-4">Source</th>
-                {!selectMode && <th className="py-2 text-right">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1F4F8]">
-              {historyDesc.map((w) => {
-                const isSelected = selectedIds.includes(w.id);
-                return (
-                  <tr
-                    key={w.id}
-                    onClick={() => selectMode && toggleSelectWeight(w.id)}
-                    className={`transition-colors ${selectMode ? 'cursor-pointer' : ''} ${
-                      isSelected ? 'bg-[#FEF2F2]' : selectMode ? 'hover:bg-[#F8FAFC]' : ''
-                    }`}
-                  >
-                    {selectMode && (
-                      <td className="py-2.5 pr-3">
-                        <button
-                          type="button"
-                          aria-label={isSelected ? 'Désélectionner la pesée' : 'Sélectionner la pesée'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleSelectWeight(w.id);
-                          }}
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#DC3B2A] border-[#DC3B2A] text-white'
-                              : 'bg-white border-[#CBD5E1] text-transparent'
-                          }`}
-                        >
-                          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
-                        </button>
-                      </td>
-                    )}
-                    <td className="py-2.5 pr-4 text-[#4B5563] whitespace-nowrap">
-                      {formatDateShort(w.date)}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono font-semibold tabular-nums text-[#111827]">
-                      {formatWeight(w.weightKg, profile.unit)}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
-                      {w.bodyFatPct ? `${w.bodyFatPct} %` : '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-[#4B5563]">
-                      {w.muscleMassKg ? formatWeight(w.muscleMassKg, profile.unit) : '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 text-xs text-[#6B7280]">
-                      {w.deviceName || SOURCE_LABEL[w.source]}
-                    </td>
-                    {!selectMode && (
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          aria-label="Supprimer la mesure"
-                          onClick={() => onDeleteWeight(w.id)}
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#DC3B2A] hover:bg-[#FEF2F2] cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-
       <NativeBlePickerModal
         isOpen={blePickerOpen}
         title="Appairer une balance Bluetooth"
@@ -1062,8 +1221,10 @@ export function ScaleView({
         emptyHint="Montez sur la balance (ou appuyez dessus pour la réveiller), vérifiez que le Bluetooth est activé puis appuyez sur Actualiser. Vous pouvez aussi activer « Afficher tous les appareils Bluetooth » ci-dessous."
         matchDevice={isLikelyScaleScanResult}
         onSelect={(device) => void handleSelectNativeScale(device)}
-        onClose={() => setBlePickerOpen(false)}
+        onClose={handleCloseNativeScalePicker}
       />
+        </>
+      )}
     </div>
   );
 }

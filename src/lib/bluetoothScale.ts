@@ -1,4 +1,4 @@
-import type { ScanResult } from '@capacitor-community/bluetooth-le';
+import { ScanMode, type ScanResult } from '@capacitor-community/bluetooth-le';
 import type { WeightEntry } from '../types';
 import {
   BleClient,
@@ -76,6 +76,65 @@ export function isWebBluetoothSupported(): boolean {
 
 export function isBluetoothSupported(): boolean {
   return isNativeBluetoothPlatform() || isWebBluetoothSupported();
+}
+
+// Persistent paired scale metadata & auto-detect preference
+const LAST_SCALE_NAME_KEY = 'kinetik_last_scale_name';
+const LAST_SCALE_ID_KEY = 'kinetik_last_scale_id';
+const SCALE_AUTO_DETECT_KEY = 'kinetik_scale_autodetect_v1';
+
+export function getLastScaleName(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_SCALE_NAME_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getLastScaleId(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_SCALE_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastScale(name: string, deviceId?: string): void {
+  try {
+    window.localStorage.setItem(LAST_SCALE_NAME_KEY, name);
+    if (deviceId) {
+      window.localStorage.setItem(LAST_SCALE_ID_KEY, deviceId);
+    }
+  } catch {
+    // ignore quota/private mode
+  }
+}
+
+export function clearLastScale(): void {
+  try {
+    window.localStorage.removeItem(LAST_SCALE_NAME_KEY);
+    window.localStorage.removeItem(LAST_SCALE_ID_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function getScaleAutoDetectEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SCALE_AUTO_DETECT_KEY);
+    if (raw === null) return true;
+    return raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setScaleAutoDetectEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(SCALE_AUTO_DETECT_KEY, String(enabled));
+  } catch {
+    // ignore
+  }
 }
 
 function detectSource(deviceName: string): ScaleReading['source'] {
@@ -363,16 +422,69 @@ const SCALE_SERVICE_UUID_STRINGS = new Set([
   ...RENPHO_SERVICES.map((u) => normalizeBleUuid(u)),
 ]);
 
+function isLikelyScaleName(name?: string): boolean {
+  if (!name) return false;
+  const lower = name.toLowerCase();
+  return SCALE_NAME_PREFIXES.some((prefix) => lower.includes(prefix.toLowerCase()));
+}
+
 export function isLikelyScaleScanResult(result: ScanResult): boolean {
   const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
   if (uuids.some((u) => SCALE_SERVICE_UUID_STRINGS.has(u))) return true;
-  const name = (result.device?.name || result.localName || '').toLowerCase();
-  if (!name) return false;
-  return SCALE_NAME_PREFIXES.some((prefix) => name.includes(prefix.toLowerCase()));
+  return isLikelyScaleName(result.device?.name || result.localName);
+}
+
+function matchesSavedScale(
+  result: ScanResult,
+  lastId: string | null,
+  lastName: string | null
+): boolean {
+  const id = result.device?.deviceId || '';
+  if (lastId && id && id.toLowerCase() === lastId.toLowerCase()) {
+    return true;
+  }
+  const candidate = (result.device?.name || result.localName || '').trim().toLowerCase();
+  const saved = (lastName || '').trim().toLowerCase();
+  if (saved && candidate) {
+    if (candidate === saved) return true;
+    if (saved.length >= 4 && (candidate.includes(saved) || saved.includes(candidate))) {
+      return true;
+    }
+  }
+  if (!saved && isLikelyScaleScanResult(result)) {
+    return true;
+  }
+  return false;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label = 'timeout'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(label)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function isNativeScaleBleEnabledSilent(): Promise<{ ready: boolean; enabled: boolean }> {
+  try {
+    await BleClient.initialize({ androidNeverForLocation: true });
+    const enabled = await BleClient.isEnabled();
+    return { ready: true, enabled };
+  } catch {
+    return { ready: false, enabled: false };
+  }
 }
 
 function isRetryableGattError(err: unknown): boolean {
@@ -423,9 +535,11 @@ type BluetoothGattServer = {
 };
 
 type BluetoothDeviceLike = {
+  id?: string;
   name?: string;
-  addEventListener?: (event: 'gattserverdisconnected', handler: () => void) => void;
-  removeEventListener?: (event: 'gattserverdisconnected', handler: () => void) => void;
+  watchAdvertisements?: (options?: { signal?: AbortSignal }) => Promise<void>;
+  addEventListener?: (event: string, handler: () => void) => void;
+  removeEventListener?: (event: string, handler: () => void) => void;
   gatt?: {
     connected: boolean;
     connect: () => Promise<BluetoothGattServer>;
@@ -440,6 +554,7 @@ type BluetoothNavigator = Navigator & {
       acceptAllDevices?: boolean;
       optionalServices: Array<number | string>;
     }) => Promise<BluetoothDeviceLike>;
+    getDevices?: () => Promise<BluetoothDeviceLike[]>;
   };
 };
 
@@ -478,6 +593,365 @@ async function discoverScaleServices(
   return found;
 }
 
+async function attachToWebScaleDevice(
+  device: BluetoothDeviceLike,
+  onReading: (reading: ScaleReading) => void,
+  onStatus: (status: BluetoothStatus) => void,
+  options?: {
+    silentFail?: boolean;
+    autoReconnect?: boolean;
+  }
+): Promise<BluetoothConnectionHandle | null> {
+  const optionalServices = [WEIGHT_SCALE_SERVICE, BODY_COMPOSITION_SERVICE, ...RENPHO_SERVICES];
+  const deviceName = device.name || 'Balance Bluetooth';
+  const silentFail = Boolean(options?.silentFail);
+  const autoReconnect = options?.autoReconnect !== false;
+
+  let manualDisconnect = false;
+  let connectingInProgress = false;
+  let reconnectTimer: number | null = null;
+  let watchAbort: AbortController | null = null;
+  let advListenerAttached = false;
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const stopWatching = () => {
+    if (watchAbort) {
+      try {
+        watchAbort.abort();
+      } catch {
+        // ignore
+      }
+      watchAbort = null;
+    }
+  };
+
+  const connectAndSubscribe = async (isReconnect: boolean): Promise<boolean> => {
+    if (!device.gatt || manualDisconnect || connectingInProgress) return false;
+    connectingInProgress = true;
+    clearReconnectTimer();
+
+    try {
+      const maxAttempts = isReconnect || silentFail ? 1 : 3;
+      const connectTimeoutMs = isReconnect || silentFail ? 4_500 : 15_000;
+      let services: BluetoothGattService[] = [];
+      let lastError: unknown = null;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          if (!isReconnect) {
+            onStatus({
+              supported: true,
+              state: 'connected',
+              deviceName,
+              message:
+                attempt === 1
+                  ? `Connexion à ${deviceName}…`
+                  : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
+            });
+          }
+
+          const server = await withTimeout(
+            device.gatt.connect(),
+            connectTimeoutMs,
+            'Délai de connexion dépassé'
+          );
+          await sleep(350);
+
+          if (!device.gatt.connected || !server.connected) {
+            throw new Error('GATT Server is disconnected');
+          }
+
+          services = await withTimeout(
+            discoverScaleServices(server, optionalServices),
+            6_000,
+            'Délai de découverte des services dépassé'
+          );
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          if (attempt < maxAttempts && isRetryableGattError(err)) {
+            await sleep(600);
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (lastError) {
+        throw lastError;
+      }
+
+      saveLastScale(deviceName, device.id);
+
+      let subscribedCount = 0;
+      let receivedValidReading = false;
+      let unrecognizedPacketCount = 0;
+      const writeChars: BluetoothGattCharacteristic[] = [];
+
+      for (const service of services) {
+        if (!device.gatt.connected) break;
+        if (isIgnoredService(service.uuid)) continue;
+        try {
+          const chars = await service.getCharacteristics();
+          for (const char of chars) {
+            const uuidLower = char.uuid.toLowerCase();
+            if (isIgnoredChar(uuidLower)) continue;
+
+            const isNotify = char.properties.notify || char.properties.indicate;
+            const isWritable = Boolean(char.properties.write || char.properties.writeWithoutResponse);
+
+            if (
+              isWritable &&
+              (uuidLower.includes('fff2') ||
+                uuidLower.includes('ffe2') ||
+                uuidLower.includes('ffb1') ||
+                uuidLower.includes('f002'))
+            ) {
+              writeChars.push(char);
+            }
+
+            if (isNotify) {
+              try {
+                await char.startNotifications();
+                subscribedCount++;
+                char.addEventListener('characteristicvaluechanged', (ev) => {
+                  const value = ev.target.value;
+                  if (!value) return;
+                  let reading: ScaleReading | null = null;
+                  if (uuidLower.includes('2a9d')) {
+                    reading = parseWeightMeasurement2A9D(value, deviceName);
+                  } else if (uuidLower.includes('2a9c')) {
+                    reading = parseBodyComposition2A9C(value, deviceName);
+                  } else {
+                    reading =
+                      parseWeightMeasurement2A9D(value, deviceName) ||
+                      parseBodyComposition2A9C(value, deviceName) ||
+                      parseVendorScaleFrame(value, deviceName);
+                  }
+                  if (reading) {
+                    receivedValidReading = true;
+                    onReading(reading);
+                  } else {
+                    unrecognizedPacketCount++;
+                    if (unrecognizedPacketCount >= 3 && !receivedValidReading) {
+                      onStatus({
+                        supported: true,
+                        state: 'reading',
+                        deviceName,
+                        message: `Connectée à ${deviceName} : des données sont reçues, mais le format propriétaire de ce modèle n’est pas encore reconnu. Utilisez l’import CSV pour récupérer vos pesées.`,
+                      });
+                    }
+                  }
+                });
+              } catch {
+                // ignore characteristic that refuses notifications
+              }
+            } else if (char.properties.read && (uuidLower.includes('2a9d') || uuidLower.includes('2a9c'))) {
+              try {
+                const val = await char.readValue();
+                const reading = uuidLower.includes('2a9d')
+                  ? parseWeightMeasurement2A9D(val, deviceName)
+                  : parseBodyComposition2A9C(val, deviceName);
+                if (reading) {
+                  receivedValidReading = true;
+                  onReading(reading);
+                }
+              } catch {
+                // ignore read-denied characteristics
+              }
+            }
+          }
+        } catch {
+          // ignore inaccessible services
+        }
+      }
+
+      // Wake / unit-sync handshake for QN-Scale / Renpho (kg mode)
+      for (const wchar of writeChars) {
+        if (!device.gatt.connected) break;
+        const uuidLower = wchar.uuid.toLowerCase();
+        if (uuidLower.includes('fff2')) {
+          const qnInitCmd = new Uint8Array([0x13, 0x09, 0x15, 0x01, 0x10, 0x00, 0x00, 0x00, 0x42]);
+          try {
+            if (wchar.writeValueWithoutResponse) {
+              await wchar.writeValueWithoutResponse(qnInitCmd);
+            } else if (wchar.writeValue) {
+              await wchar.writeValue(qnInitCmd);
+            }
+          } catch {
+            // ignore unsupported handshake
+          }
+        }
+      }
+
+      connectingInProgress = false;
+
+      if (!device.gatt.connected) {
+        throw new Error('GATT Server is disconnected');
+      }
+
+      onStatus({
+        supported: true,
+        state: 'reading',
+        deviceName,
+        message:
+          subscribedCount > 0
+            ? `Connectée à ${deviceName}. Montez sur la balance : le poids sera ajouté automatiquement.`
+            : `Connectée à ${deviceName}, mais aucun flux de poids compatible n’a été trouvé (essayez l’import CSV).`,
+      });
+
+      return true;
+    } catch (err) {
+      connectingInProgress = false;
+      if (!isReconnect && !silentFail) {
+        throw err;
+      }
+      return false;
+    }
+  };
+
+  const handleAdvertisementReceived = () => {
+    if (manualDisconnect || device.gatt?.connected || connectingInProgress) return;
+    void connectAndSubscribe(true);
+  };
+
+  const startAdvertisementWatch = () => {
+    if (!autoReconnect || manualDisconnect) return;
+    if (typeof device.watchAdvertisements === 'function') {
+      stopWatching();
+      watchAbort = new AbortController();
+      if (!advListenerAttached) {
+        device.addEventListener?.('advertisementreceived', handleAdvertisementReceived);
+        advListenerAttached = true;
+      }
+      void device.watchAdvertisements({ signal: watchAbort.signal }).catch(() => {
+        // Fallback polling timer handles reconnect
+      });
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (!autoReconnect || manualDisconnect) return;
+    clearReconnectTimer();
+    reconnectTimer = window.setTimeout(() => {
+      if (manualDisconnect || device.gatt?.connected) return;
+      void connectAndSubscribe(true).then((ok) => {
+        if (!ok && !manualDisconnect) {
+          scheduleReconnect();
+        }
+      });
+    }, 6_000);
+  };
+
+  const handleDisconnected = () => {
+    if (manualDisconnect || connectingInProgress) return;
+    onStatus({
+      supported: true,
+      state: 'idle',
+      deviceName,
+      message: autoReconnect
+        ? `En écoute automatique · Montez sur « ${deviceName} » pour ajouter votre poids.`
+        : `${deviceName} s’est mise en veille. Montez dessus puis appuyez sur « Connecter (BLE) ».`,
+    });
+    startAdvertisementWatch();
+    scheduleReconnect();
+  };
+
+  const handleResumeProbe = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (!autoReconnect || manualDisconnect || device.gatt?.connected || connectingInProgress) return;
+    startAdvertisementWatch();
+    void connectAndSubscribe(true);
+  };
+
+  device.addEventListener?.('gattserverdisconnected', handleDisconnected);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResumeProbe);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleResumeProbe);
+  }
+
+  try {
+    if (silentFail && autoReconnect) {
+      onStatus({
+        supported: true,
+        state: 'idle',
+        deviceName,
+        message: `En écoute automatique · Montez sur « ${deviceName} » pour ajouter votre poids.`,
+      });
+      startAdvertisementWatch();
+      const connected = await connectAndSubscribe(true);
+      if (!connected && !manualDisconnect) {
+        scheduleReconnect();
+      }
+    } else {
+      const connected = await connectAndSubscribe(false);
+      if (!connected && silentFail) {
+        if (autoReconnect) {
+          onStatus({
+            supported: true,
+            state: 'idle',
+            deviceName,
+            message: `En écoute automatique · Montez sur « ${deviceName} » pour ajouter votre poids.`,
+          });
+          startAdvertisementWatch();
+          scheduleReconnect();
+        } else {
+          device.removeEventListener?.('gattserverdisconnected', handleDisconnected);
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', handleResumeProbe);
+          }
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('focus', handleResumeProbe);
+          }
+          return null;
+        }
+      }
+    }
+  } catch (err) {
+    if (!silentFail) {
+      device.removeEventListener?.('gattserverdisconnected', handleDisconnected);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeProbe);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeProbe);
+      }
+      throw err;
+    }
+  }
+
+  return {
+    deviceName,
+    disconnect: () => {
+      manualDisconnect = true;
+      clearReconnectTimer();
+      stopWatching();
+      device.removeEventListener?.('advertisementreceived', handleAdvertisementReceived);
+      device.removeEventListener?.('gattserverdisconnected', handleDisconnected);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeProbe);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeProbe);
+      }
+      try {
+        if (device.gatt?.connected) device.gatt.disconnect();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
 export async function connectBluetoothScale(
   onReading: (reading: ScaleReading) => void,
   onStatus: (status: BluetoothStatus) => void
@@ -506,211 +980,23 @@ export async function connectBluetoothScale(
   const bt = (navigator as BluetoothNavigator).bluetooth;
   const optionalServices = [WEIGHT_SCALE_SERVICE, BODY_COMPOSITION_SERVICE, ...RENPHO_SERVICES];
 
-  let device: BluetoothDeviceLike | null = null;
-  let manualDisconnect = false;
-  let connectingInProgress = true;
-
-  const handleDisconnected = () => {
-    if (manualDisconnect || connectingInProgress) return;
-    const name = device?.name || 'Balance Bluetooth';
-    onStatus({
-      supported: true,
-      state: 'idle',
-      deviceName: name,
-      message: `${name} s’est mise en veille. Montez sur la balance pour la réveiller puis appuyez sur « Connecter (BLE) ».`,
-    });
-  };
-
   try {
     onStatus({ supported: true, state: 'scanning', message: 'Recherche de balances Bluetooth à proximité…' });
 
-    // Strict scale-only filters (never lists unrelated Bluetooth devices)
-    device = await bt.requestDevice({
+    const device = await bt.requestDevice({
       filters: SCALE_FILTERS,
       optionalServices,
     });
 
-    const deviceName = device.name || 'Balance Bluetooth';
     if (!device.gatt) {
       throw new Error('La balance sélectionnée ne prend pas en charge GATT.');
     }
 
-    device.addEventListener?.('gattserverdisconnected', handleDisconnected);
-
-    const maxAttempts = 3;
-    let services: BluetoothGattService[] = [];
-    let lastError: unknown = null;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        onStatus({
-          supported: true,
-          state: 'connected',
-          deviceName,
-          message:
-            attempt === 1
-              ? `Connexion à ${deviceName}…`
-              : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
-        });
-
-        const server = await device.gatt.connect();
-        // Low-power smart scales need a short pause before service discovery
-        await sleep(350);
-
-        if (!device.gatt.connected || !server.connected) {
-          throw new Error('GATT Server is disconnected');
-        }
-
-        services = await discoverScaleServices(server, optionalServices);
-        lastError = null;
-        break;
-      } catch (err) {
-        lastError = err;
-        if (attempt < maxAttempts && isRetryableGattError(err)) {
-          await sleep(600);
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    if (lastError) {
-      throw lastError;
-    }
-
-    let subscribedCount = 0;
-    let receivedValidReading = false;
-    let unrecognizedPacketCount = 0;
-    const writeChars: BluetoothGattCharacteristic[] = [];
-
-    for (const service of services) {
-      if (!device.gatt.connected) break;
-      if (isIgnoredService(service.uuid)) continue;
-      try {
-        const chars = await service.getCharacteristics();
-        for (const char of chars) {
-          const uuidLower = char.uuid.toLowerCase();
-          if (isIgnoredChar(uuidLower)) continue;
-
-          const isNotify = char.properties.notify || char.properties.indicate;
-          const isWritable = Boolean(char.properties.write || char.properties.writeWithoutResponse);
-
-          if (isWritable && (uuidLower.includes('fff2') || uuidLower.includes('ffe2') || uuidLower.includes('ffb1') || uuidLower.includes('f002'))) {
-            writeChars.push(char);
-          }
-
-          if (isNotify) {
-            try {
-              await char.startNotifications();
-              subscribedCount++;
-              char.addEventListener('characteristicvaluechanged', (ev) => {
-                const value = ev.target.value;
-                if (!value) return;
-                let reading: ScaleReading | null = null;
-                if (uuidLower.includes('2a9d')) {
-                  reading = parseWeightMeasurement2A9D(value, deviceName);
-                } else if (uuidLower.includes('2a9c')) {
-                  reading = parseBodyComposition2A9C(value, deviceName);
-                } else {
-                  reading =
-                    parseWeightMeasurement2A9D(value, deviceName) ||
-                    parseBodyComposition2A9C(value, deviceName) ||
-                    parseVendorScaleFrame(value, deviceName);
-                }
-                if (reading) {
-                  receivedValidReading = true;
-                  onReading(reading);
-                } else {
-                  unrecognizedPacketCount++;
-                  if (unrecognizedPacketCount >= 3 && !receivedValidReading) {
-                    onStatus({
-                      supported: true,
-                      state: 'reading',
-                      deviceName,
-                      message: `Connectée à ${deviceName} : des données sont reçues, mais le format propriétaire de ce modèle n’est pas encore reconnu. Utilisez l’import CSV pour récupérer vos pesées.`,
-                    });
-                  }
-                }
-              });
-            } catch {
-              // ignore characteristic that refuses notifications
-            }
-          } else if (char.properties.read && (uuidLower.includes('2a9d') || uuidLower.includes('2a9c'))) {
-            try {
-              const val = await char.readValue();
-              const reading = uuidLower.includes('2a9d')
-                ? parseWeightMeasurement2A9D(val, deviceName)
-                : parseBodyComposition2A9C(val, deviceName);
-              if (reading) {
-                receivedValidReading = true;
-                onReading(reading);
-              }
-            } catch {
-              // ignore read-denied characteristics
-            }
-          }
-        }
-      } catch {
-        // ignore inaccessible services
-      }
-    }
-
-    // Wake / unit-sync handshake for QN-Scale / Renpho (kg mode) that stay silent until prompted
-    for (const wchar of writeChars) {
-      if (!device.gatt.connected) break;
-      const uuidLower = wchar.uuid.toLowerCase();
-      if (uuidLower.includes('fff2')) {
-        const qnInitCmd = new Uint8Array([0x13, 0x09, 0x15, 0x01, 0x10, 0x00, 0x00, 0x00, 0x42]);
-        try {
-          if (wchar.writeValueWithoutResponse) {
-            await wchar.writeValueWithoutResponse(qnInitCmd);
-          } else if (wchar.writeValue) {
-            await wchar.writeValue(qnInitCmd);
-          }
-        } catch {
-          // ignore unsupported handshake
-        }
-      }
-    }
-
-    connectingInProgress = false;
-
-    if (!device.gatt.connected) {
-      device.removeEventListener?.('gattserverdisconnected', handleDisconnected);
-      onStatus({
-        supported: true,
-        state: 'error',
-        message: `${deviceName} s’est déconnectée avant la fin de la lecture. Montez dessus pour la réveiller puis réessayez.`,
-      });
-      return null;
-    }
-
-    onStatus({
-      supported: true,
-      state: 'reading',
-      deviceName,
-      message:
-        subscribedCount > 0
-          ? `Connectée à ${deviceName}. Montez sur la balance et attendez l’affichage du poids.`
-          : `Connectée à ${deviceName}, mais aucun flux de poids compatible n’a été trouvé (essayez l’import CSV).`,
+    return await attachToWebScaleDevice(device, onReading, onStatus, {
+      silentFail: false,
+      autoReconnect: true,
     });
-
-    return {
-      deviceName,
-      disconnect: () => {
-        manualDisconnect = true;
-        device?.removeEventListener?.('gattserverdisconnected', handleDisconnected);
-        try {
-          if (device?.gatt?.connected) device.gatt.disconnect();
-        } catch {
-          // ignore
-        }
-      },
-    };
   } catch (err) {
-    connectingInProgress = false;
-    device?.removeEventListener?.('gattserverdisconnected', handleDisconnected);
-
     const message = err instanceof Error ? err.message : 'Connexion annulée.';
     const lower = message.toLowerCase();
     const isCancelled = lower.includes('cancel') || lower.includes('chosen');
@@ -755,10 +1041,16 @@ export async function connectBluetoothScale(
 export async function connectNativeBluetoothScale(
   target: DiscoveredBleDevice,
   onReading: (reading: ScaleReading) => void,
-  onStatus: (status: BluetoothStatus) => void
+  onStatus: (status: BluetoothStatus) => void,
+  options?: {
+    silentFail?: boolean;
+    onDisconnected?: () => void;
+  }
 ): Promise<BluetoothConnectionHandle | null> {
   const deviceId = target.deviceId;
   const deviceName = target.name || 'Balance Bluetooth';
+  const silentFail = Boolean(options?.silentFail);
+  const onDisconnected = options?.onDisconnected;
   let manualDisconnect = false;
   let connectingInProgress = true;
 
@@ -776,24 +1068,30 @@ export async function connectNativeBluetoothScale(
     await ensureNativeBleReady();
 
     let services = [] as Awaited<ReturnType<typeof BleClient.getServices>>;
-    const maxAttempts = 3;
+    const maxAttempts = silentFail ? 1 : 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        onStatus({
-          supported: true,
-          state: 'connected',
-          deviceName,
-          message:
-            attempt === 1
-              ? `Connexion à ${deviceName}…`
-              : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
-        });
+        if (!silentFail) {
+          onStatus({
+            supported: true,
+            state: 'connected',
+            deviceName,
+            message:
+              attempt === 1
+                ? `Connexion à ${deviceName}…`
+                : `Reconnexion à ${deviceName} (${attempt}/${maxAttempts})…`,
+          });
+        }
 
         await BleClient.connect(
           deviceId,
           () => {
             if (manualDisconnect || connectingInProgress) return;
+            if (onDisconnected) {
+              onDisconnected();
+              return;
+            }
             onStatus({
               supported: true,
               state: 'idle',
@@ -801,7 +1099,7 @@ export async function connectNativeBluetoothScale(
               message: `${deviceName} s’est mise en veille. Montez sur la balance pour la réveiller puis appuyez sur « Connecter (BLE) ».`,
             });
           },
-          { timeout: 10_000 }
+          { timeout: silentFail ? 6_000 : 10_000 }
         );
 
         await sleep(350);
@@ -820,6 +1118,8 @@ export async function connectNativeBluetoothScale(
         throw err;
       }
     }
+
+    saveLastScale(deviceName, deviceId);
 
     let subscribedCount = 0;
     let receivedValidReading = false;
@@ -919,7 +1219,7 @@ export async function connectNativeBluetoothScale(
       deviceName,
       message:
         subscribedCount > 0
-          ? `Connectée à ${deviceName}. Montez sur la balance et attendez l’affichage du poids.`
+          ? `Connectée à ${deviceName}. Montez sur la balance : le poids sera ajouté automatiquement.`
           : `Connectée à ${deviceName}, mais aucun flux de poids compatible n’a été trouvé (essayez l’import CSV).`,
     });
 
@@ -937,11 +1237,278 @@ export async function connectNativeBluetoothScale(
     } catch {
       // ignore
     }
+    if (!silentFail) {
+      onStatus({
+        supported: true,
+        state: 'error',
+        message: formatNativeBleError(err),
+      });
+    }
+    return null;
+  }
+}
+
+async function watchNativeScale(
+  lastId: string | null,
+  lastName: string | null,
+  onReading: (reading: ScaleReading) => void,
+  onStatus: (status: BluetoothStatus) => void
+): Promise<BluetoothConnectionHandle | null> {
+  const displayName = lastName || 'votre balance';
+  let stopped = false;
+  let scanning = false;
+  let connecting = false;
+  let activeHandle: BluetoothConnectionHandle | null = null;
+  let restartTimer: number | null = null;
+
+  const clearRestartTimer = () => {
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  };
+
+  const stopScan = async () => {
+    if (!scanning) return;
+    scanning = false;
+    try {
+      await BleClient.stopLEScan();
+    } catch {
+      // ignore if already stopped
+    }
+  };
+
+  const scheduleRestart = (delayMs = 2_000) => {
+    if (stopped || connecting || activeHandle) return;
+    clearRestartTimer();
+    restartTimer = window.setTimeout(() => {
+      if (!stopped && !connecting && !activeHandle) {
+        void beginScan();
+      }
+    }, delayMs);
+  };
+
+  const beginScan = async () => {
+    if (stopped || scanning || connecting || activeHandle) return;
+
+    const { ready, enabled } = await isNativeScaleBleEnabledSilent();
+    if (stopped) return;
+    if (!ready) {
+      onStatus({
+        supported: true,
+        state: 'idle',
+        deviceName: lastName || undefined,
+        message: `En attente des autorisations Bluetooth pour détecter « ${displayName} ».`,
+      });
+      return;
+    }
+    if (!enabled) {
+      onStatus({
+        supported: true,
+        state: 'idle',
+        deviceName: lastName || undefined,
+        message: `Activez le Bluetooth pour détecter automatiquement « ${displayName} ».`,
+      });
+      return;
+    }
+
     onStatus({
       supported: true,
-      state: 'error',
-      message: formatNativeBleError(err),
+      state: 'idle',
+      deviceName: lastName || undefined,
+      message: `En écoute automatique · Montez sur « ${displayName} » pour ajouter votre poids.`,
     });
+
+    scanning = true;
+    try {
+      await BleClient.requestLEScan(
+        {
+          allowDuplicates: false,
+          scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+        },
+        (result) => {
+          if (stopped || connecting || activeHandle) return;
+          if (!matchesSavedScale(result, lastId, lastName)) return;
+
+          const foundId = result.device?.deviceId;
+          if (!foundId) return;
+          const foundName = (result.device?.name || result.localName || lastName || 'Balance Bluetooth').trim();
+
+          connecting = true;
+          void stopScan().then(async () => {
+            if (stopped) {
+              connecting = false;
+              return;
+            }
+            onStatus({
+              supported: true,
+              state: 'connected',
+              deviceName: foundName,
+              message: `Balance détectée : ${foundName} — connexion…`,
+            });
+
+            try {
+              const handle = await connectNativeBluetoothScale(
+                { deviceId: foundId, name: foundName, uuids: result.uuids || [], matched: true },
+                onReading,
+                onStatus,
+                {
+                  silentFail: true,
+                  onDisconnected: () => {
+                    activeHandle = null;
+                    if (stopped) return;
+                    onStatus({
+                      supported: true,
+                      state: 'idle',
+                      deviceName: foundName,
+                      message: `En écoute automatique · Montez sur « ${foundName} » pour ajouter votre poids.`,
+                    });
+                    scheduleRestart(1_800);
+                  },
+                }
+              );
+
+              connecting = false;
+              if (stopped) {
+                handle?.disconnect();
+                return;
+              }
+              if (handle) {
+                activeHandle = handle;
+              } else {
+                scheduleRestart(2_200);
+              }
+            } catch {
+              connecting = false;
+              scheduleRestart(2_500);
+            }
+          });
+        }
+      );
+    } catch {
+      scanning = false;
+      onStatus({
+        supported: true,
+        state: 'idle',
+        deviceName: lastName || undefined,
+        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Connecter (BLE) ».`,
+      });
+    }
+  };
+
+  const handleResumeScan = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (stopped || scanning || connecting || activeHandle) return;
+    void beginScan();
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResumeScan);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleResumeScan);
+  }
+
+  await beginScan();
+
+  return {
+    get deviceName() {
+      return activeHandle?.deviceName || lastName || 'Balance Bluetooth';
+    },
+    disconnect: () => {
+      stopped = true;
+      clearRestartTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeScan);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeScan);
+      }
+      const handle = activeHandle;
+      activeHandle = null;
+      if (handle) {
+        handle.disconnect();
+      }
+      void stopScan();
+    },
+  };
+}
+
+/**
+ * Automatically watches for and connects to a previously paired smart scale
+ * as soon as the user steps on it (LE advertisement scanning on Android native,
+ * Web Bluetooth getDevices + watchAdvertisements on Chrome).
+ */
+export async function startScaleAutoDetect(
+  onReading: (reading: ScaleReading) => void,
+  onStatus: (status: BluetoothStatus) => void
+): Promise<BluetoothConnectionHandle | null> {
+  if (!getScaleAutoDetectEnabled()) return null;
+
+  const lastName = getLastScaleName();
+  const lastId = getLastScaleId();
+
+  if (isNativeBluetoothPlatform()) {
+    if (!lastId && !lastName) return null;
+    try {
+      return await watchNativeScale(lastId, lastName, onReading, onStatus);
+    } catch {
+      return null;
+    }
+  }
+
+  if (!isWebBluetoothSupported() || !isBluetoothAllowedByPolicy()) return null;
+  const bt = (navigator as BluetoothNavigator).bluetooth;
+  const hasSavedScale = Boolean(lastName || lastId);
+
+  if (!bt.getDevices) {
+    if (hasSavedScale) {
+      onStatus({
+        supported: true,
+        state: 'idle',
+        deviceName: lastName || undefined,
+        message: `Ce navigateur ne permet pas la détection automatique de « ${lastName || 'votre balance'} ». Appuyez sur « Connecter (BLE) » ou utilisez l’APK Android.`,
+      });
+    }
+    return null;
+  }
+
+  try {
+    const devices = await bt.getDevices();
+    if (!devices || devices.length === 0) {
+      if (hasSavedScale) {
+        onStatus({
+          supported: true,
+          state: 'idle',
+          deviceName: lastName || undefined,
+          message: `Autorisation requise pour reconnecter « ${lastName || 'votre balance'} » automatiquement. Appuyez une fois sur « Connecter (BLE) ».`,
+        });
+      }
+      return null;
+    }
+
+    const matched =
+      (lastId && devices.find((d) => d.id === lastId)) ||
+      (lastName && devices.find((d) => d.name === lastName)) ||
+      devices.find((d) => isLikelyScaleName(d.name));
+
+    if (!matched || !matched.gatt) {
+      if (hasSavedScale) {
+        onStatus({
+          supported: true,
+          state: 'idle',
+          deviceName: lastName || undefined,
+          message: `Balance « ${lastName || 'enregistrée'} » introuvable dans les autorisations Chrome. Appuyez sur « Connecter (BLE) ».`,
+        });
+      }
+      return null;
+    }
+
+    return await attachToWebScaleDevice(matched, onReading, onStatus, {
+      silentFail: true,
+      autoReconnect: true,
+    });
+  } catch {
     return null;
   }
 }

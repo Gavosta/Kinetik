@@ -1,28 +1,70 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Bluetooth, Dumbbell } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Bluetooth,
+  Check,
+  Droplet,
+  Dumbbell,
+  Flame,
+  Footprints,
+  GripVertical,
+  ListChecks,
+  Maximize2,
+  Minimize2,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import type {
   AppTab,
   CardioSession,
   Exercise,
+  GlucoseEntry,
+  GlucoseUnit,
   PedometerEntry,
   ProgressPhoto,
   UserProfile,
   WeightEntry,
   WorkoutSession,
+  WorkoutTemplate,
 } from '../types';
-import { computeWeeklySummary } from './dashboard/dashboardStats';
+import { computeWeeklySummary, dateKeyLocal } from './dashboard/dashboardStats';
+import type { BluetoothStatus } from '../lib/bluetoothScale';
 import { WeeklySummaryCard } from './dashboard/WeeklySummaryCard';
 import { MonthlyCalendarCard } from './dashboard/MonthlyCalendarCard';
 import { MuscleRadarCard } from './dashboard/MuscleRadarCard';
 import { PersonalRecordsCard } from './dashboard/PersonalRecordsCard';
+import {
+  DASHBOARD_WIDGETS,
+  DEFAULT_DASHBOARD_LAYOUT,
+  loadDashboardLayout,
+  saveDashboardLayout,
+  WIDGET_MAP,
+  type DashboardLayoutState,
+  type DashboardWidgetId,
+} from './dashboard/widgetConfig';
+import {
+  displayGlucoseValue,
+  formatDateTimeFr,
+  formatDateTimeShortFr,
+  getGlucoseStatus,
+} from '../lib/bluetoothGlucose';
 import {
   formatDateShort,
   formatDurationWords,
@@ -34,31 +76,58 @@ interface DashboardViewProps {
   profile: UserProfile;
   exercises: Exercise[];
   workouts: WorkoutSession[];
+  templates: WorkoutTemplate[];
   cardio: CardioSession[];
   pedometer: PedometerEntry[];
   weights: WeightEntry[];
+  glucose: GlucoseEntry[];
   photos: ProgressPhoto[];
   onNavigate: (tab: AppTab) => void;
   onStartWorkout: () => void;
+  onStartFromTemplate: (template: WorkoutTemplate) => void;
+  onManageLists: () => void;
   onDeleteWorkoutSets: (targets: Array<{ workoutId: string; logId: string; setId: string }>) => void;
+  glucoseBtStatus?: BluetoothStatus;
+  pairedGlucoseName?: string | null;
+  glucoseAutoDetect?: boolean;
+  onReadGlucoseAll?: () => void;
 }
 
 export function DashboardView({
   profile,
   exercises,
   workouts,
+  templates,
   cardio,
   pedometer,
   weights,
+  glucose,
   photos,
   onNavigate,
   onStartWorkout,
+  onStartFromTemplate,
+  onManageLists,
   onDeleteWorkoutSets,
+  glucoseBtStatus,
+  pairedGlucoseName,
+  glucoseAutoDetect,
+  onReadGlucoseAll,
 }: DashboardViewProps) {
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
+
+  // Customizable widget layout state
+  const [layout, setLayout] = useState<DashboardLayoutState>(() => loadDashboardLayout());
+  const [isEditing, setIsEditing] = useState(false);
+  const [addPanelOpen, setAddPanelOpen] = useState(false);
+  const [draggedId, setDraggedId] = useState<DashboardWidgetId | null>(null);
+  const [dragOverId, setDragOverId] = useState<DashboardWidgetId | null>(null);
+
+  useEffect(() => {
+    saveDashboardLayout(layout);
+  }, [layout]);
 
   const weeklySummary = useMemo(() => computeWeeklySummary(workouts), [workouts]);
   const latestWeight = useMemo(() => {
@@ -75,6 +144,95 @@ export function DashboardView({
         weight: kgToUnit(w.weightKg, profile.unit),
       }));
   }, [weights, profile.unit]);
+
+  const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
+  const latestGlucose = useMemo(() => {
+    if (glucose.length === 0) return null;
+    return [...glucose].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
+  }, [glucose]);
+  const todayGlucose = useMemo(() => {
+    const todayKey = dateKeyLocal(new Date());
+    return glucose
+      .filter((g) => {
+        const dt = new Date(g.date);
+        return !Number.isNaN(dt.getTime()) && dateKeyLocal(dt) === todayKey;
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [glucose]);
+  const todayGlucoseAvgMgDl = useMemo(() => {
+    if (todayGlucose.length === 0) return null;
+    const sum = todayGlucose.reduce((acc, g) => acc + g.valueMgDl, 0);
+    return sum / todayGlucose.length;
+  }, [todayGlucose]);
+  const glucoseChartData = useMemo(() => {
+    return [...glucose]
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+      .slice(-14)
+      .map((g) => {
+        const status = getGlucoseStatus(g.valueMgDl, g.mealContext);
+        return {
+          label: formatDateTimeShortFr(g.date),
+          fullDate: formatDateTimeFr(g.date),
+          value: displayGlucoseValue(g.valueMgDl, glucoseUnit),
+          statusLabel: status.label,
+          dotColor: status.dotColor,
+        };
+      });
+  }, [glucose, glucoseUnit]);
+
+  const pedometer7d = useMemo(() => {
+    const byDate = new Map<string, { steps: number; calories: number; distanceKm: number }>();
+    for (const p of pedometer) {
+      const prev = byDate.get(p.date) || { steps: 0, calories: 0, distanceKm: 0 };
+      byDate.set(p.date, {
+        steps: prev.steps + (p.steps || 0),
+        calories: prev.calories + (p.calories || 0),
+        distanceKm: prev.distanceKm + (p.distanceKm || 0),
+      });
+    }
+
+    const days: Array<{
+      ymd: string;
+      weekdayShort: string;
+      weekdayLong: string;
+      dayMonth: string;
+      isToday: boolean;
+      steps: number;
+      calories: number;
+      distanceKm: number;
+    }> = [];
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - offset);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      const agg = byDate.get(ymd) || { steps: 0, calories: 0, distanceKm: 0 };
+      const weekdayShort = d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace(/\.$/, '');
+      const weekdayLongRaw = d.toLocaleDateString('fr-FR', { weekday: 'long' });
+      const weekdayLong = weekdayLongRaw.charAt(0).toUpperCase() + weekdayLongRaw.slice(1);
+      const dayMonth = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+      days.push({
+        ymd,
+        weekdayShort: weekdayShort.charAt(0).toUpperCase() + weekdayShort.slice(1),
+        weekdayLong,
+        dayMonth,
+        isToday: offset === 0,
+        steps: Math.round(agg.steps),
+        calories: Math.round(agg.calories),
+        distanceKm: Number(agg.distanceKm.toFixed(1)),
+      });
+    }
+
+    const totalSteps = days.reduce((acc, d) => acc + d.steps, 0);
+    const totalCalories = days.reduce((acc, d) => acc + d.calories, 0);
+    const hasAnyData = totalSteps > 0 || totalCalories > 0;
+    return { days, totalSteps, totalCalories, hasAnyData };
+  }, [pedometer]);
 
   const weekly = useMemo(() => {
     const cutoff = Date.now() - 7 * 86400000;
@@ -117,194 +275,937 @@ export function DashboardView({
     return items.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
   }, [workouts, cardio, profile.unit]);
 
-  return (
-    <div className="space-y-5">
-      {/* Weekly summary with flame streak and deltas */}
-      <WeeklySummaryCard
-        summary={weeklySummary}
-        unit={profile.unit}
-        onStartWorkout={onStartWorkout}
-      />
+  const hiddenWidgets = useMemo(
+    () => DASHBOARD_WIDGETS.filter((w) => !layout.visibleIds.includes(w.id)),
+    [layout.visibleIds]
+  );
 
-      {/* Monthly calendar + Muscle radar */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        <MonthlyCalendarCard
-          year={viewDate.year}
-          month={viewDate.month}
-          workouts={workouts}
-          cardio={cardio}
-          pedometer={pedometer}
-          weights={weights}
-          exercises={exercises}
-          activeStreakWeeks={weeklySummary.streakWeeks}
-          unit={profile.unit}
-          onChangeMonth={(year, month) => setViewDate({ year, month })}
-          onStartWorkout={onStartWorkout}
-        />
-        <MuscleRadarCard
-          year={viewDate.year}
-          month={viewDate.month}
-          workouts={workouts}
-          exercises={exercises}
-          unit={profile.unit}
-        />
-      </div>
+  // Widget actions
+  const moveWidget = (fromIndex: number, toIndex: number) => {
+    setLayout((prev) => {
+      if (toIndex < 0 || toIndex >= prev.visibleIds.length || fromIndex === toIndex) return prev;
+      const next = [...prev.visibleIds];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return { ...prev, visibleIds: next };
+    });
+  };
 
-      {/* Personal records */}
-      <PersonalRecordsCard
-        workouts={workouts}
-        exercises={exercises}
-        unit={profile.unit}
-        onStartWorkout={onStartWorkout}
-        onDeleteWorkoutSets={onDeleteWorkoutSets}
-      />
+  const removeWidget = (id: DashboardWidgetId) => {
+    setLayout((prev) => ({
+      ...prev,
+      visibleIds: prev.visibleIds.filter((item) => item !== id),
+      removedIds: prev.removedIds.includes(id) ? prev.removedIds : [...prev.removedIds, id],
+    }));
+  };
 
-      {/* 4-column KPI strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() => onNavigate('scale')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
-        >
-          <span className="text-xs text-[#6B7280]">Poids actuel</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
-            {latestWeight ? formatWeight(latestWeight.weightKg, profile.unit) : '—'}
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1">
-            Cible {formatWeight(profile.targetWeightKg, profile.unit)}
-          </p>
-        </button>
+  const addWidget = (id: DashboardWidgetId) => {
+    setLayout((prev) => {
+      if (prev.visibleIds.includes(id)) return prev;
+      return {
+        ...prev,
+        visibleIds: [...prev.visibleIds, id],
+        removedIds: prev.removedIds.filter((item) => item !== id),
+        sizes: {
+          ...prev.sizes,
+          [id]: prev.sizes[id] ?? WIDGET_MAP[id].defaultSize,
+        },
+      };
+    });
+  };
 
-        <button
-          type="button"
-          onClick={onStartWorkout}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
-        >
-          <span className="text-xs text-[#6B7280]">Séances musculation (7j)</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
-            {weekly.workoutCount}
-            <span className="text-sm font-normal text-[#6B7280] ml-1">/ {profile.weeklyWorkoutGoal}</span>
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
-            Volume : {formatWeight(weekly.volumeKg, profile.unit)}
-          </p>
-        </button>
+  const toggleWidgetSize = (id: DashboardWidgetId) => {
+    setLayout((prev) => {
+      const current = prev.sizes[id] ?? WIDGET_MAP[id].defaultSize;
+      return {
+        ...prev,
+        sizes: {
+          ...prev.sizes,
+          [id]: current === 'half' ? 'full' : 'half',
+        },
+      };
+    });
+  };
 
-        <button
-          type="button"
-          onClick={() => onNavigate('cardio')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
-        >
-          <span className="text-xs text-[#6B7280]">Cardio (7j)</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
-            {weekly.cardioMin}
-            <span className="text-sm font-normal text-[#6B7280] ml-1">min</span>
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1">
-            Objectif {profile.weeklyCardioMinGoal} min
-          </p>
-        </button>
+  const resetLayout = () => {
+    setLayout(DEFAULT_DASHBOARD_LAYOUT);
+    setAddPanelOpen(false);
+  };
 
-        <button
-          type="button"
-          onClick={() => onNavigate('photos')}
-          className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
-        >
-          <span className="text-xs text-[#6B7280]">Photos évolution</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
-            {photos.length}
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1">
-            {photos.length >= 2 ? 'Comparateur prêt' : 'Ajouter avant / après'}
-          </p>
-        </button>
-      </div>
+  // Drag & drop handlers
+  const handleDragStart = (e: React.DragEvent, id: DashboardWidgetId) => {
+    setDraggedId(id);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  };
 
-      {/* Main 2-column row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Weight mini trend */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-semibold text-[#111827]">Courbe de poids récente</h2>
+  const handleDragOver = (e: React.DragEvent, id: DashboardWidgetId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggedId && draggedId !== id && dragOverId !== id) {
+      setDragOverId(id);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent, targetId: DashboardWidgetId) => {
+    e.preventDefault();
+    const sourceId = (e.dataTransfer.getData('text/plain') as DashboardWidgetId) || draggedId;
+    if (sourceId && sourceId !== targetId) {
+      const fromIndex = layout.visibleIds.indexOf(sourceId);
+      const toIndex = layout.visibleIds.indexOf(targetId);
+      if (fromIndex !== -1 && toIndex !== -1) {
+        moveWidget(fromIndex, toIndex);
+      }
+    }
+    setDraggedId(null);
+    setDragOverId(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedId(null);
+    setDragOverId(null);
+  };
+
+  const renderWidgetContent = (id: DashboardWidgetId) => {
+    switch (id) {
+      case 'weekly-summary':
+        return (
+          <WeeklySummaryCard
+            summary={weeklySummary}
+            unit={profile.unit}
+            onStartWorkout={onStartWorkout}
+          />
+        );
+
+      case 'monthly-calendar':
+        return (
+          <MonthlyCalendarCard
+            year={viewDate.year}
+            month={viewDate.month}
+            workouts={workouts}
+            cardio={cardio}
+            pedometer={pedometer}
+            weights={weights}
+            exercises={exercises}
+            activeStreakWeeks={weeklySummary.streakWeeks}
+            unit={profile.unit}
+            onChangeMonth={(year, month) => setViewDate({ year, month })}
+            onStartWorkout={onStartWorkout}
+          />
+        );
+
+      case 'muscle-radar':
+        return (
+          <MuscleRadarCard
+            year={viewDate.year}
+            month={viewDate.month}
+            workouts={workouts}
+            exercises={exercises}
+            unit={profile.unit}
+          />
+        );
+
+      case 'personal-records':
+        return (
+          <PersonalRecordsCard
+            workouts={workouts}
+            exercises={exercises}
+            unit={profile.unit}
+            onStartWorkout={onStartWorkout}
+            onDeleteWorkoutSets={onDeleteWorkoutSets}
+          />
+        );
+
+      case 'kpi-strip':
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 h-full">
             <button
               type="button"
-              onClick={() => onNavigate('scale')}
-              className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline cursor-pointer"
+              onClick={() => !isEditing && onNavigate('scale')}
+              className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
             >
-              Ouvrir la balance
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span className="text-xs text-[#6B7280]">Poids actuel</span>
+              <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
+                {latestWeight ? formatWeight(latestWeight.weightKg, profile.unit) : '—'}
+              </p>
+              <p className="text-xs text-[#6B7280] mt-1">
+                Cible {formatWeight(profile.targetWeightKg, profile.unit)}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => !isEditing && onStartWorkout()}
+              className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
+            >
+              <span className="text-xs text-[#6B7280]">Séances musculation (7j)</span>
+              <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
+                {weekly.workoutCount}
+                <span className="text-sm font-normal text-[#6B7280] ml-1">/ {profile.weeklyWorkoutGoal}</span>
+              </p>
+              <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+                Volume : {formatWeight(weekly.volumeKg, profile.unit)}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => !isEditing && onNavigate('cardio')}
+              className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
+            >
+              <span className="text-xs text-[#6B7280]">Cardio (7j)</span>
+              <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
+                {weekly.cardioMin}
+                <span className="text-sm font-normal text-[#6B7280] ml-1">min</span>
+              </p>
+              <p className="text-xs text-[#6B7280] mt-1">
+                Objectif {profile.weeklyCardioMinGoal} min
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => !isEditing && onNavigate('photos')}
+              className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
+            >
+              <span className="text-xs text-[#6B7280]">Photos évolution</span>
+              <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
+                {photos.length}
+              </p>
+              <p className="text-xs text-[#6B7280] mt-1">
+                {photos.length >= 2 ? 'Comparateur prêt' : 'Ajouter avant / après'}
+              </p>
             </button>
           </div>
-          {weightChartData.length === 0 ? (
-            <div className="flex-1 min-h-[200px] rounded-xl bg-[#F7F8FA] flex flex-col items-center justify-center p-6 text-center">
-              <Bluetooth className="w-7 h-7 text-[#9CA3AF] mb-2" />
-              <p className="text-sm font-medium text-[#111827]">Synchronisez votre première pesée</p>
-              <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
-                Compatible Weight Watchers, Renpho, Beurer et import CSV.
+        );
+
+      case 'weight-trend':
+        return (
+          <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-semibold text-[#111827]">Courbe de poids récente</h2>
+              <button
+                type="button"
+                onClick={() => !isEditing && onNavigate('scale')}
+                className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                Ouvrir Santé
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {weightChartData.length === 0 ? (
+              <div className="flex-1 min-h-[200px] rounded-xl bg-[#F7F8FA] flex flex-col items-center justify-center p-6 text-center">
+                <Bluetooth className="w-7 h-7 text-[#9CA3AF] mb-2" />
+                <p className="text-sm font-medium text-[#111827]">Synchronisez votre première pesée</p>
+                <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
+                  Compatible Weight Watchers, Renpho, Beurer et import CSV.
+                </p>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-[210px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={weightChartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="dashWtGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.16} />
+                        <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#6B7280' }} />
+                    <YAxis domain={['dataMin - 1', 'dataMax + 1']} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
+                    <Tooltip
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: '1px solid #E5E9F0',
+                        fontSize: 12,
+                      }}
+                      formatter={(val: unknown) => [`${val} ${profile.unit}`, 'Poids']}
+                    />
+                    <Area type="monotone" dataKey="weight" stroke="#DC3B2A" strokeWidth={2.2} fill="url(#dashWtGrad)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+        );
+
+      case 'recent-activity':
+        return (
+          <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-semibold text-[#111827]">Activité récente</h2>
+              <button
+                type="button"
+                onClick={() => !isEditing && onNavigate('cardio')}
+                className="text-xs font-medium text-[#6B7280] hover:text-[#111827] cursor-pointer"
+              >
+                Tout voir
+              </button>
+            </div>
+            {recentFeed.length === 0 ? (
+              <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center text-center text-sm text-[#6B7280] bg-[#F7F8FA] rounded-xl p-6">
+                <Dumbbell className="w-7 h-7 text-[#9CA3AF] mb-2" />
+                <p className="font-medium text-[#111827]">Aucune séance enregistrée</p>
+                <p className="text-xs mt-1">Lancez une séance de musculation ou de cardio pour suivre vos progrès.</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F1F4F8] flex-1">
+                {recentFeed.map((item) => (
+                  <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#111827] truncate">{item.title}</p>
+                      <p className="text-xs text-[#6B7280] truncate">{item.meta}</p>
+                    </div>
+                    <span className="text-xs text-[#9CA3AF] shrink-0 tabular-nums">
+                      {formatDateShort(item.date)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+
+      case 'glucose-trend': {
+        const targetLow = glucoseUnit === 'mmol/L' ? 3.9 : 70;
+        const targetHigh = glucoseUnit === 'mmol/L' ? 7.8 : 140;
+        const latestStatus = latestGlucose
+          ? getGlucoseStatus(latestGlucose.valueMgDl, latestGlucose.mealContext)
+          : null;
+        const isMeterConnected =
+          glucoseBtStatus?.state === 'connected' || glucoseBtStatus?.state === 'reading';
+        const isMeterReading = glucoseBtStatus?.state === 'reading';
+        const isListeningAuto =
+          Boolean(glucoseAutoDetect) &&
+          !isMeterConnected &&
+          Boolean(glucoseBtStatus?.message?.toLowerCase().includes('écoute automatique'));
+        const formatVal = (mgDl: number) =>
+          displayGlucoseValue(mgDl, glucoseUnit).toLocaleString('fr-FR', {
+            minimumFractionDigits: glucoseUnit === 'mmol/L' ? 1 : 0,
+            maximumFractionDigits: glucoseUnit === 'mmol/L' ? 1 : 0,
+          });
+        const statusDotClass = isMeterConnected
+          ? 'bg-[#15803D]'
+          : isListeningAuto
+          ? 'bg-[#15803D] animate-pulse'
+          : pairedGlucoseName
+          ? 'bg-[#D97706]'
+          : 'bg-[#9CA3AF]';
+        const statusText = isMeterReading
+          ? `Lecture en cours${glucoseBtStatus?.deviceName ? ` · ${glucoseBtStatus.deviceName}` : ''}…`
+          : isMeterConnected
+          ? `Connecté · ${glucoseBtStatus?.deviceName || pairedGlucoseName || 'Lecteur BLE'}`
+          : isListeningAuto
+          ? `En écoute automatique · ${pairedGlucoseName || 'Lecteur BLE'}`
+          : pairedGlucoseName
+          ? `En veille · ${pairedGlucoseName}`
+          : 'Lecteur non connecté';
+
+        return (
+          <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Glycémie ({glucoseUnit})
+                </h2>
+                <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[#6B7280]">
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass}`}
+                  />
+                  <span className="truncate">{statusText}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {isMeterConnected && onReadGlucoseAll && (
+                  <button
+                    type="button"
+                    disabled={isMeterReading || isEditing}
+                    onClick={() => !isEditing && onReadGlucoseAll()}
+                    className="h-7 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-[11px] font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-60 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isMeterReading ? 'animate-spin' : ''}`} />
+                    Lire
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => !isEditing && onNavigate('scale')}
+                  className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  Ouvrir Santé
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {latestGlucose && latestStatus && (
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-[#F1F4F8]">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-bold font-mono tabular-nums text-[#111827]">
+                    {formatVal(latestGlucose.valueMgDl)}
+                  </span>
+                  <span className="text-xs font-medium text-[#6B7280]">{glucoseUnit}</span>
+                </div>
+                <div className="text-right">
+                  <p className={`text-xs font-semibold ${latestStatus.textClass}`}>
+                    {latestStatus.label}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                    {formatDateTimeShortFr(latestGlucose.date)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Section Aujourd'hui */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
+                  Aujourd’hui
+                </h3>
+                {todayGlucose.length > 0 && todayGlucoseAvgMgDl !== null ? (
+                  <span className="text-[11px] text-[#4B5563] font-mono tabular-nums">
+                    {todayGlucose.length} mesure{todayGlucose.length > 1 ? 's' : ''} · Moy.{' '}
+                    <strong className="text-[#111827]">{formatVal(todayGlucoseAvgMgDl)}</strong>{' '}
+                    {glucoseUnit}
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-[#9CA3AF]">0 mesure</span>
+                )}
+              </div>
+
+              {todayGlucose.length === 0 ? (
+                <p className="text-xs text-[#6B7280] bg-[#F7F8FA] rounded-xl px-3 py-2.5">
+                  Aucune mesure enregistrée aujourd’hui.
+                  {isMeterConnected
+                    ? ' Appuyez sur « Lire » pour récupérer les lectures du lecteur.'
+                    : pairedGlucoseName
+                    ? ' Allumez votre lecteur pour synchroniser les mesures du jour.'
+                    : ''}
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#F1F4F8] rounded-xl border border-[#F1F4F8] bg-[#FAFBFD] max-h-[156px] overflow-y-auto px-3">
+                  {todayGlucose.map((entry) => {
+                    const st = getGlucoseStatus(entry.valueMgDl, entry.mealContext);
+                    const timeStr = new Date(entry.date).toLocaleTimeString('fr-FR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    const sourceLabel =
+                      entry.source === 'bluetooth-glucose'
+                        ? entry.deviceName || 'Lecteur BLE'
+                        : entry.source === 'csv-import'
+                        ? 'CSV'
+                        : 'Manuelle';
+                    return (
+                      <li
+                        key={entry.id}
+                        className="py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: st.dotColor }}
+                          />
+                          <span className="font-mono tabular-nums text-[#4B5563] shrink-0">
+                            {timeStr}
+                          </span>
+                          <span className={`font-medium truncate ${st.textClass}`}>
+                            {st.label}
+                          </span>
+                          <span className="text-[#9CA3AF] truncate hidden sm:inline">
+                            · {sourceLabel}
+                          </span>
+                        </div>
+                        <span className="font-mono font-semibold tabular-nums text-[#111827] shrink-0">
+                          {formatVal(entry.valueMgDl)} {glucoseUnit}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {glucoseChartData.length === 0 ? (
+              <div className="h-[175px] rounded-xl bg-[#F7F8FA] flex flex-col items-center justify-center p-6 text-center">
+                <Droplet className="w-7 h-7 text-[#9CA3AF] mb-2" />
+                <p className="text-sm font-medium text-[#111827]">Aucune mesure de glycémie</p>
+                <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
+                  Connectez votre lecteur sanguin Bluetooth ou ajoutez une lecture dans l’onglet Santé.
+                </p>
+              </div>
+            ) : (
+              <div className="h-[175px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={glucoseChartData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="dashGluGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.16} />
+                        <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <ReferenceArea y1={targetLow} y2={targetHigh} fill="#16A34A" fillOpacity={0.07} />
+                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#6B7280' }} minTickGap={24} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload || payload.length === 0) return null;
+                        const pt = payload[0].payload as (typeof glucoseChartData)[number];
+                        return (
+                          <div className="rounded-xl border border-[#E5E9F0] bg-white px-3 py-2 shadow-md text-xs space-y-0.5">
+                            <p className="font-semibold text-[#111827] font-mono tabular-nums">
+                              {pt.value} {glucoseUnit}
+                            </p>
+                            <p className="text-[#4B5563]">{pt.fullDate}</p>
+                            <p className="text-[#111827] font-medium">{pt.statusLabel}</p>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke="#DC3B2A"
+                      strokeWidth={2.2}
+                      fill="url(#dashGluGrad)"
+                      dot={{ r: 3, fill: '#DC3B2A', strokeWidth: 0 }}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'pedometer-7d': {
+        const listDesc = [...pedometer7d.days].reverse();
+        return (
+          <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#111827]">
+                Podomètre (7 derniers jours)
+              </h2>
+              <button
+                type="button"
+                onClick={() => !isEditing && onNavigate('cardio')}
+                className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                Ouvrir Cardio
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[#F1F4F8]">
+              <div>
+                <span className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <Footprints className="w-3.5 h-3.5 text-[#111827]" />
+                  Pas (7j)
+                </span>
+                <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {pedometer7d.totalSteps.toLocaleString('fr-FR')}
+                </p>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <Flame className="w-3.5 h-3.5 text-[#DC3B2A]" />
+                  Calories (7j)
+                </span>
+                <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-0.5">
+                  {pedometer7d.totalCalories.toLocaleString('fr-FR')}
+                  <span className="text-xs font-normal text-[#6B7280] ml-1">kcal</span>
+                </p>
+              </div>
+            </div>
+
+            {pedometer7d.hasAnyData && (
+              <div className="h-[130px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={pedometer7d.days} margin={{ top: 6, right: 4, left: -24, bottom: 0 }}>
+                    <XAxis
+                      dataKey="weekdayShort"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 11, fill: '#6B7280' }}
+                    />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 10, fill: '#9CA3AF' }}
+                    />
+                    <Tooltip
+                      cursor={{ fill: '#F3F4F6' }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload || payload.length === 0) return null;
+                        const pt = payload[0].payload as (typeof pedometer7d.days)[number];
+                        return (
+                          <div className="rounded-xl border border-[#E5E9F0] bg-white px-3 py-2 shadow-md text-xs space-y-0.5">
+                            <p className="font-semibold text-[#111827]">
+                              {pt.weekdayLong} · {pt.dayMonth}
+                            </p>
+                            <p className="font-mono tabular-nums text-[#111827]">
+                              {pt.steps.toLocaleString('fr-FR')} pas
+                            </p>
+                            <p className="font-mono tabular-nums text-[#DC3B2A]">
+                              {pt.calories.toLocaleString('fr-FR')} kcal
+                            </p>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar dataKey="steps" fill="#111827" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            <div className="divide-y divide-[#F1F4F8]">
+              {listDesc.map((day) => (
+                <div
+                  key={day.ymd}
+                  className="py-2 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className={`font-semibold ${day.isToday ? 'text-[#DC3B2A]' : 'text-[#111827]'}`}>
+                      {day.isToday ? 'Aujourd’hui' : day.weekdayLong}
+                    </span>
+                    <span className="text-[#9CA3AF] truncate">{day.dayMonth}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
+                    <span className="font-semibold text-[#111827]">
+                      {day.steps.toLocaleString('fr-FR')} pas
+                    </span>
+                    <span className="text-[#6B7280] w-[72px] text-right">
+                      {day.calories.toLocaleString('fr-FR')} kcal
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      case 'workout-lists': {
+        return (
+          <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#111827]">
+                Listes d’entraînements
+              </h2>
+              <button
+                type="button"
+                onClick={() => !isEditing && onManageLists()}
+                className="text-xs font-medium text-[#DC3B2A] inline-flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                Gérer
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {templates.length === 0 ? (
+              <div className="flex-1 min-h-[180px] rounded-xl bg-[#F7F8FA] flex flex-col items-center justify-center p-6 text-center gap-2">
+                <ListChecks className="w-7 h-7 text-[#9CA3AF]" />
+                <p className="text-sm font-medium text-[#111827]">Aucune liste créée</p>
+                <p className="text-xs text-[#6B7280] max-w-xs">
+                  Créez vos programmes (Push, Pull, Jambes…) pour les lancer en un clic depuis le tableau de bord.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => !isEditing && onManageLists()}
+                  className="mt-1 h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#1F2937] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Créer une liste
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F1F4F8] flex-1">
+                {templates.map((tpl) => {
+                  const exCount = tpl.exercises.length;
+                  const totalSets = tpl.exercises.reduce(
+                    (acc, item) => acc + Math.max(1, item.targetSets),
+                    0
+                  );
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#111827] truncate">
+                          {tpl.name}
+                        </p>
+                        <p className="text-xs text-[#6B7280] truncate">
+                          {exCount} exercice{exCount > 1 ? 's' : ''} · {totalSets} série{totalSets > 1 ? 's' : ''}
+                          {tpl.description ? ` · ${tpl.description}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => !isEditing && onStartFromTemplate(tpl)}
+                        className="h-8 px-3 rounded-xl bg-[#111827] text-white text-xs font-medium inline-flex items-center gap-1.5 shrink-0 hover:bg-[#1F2937] cursor-pointer transition-colors"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        Démarrer
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar: Customize Widgets */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {isEditing ? (
+          <div className="flex-1 bg-white rounded-2xl border border-[#E5E9F0] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs sm:text-sm text-[#374151]">
+              <span className="font-semibold text-[#111827]">Mode widgets</span>
+              <span className="hidden sm:inline text-[#6B7280] ml-2">
+                Glissez pour déplacer, utilisez les flèches, redimensionnez ou retirez des tableaux.
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAddPanelOpen((v) => !v)}
+                className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  addPanelOpen
+                    ? 'border-[#111827] bg-[#111827] text-white'
+                    : 'border-[#E5E9F0] bg-white text-[#111827] hover:bg-[#F7F8FA]'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Ajouter ({hiddenWidgets.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={resetLayout}
+                title="Réinitialiser la disposition"
+                className="h-9 px-3 rounded-xl border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Réinitialiser</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  setAddPanelOpen(false);
+                  setDraggedId(null);
+                  setDragOverId(null);
+                }}
+                className="h-9 px-3.5 rounded-xl bg-[#DC3B2A] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#B91C1C] cursor-pointer transition-colors"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Terminer
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="w-full flex justify-end">
+            <button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              className="h-8 px-3 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#374151] hover:text-[#111827] hover:border-[#C5CDD8] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Personnaliser
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Add Widget Catalog Drawer */}
+      {isEditing && addPanelOpen && (
+        <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-3 animate-fade-in">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-[#111827]">Ajouter un widget</h2>
+              <p className="text-xs text-[#6B7280]">
+                Choisissez un tableau à afficher sur votre tableau de bord.
               </p>
             </div>
-          ) : (
-            <div className="flex-1 min-h-[210px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={weightChartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="dashWtGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.16} />
-                      <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#6B7280' }} />
-                  <YAxis domain={['dataMin - 1', 'dataMax + 1']} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: 12,
-                      border: '1px solid #E5E9F0',
-                      fontSize: 12,
-                    }}
-                    formatter={(val: unknown) => [`${val} ${profile.unit}`, 'Poids']}
-                  />
-                  <Area type="monotone" dataKey="weight" stroke="#DC3B2A" strokeWidth={2.2} fill="url(#dashWtGrad)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        {/* Recent Activity */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-semibold text-[#111827]">Activité récente</h2>
             <button
               type="button"
-              onClick={() => onNavigate('cardio')}
-              className="text-xs font-medium text-[#6B7280] hover:text-[#111827] cursor-pointer"
+              aria-label="Fermer le panneau d’ajout"
+              onClick={() => setAddPanelOpen(false)}
+              className="w-8 h-8 rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] inline-flex items-center justify-center cursor-pointer"
             >
-              Tout voir
+              <X className="w-4 h-4" />
             </button>
           </div>
-          {recentFeed.length === 0 ? (
-            <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center text-center text-sm text-[#6B7280] bg-[#F7F8FA] rounded-xl p-6">
-              <Dumbbell className="w-7 h-7 text-[#9CA3AF] mb-2" />
-              <p className="font-medium text-[#111827]">Aucune séance enregistrée</p>
-              <p className="text-xs mt-1">Lancez une séance de musculation ou de cardio pour suivre vos progrès.</p>
-            </div>
+
+          {hiddenWidgets.length === 0 ? (
+            <p className="text-xs text-[#6B7280] py-3 text-center bg-[#F7F8FA] rounded-xl">
+              Tous les widgets disponibles sont déjà affichés.
+            </p>
           ) : (
-            <div className="divide-y divide-[#F1F4F8] flex-1">
-              {recentFeed.map((item) => (
-                <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {hiddenWidgets.map((w) => (
+                <div
+                  key={w.id}
+                  className="rounded-xl border border-[#E5E9F0] bg-[#F8FAFC] p-3.5 flex items-center justify-between gap-3"
+                >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#111827] truncate">{item.title}</p>
-                    <p className="text-xs text-[#6B7280] truncate">{item.meta}</p>
+                    <p className="text-xs font-semibold text-[#111827] truncate">{w.title}</p>
+                    <p className="text-[11px] text-[#6B7280] line-clamp-2 mt-0.5">{w.description}</p>
                   </div>
-                  <span className="text-xs text-[#9CA3AF] shrink-0 tabular-nums">
-                    {formatDateShort(item.date)}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addWidget(w.id)}
+                    className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-xs font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[#1F2937] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Ajouter
+                  </button>
                 </div>
               ))}
             </div>
           )}
         </div>
-      </div>
+      )}
+
+      {/* Empty state if all widgets removed */}
+      {layout.visibleIds.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-dashed border-[#CBD5E1] p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#111827]">Votre tableau de bord est vide</p>
+          <p className="text-xs text-[#6B7280]">
+            Ajoutez vos widgets favoris ou réinitialisez la disposition par défaut.
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditing(true);
+                setAddPanelOpen(true);
+              }}
+              className="h-9 px-4 rounded-xl bg-[#111827] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Ajouter un widget
+            </button>
+            <button
+              type="button"
+              onClick={resetLayout}
+              className="h-9 px-4 rounded-xl border border-[#E5E9F0] bg-white text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Réinitialiser
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Dynamic 12-column Widget Grid */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {layout.visibleIds.map((id, index) => {
+            const meta = WIDGET_MAP[id];
+            const size = layout.sizes[id] ?? meta.defaultSize;
+            const colClass = size === 'full' ? 'lg:col-span-12' : 'lg:col-span-6';
+            const isDragged = draggedId === id;
+            const isDragOver = dragOverId === id;
+
+            return (
+              <div
+                key={id}
+                draggable={isEditing}
+                onDragStart={(e) => isEditing && handleDragStart(e, id)}
+                onDragOver={(e) => isEditing && handleDragOver(e, id)}
+                onDragLeave={() => {
+                  if (dragOverId === id) setDragOverId(null);
+                }}
+                onDrop={(e) => isEditing && handleDrop(e, id)}
+                onDragEnd={handleDragEnd}
+                className={`${colClass} flex flex-col transition-all duration-150 ${
+                  isEditing
+                    ? `rounded-2xl p-2 bg-[#F1F4F8]/80 border-2 border-dashed ${
+                        isDragOver
+                          ? 'border-[#DC3B2A] bg-[#FEF2F2]/60 ring-2 ring-[#DC3B2A]/25'
+                          : 'border-[#CBD5E1]'
+                      } ${isDragged ? 'opacity-45 scale-[0.99]' : ''}`
+                    : ''
+                }`}
+              >
+                {isEditing && (
+                  <div className="flex items-center justify-between gap-2 px-1.5 pb-2">
+                    <div className="flex items-center gap-1.5 min-w-0 cursor-grab active:cursor-grabbing">
+                      <GripVertical className="w-4 h-4 text-[#6B7280] shrink-0" />
+                      <span className="text-xs font-semibold text-[#111827] truncate">
+                        {meta.title}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Monter ${meta.title}`}
+                        title="Déplacer avant"
+                        disabled={index === 0}
+                        onClick={() => moveWidget(index, index - 1)}
+                        className="w-7 h-7 rounded-lg bg-white border border-[#E5E9F0] text-[#374151] hover:bg-[#F7F8FA] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Descendre ${meta.title}`}
+                        title="Déplacer après"
+                        disabled={index === layout.visibleIds.length - 1}
+                        onClick={() => moveWidget(index, index + 1)}
+                        className="w-7 h-7 rounded-lg bg-white border border-[#E5E9F0] text-[#374151] hover:bg-[#F7F8FA] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      {meta.allowResize && (
+                        <button
+                          type="button"
+                          aria-label={`Changer la largeur de ${meta.title}`}
+                          title={size === 'half' ? 'Passer en pleine largeur' : 'Passer en demi-largeur'}
+                          onClick={() => toggleWidgetSize(id)}
+                          className="h-7 px-2 rounded-lg bg-white border border-[#E5E9F0] text-[#374151] hover:bg-[#F7F8FA] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                        >
+                          {size === 'half' ? (
+                            <Maximize2 className="w-3 h-3" />
+                          ) : (
+                            <Minimize2 className="w-3 h-3" />
+                          )}
+                          <span className="hidden sm:inline">{size === 'half' ? 'Plein' : '½'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Retirer ${meta.title}`}
+                        title="Retirer ce widget"
+                        onClick={() => removeWidget(id)}
+                        className="w-7 h-7 rounded-lg bg-white border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2] inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className={`flex-1 flex flex-col ${isEditing ? 'pointer-events-none select-none' : ''}`}>
+                  {renderWidgetContent(id)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

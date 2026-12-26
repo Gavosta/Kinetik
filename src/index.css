@@ -71,3 +71,15 @@ h1, h2, h3, .font-display {
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
+
+.sante-icon-mask {
+  -webkit-mask-image: url('/assets/aistudio/t_l_chargement__1__596b8ae5.webp');
+  mask-image: url('/assets/aistudio/t_l_chargement__1__596b8ae5.webp');
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+

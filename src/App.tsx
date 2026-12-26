@@ -13,6 +13,8 @@ import type {
   AppTab,
   CardioSession,
   Exercise,
+  GlucoseEntry,
+  GlucoseMealContext,
   PedometerEntry,
   ProgressPhoto,
   UserProfile,
@@ -25,6 +27,7 @@ import {
   loadBookmarks,
   loadCardio,
   loadExercises,
+  loadGlucose,
   loadPedometer,
   loadPhotos,
   loadProfile,
@@ -34,6 +37,7 @@ import {
   saveBookmarks,
   saveCardio,
   saveExercises,
+  saveGlucose,
   savePedometer,
   savePhotos,
   saveProfile,
@@ -88,6 +92,25 @@ import {
   type DriveSyncPayload,
 } from './lib/googleDriveSync';
 import { INITIAL_EXERCISES } from './data/exercises';
+import {
+  isBluetoothAllowedByPolicy,
+  isBluetoothSupported,
+  type BluetoothStatus,
+} from './lib/bluetoothScale';
+import {
+  clearLastGlucoseMeter,
+  connectBluetoothGlucoseMeter,
+  connectNativeBluetoothGlucoseMeter,
+  formatGlucose,
+  getGlucoseAutoDetectEnabled,
+  getLastGlucoseMeterName,
+  setGlucoseAutoDetectEnabled,
+  startGlucoseAutoDetect,
+  type GlucoseConnectionHandle,
+  type GlucoseReading,
+  type GlucoseSyncSummary,
+} from './lib/bluetoothGlucose';
+import { isNativeBluetoothPlatform, type DiscoveredBleDevice } from './lib/nativeBluetooth';
 
 const DRIVE_PREFS_KEY = 'kinetik_drive_prefs_v1';
 
@@ -112,11 +135,17 @@ const NAV_ITEMS: Array<{
   label: string;
   shortLabel?: string;
   icon: typeof LayoutGrid;
+  iconSrc?: string;
 }> = [
   { id: 'dashboard', label: 'Tableau', icon: LayoutGrid },
   { id: 'exercises', label: 'Exercices', icon: Dumbbell },
   { id: 'cardio', label: 'Cardio', icon: HeartPulse },
-  { id: 'scale', label: 'Balance', icon: Bluetooth },
+  {
+    id: 'scale',
+    label: 'Santé',
+    icon: Bluetooth,
+    iconSrc: '/assets/aistudio/t_l_chargement__1__596b8ae5.webp',
+  },
   { id: 'photos', label: 'Photos', icon: Camera },
   { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
 ];
@@ -132,6 +161,7 @@ export default function App() {
   const [cardio, setCardio] = useState<CardioSession[]>(() => loadCardio());
   const [pedometer, setPedometer] = useState<PedometerEntry[]>(() => loadPedometer());
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
+  const [glucose, setGlucose] = useState<GlucoseEntry[]>(() => loadGlucose());
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => loadTemplates());
   const [exerciseSubTab, setExerciseSubTab] = useState<'catalog' | 'lists'>('catalog');
@@ -159,6 +189,33 @@ export default function App() {
   );
   const skipAutoSyncRef = useRef(false);
 
+  // Global Bluetooth glucose meter auto-detection state
+  const [glucoseBtStatus, setGlucoseBtStatus] = useState<BluetoothStatus>(() => {
+    const supported = isBluetoothSupported();
+    const isNative = isNativeBluetoothPlatform();
+    const allowed = isNative || isBluetoothAllowedByPolicy();
+    return {
+      supported,
+      blockedByPolicy: supported && !allowed,
+      state: 'idle',
+    };
+  });
+  const [glucoseLiveReading, setGlucoseLiveReading] = useState<GlucoseReading | null>(null);
+  const [pairedGlucoseName, setPairedGlucoseName] = useState<string | null>(() =>
+    getLastGlucoseMeterName()
+  );
+  const [glucoseAutoDetect, setGlucoseAutoDetect] = useState<boolean>(() =>
+    getGlucoseAutoDetectEnabled()
+  );
+  const glucoseHandleRef = useRef<GlucoseConnectionHandle | null>(null);
+  const glucoseDeviceNameRef = useRef<string>(getLastGlucoseMeterName() || 'Lecteur BLE');
+  const glucoseAutoDetectRef = useRef<boolean>(glucoseAutoDetect);
+  const glucosePickerOpenRef = useRef<boolean>(false);
+  const glucoseAutoStartBusyRef = useRef<boolean>(false);
+  useEffect(() => {
+    glucoseAutoDetectRef.current = glucoseAutoDetect;
+  }, [glucoseAutoDetect]);
+
   useEffect(() => saveProfile(profile), [profile]);
   useEffect(() => saveExercises(exercises), [exercises]);
   useEffect(() => saveBookmarks(bookmarks), [bookmarks]);
@@ -166,6 +223,7 @@ export default function App() {
   useEffect(() => saveCardio(cardio), [cardio]);
   useEffect(() => savePedometer(pedometer), [pedometer]);
   useEffect(() => saveWeights(weights), [weights]);
+  useEffect(() => saveGlucose(glucose), [glucose]);
   useEffect(() => savePhotos(photos), [photos]);
   useEffect(() => saveTemplates(templates), [templates]);
   useEffect(() => {
@@ -417,6 +475,336 @@ export default function App() {
     notify(`${ids.length} pesée${ids.length > 1 ? 's' : ''} supprimée${ids.length > 1 ? 's' : ''}.`);
   };
 
+  const handleAddGlucose = (entry: GlucoseEntry) => {
+    setGlucose((prev) => {
+      if (
+        entry.source === 'bluetooth-glucose' &&
+        entry.sequenceNumber !== undefined &&
+        entry.deviceName
+      ) {
+        const exists = prev.some(
+          (g) =>
+            g.source === 'bluetooth-glucose' &&
+            g.deviceName === entry.deviceName &&
+            g.sequenceNumber === entry.sequenceNumber &&
+            g.date.slice(0, 16) === entry.date.slice(0, 16)
+        );
+        if (exists) return prev;
+      }
+      return [entry, ...prev];
+    });
+  };
+
+  const handleBulkAddGlucose = (entries: GlucoseEntry[]) => {
+    setGlucose((prev) => {
+      const existingKeys = new Set(
+        prev.map((g) => `${g.date.slice(0, 16)}_${g.valueMgDl}`)
+      );
+      const unique = entries.filter(
+        (e) => !existingKeys.has(`${e.date.slice(0, 16)}_${e.valueMgDl}`)
+      );
+      return [...unique, ...prev];
+    });
+  };
+
+  const handleUpdateGlucoseContext = (
+    sequenceNumber: number,
+    deviceName: string,
+    mealContext: GlucoseMealContext
+  ) => {
+    setGlucose((prev) =>
+      prev.map((g) =>
+        g.source === 'bluetooth-glucose' &&
+        g.deviceName === deviceName &&
+        g.sequenceNumber === sequenceNumber
+          ? { ...g, mealContext }
+          : g
+      )
+    );
+  };
+
+  const handleDeleteGlucose = (id: string) => {
+    setGlucose((prev) => prev.filter((g) => g.id !== id));
+  };
+
+  const handleDeleteGlucoseBulk = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setGlucose((prev) => prev.filter((g) => !idSet.has(g.id)));
+    notify(`${ids.length} mesure${ids.length > 1 ? 's' : ''} de glycémie supprimée${ids.length > 1 ? 's' : ''}.`);
+  };
+
+  // Global Bluetooth glucose handlers & automatic background detection
+  const profileGlucoseUnitRef = useRef(profile.glucoseUnit || 'mmol/L');
+  useEffect(() => {
+    profileGlucoseUnitRef.current = profile.glucoseUnit || 'mmol/L';
+  }, [profile.glucoseUnit]);
+
+  const handleIncomingGlucoseReading = useCallback((reading: GlucoseReading) => {
+    glucoseDeviceNameRef.current = reading.deviceName;
+    setPairedGlucoseName(reading.deviceName);
+    setGlucoseLiveReading(reading);
+    setGlucose((prev) => {
+      const exists = prev.some(
+        (g) =>
+          g.source === 'bluetooth-glucose' &&
+          g.deviceName === reading.deviceName &&
+          g.sequenceNumber === reading.sequenceNumber &&
+          g.date.slice(0, 16) === reading.date.slice(0, 16)
+      );
+      if (exists) return prev;
+      notify(
+        `Glycémie détectée : ${formatGlucose(reading.valueMgDl, profileGlucoseUnitRef.current)} (${reading.deviceName})`
+      );
+      return [
+        {
+          id: generateId('glu'),
+          date: reading.date,
+          valueMgDl: reading.valueMgDl,
+          mealContext: reading.mealContext,
+          sampleLocation: reading.sampleLocation,
+          source: 'bluetooth-glucose',
+          deviceName: reading.deviceName,
+          sequenceNumber: reading.sequenceNumber,
+        },
+        ...prev,
+      ];
+    });
+  }, []);
+
+  const handleIncomingGlucoseContext = useCallback(
+    (seq: number, mealContext: GlucoseMealContext) => {
+      handleUpdateGlucoseContext(seq, glucoseDeviceNameRef.current, mealContext);
+    },
+    []
+  );
+
+  const handleIncomingGlucoseStatus = useCallback((status: BluetoothStatus) => {
+    if (status.deviceName) {
+      glucoseDeviceNameRef.current = status.deviceName;
+      setPairedGlucoseName(getLastGlucoseMeterName() || status.deviceName);
+    }
+    setGlucoseBtStatus(status);
+  }, []);
+
+  const handleGlucoseSyncComplete = useCallback((summary: GlucoseSyncSummary) => {
+    notify(summary.message);
+  }, []);
+
+  const launchGlucoseAutoDetect = useCallback(async () => {
+    if (!glucoseAutoDetectRef.current || glucosePickerOpenRef.current || glucoseAutoStartBusyRef.current) {
+      return;
+    }
+    if (glucoseHandleRef.current) return;
+    glucoseAutoStartBusyRef.current = true;
+    try {
+      const handle = await startGlucoseAutoDetect(
+        handleIncomingGlucoseReading,
+        handleIncomingGlucoseContext,
+        handleIncomingGlucoseStatus,
+        handleGlucoseSyncComplete
+      );
+      if (!glucoseAutoDetectRef.current || glucosePickerOpenRef.current) {
+        handle?.disconnect();
+        return;
+      }
+      if (handle && !glucoseHandleRef.current) {
+        glucoseHandleRef.current = handle;
+      } else if (handle) {
+        handle.disconnect();
+      }
+    } finally {
+      glucoseAutoStartBusyRef.current = false;
+    }
+  }, [
+    handleIncomingGlucoseReading,
+    handleIncomingGlucoseContext,
+    handleIncomingGlucoseStatus,
+    handleGlucoseSyncComplete,
+  ]);
+
+  // Automatically watch & connect when a linked glucose meter turns ON
+  useEffect(() => {
+    if (!glucoseAutoDetect) {
+      glucoseHandleRef.current?.disconnect();
+      glucoseHandleRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    glucoseAutoStartBusyRef.current = true;
+    void startGlucoseAutoDetect(
+      handleIncomingGlucoseReading,
+      handleIncomingGlucoseContext,
+      handleIncomingGlucoseStatus,
+      handleGlucoseSyncComplete
+    )
+      .then((handle) => {
+        if (cancelled || !glucoseAutoDetectRef.current || glucosePickerOpenRef.current) {
+          handle?.disconnect();
+          return;
+        }
+        if (handle) {
+          glucoseHandleRef.current = handle;
+        }
+      })
+      .finally(() => {
+        glucoseAutoStartBusyRef.current = false;
+      });
+
+    const handleForeground = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!glucoseHandleRef.current && glucoseAutoDetectRef.current && !glucosePickerOpenRef.current) {
+        void launchGlucoseAutoDetect();
+      }
+    };
+    document.addEventListener('visibilitychange', handleForeground);
+    window.addEventListener('focus', handleForeground);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleForeground);
+      window.removeEventListener('focus', handleForeground);
+      glucoseHandleRef.current?.disconnect();
+      glucoseHandleRef.current = null;
+    };
+  }, [
+    glucoseAutoDetect,
+    launchGlucoseAutoDetect,
+    handleIncomingGlucoseReading,
+    handleIncomingGlucoseContext,
+    handleIncomingGlucoseStatus,
+    handleGlucoseSyncComplete,
+  ]);
+
+  const handlePauseGlucoseAutoDetect = useCallback(() => {
+    glucosePickerOpenRef.current = true;
+    glucoseHandleRef.current?.disconnect();
+    glucoseHandleRef.current = null;
+  }, []);
+
+  const handleResumeGlucoseAutoDetect = useCallback(() => {
+    glucosePickerOpenRef.current = false;
+    if (glucoseAutoDetectRef.current && !glucoseHandleRef.current) {
+      void launchGlucoseAutoDetect();
+    }
+  }, [launchGlucoseAutoDetect]);
+
+  const handleConnectGlucoseWeb = async () => {
+    glucoseHandleRef.current?.disconnect();
+    glucoseHandleRef.current = null;
+    const handle = await connectBluetoothGlucoseMeter(
+      handleIncomingGlucoseReading,
+      handleIncomingGlucoseContext,
+      handleIncomingGlucoseStatus,
+      handleGlucoseSyncComplete
+    );
+    glucoseHandleRef.current = handle;
+    if (handle) {
+      setPairedGlucoseName(handle.deviceName);
+    }
+  };
+
+  const handleConnectGlucoseNative = async (device: DiscoveredBleDevice) => {
+    glucosePickerOpenRef.current = false;
+    glucoseHandleRef.current?.disconnect();
+    glucoseHandleRef.current = null;
+    const handle = await connectNativeBluetoothGlucoseMeter(
+      device,
+      handleIncomingGlucoseReading,
+      handleIncomingGlucoseContext,
+      handleIncomingGlucoseStatus,
+      {
+        autoReconnect: false,
+        onSyncComplete: handleGlucoseSyncComplete,
+        onDisconnected: () => {
+          glucoseHandleRef.current = null;
+          if (glucoseAutoDetectRef.current && !glucosePickerOpenRef.current) {
+            window.setTimeout(() => {
+              void launchGlucoseAutoDetect();
+            }, 1_500);
+          } else {
+            setGlucoseBtStatus({
+              supported: true,
+              state: 'idle',
+              deviceName: device.name,
+              message: `${device.name} s’est déconnecté (mise en veille).`,
+            });
+          }
+        },
+      }
+    );
+    glucoseHandleRef.current = handle;
+    if (handle) {
+      setPairedGlucoseName(handle.deviceName);
+    }
+  };
+
+  const handleDisconnectGlucose = () => {
+    glucoseHandleRef.current?.disconnect();
+    glucoseHandleRef.current = null;
+    setGlucoseBtStatus({
+      supported: isBluetoothSupported(),
+      state: 'idle',
+      deviceName: pairedGlucoseName || undefined,
+      message: 'Lecteur de glycémie déconnecté.',
+    });
+  };
+
+  const handleReadAllGlucose = () => {
+    if (!glucoseHandleRef.current) {
+      const msg = 'Lecteur non connecté. Appuyez sur « Connecter (BLE) » pour relancer la connexion.';
+      setGlucoseBtStatus({
+        supported: isBluetoothSupported(),
+        state: 'idle',
+        deviceName: pairedGlucoseName || undefined,
+        message: msg,
+      });
+      notify(msg);
+      return;
+    }
+    void glucoseHandleRef.current.requestAllRecords();
+  };
+
+  const handleReadLatestGlucose = () => {
+    if (!glucoseHandleRef.current) {
+      const msg = 'Lecteur non connecté. Appuyez sur « Connecter (BLE) » pour relancer la connexion.';
+      setGlucoseBtStatus({
+        supported: isBluetoothSupported(),
+        state: 'idle',
+        deviceName: pairedGlucoseName || undefined,
+        message: msg,
+      });
+      notify(msg);
+      return;
+    }
+    void glucoseHandleRef.current.requestLatestRecord();
+  };
+
+  const handleForgetGlucose = () => {
+    glucoseHandleRef.current?.disconnect();
+    glucoseHandleRef.current = null;
+    clearLastGlucoseMeter();
+    setPairedGlucoseName(null);
+    setGlucoseLiveReading(null);
+    setGlucoseBtStatus({
+      supported: isBluetoothSupported(),
+      state: 'idle',
+      message: 'Appareil dissocié. Vous pouvez appairer un nouveau lecteur.',
+    });
+    notify('Lecteur de glycémie oublié.');
+  };
+
+  const handleToggleGlucoseAutoDetect = (next: boolean) => {
+    setGlucoseAutoDetectEnabled(next);
+    setGlucoseAutoDetect(next);
+    notify(
+      next
+        ? 'Détection automatique glycémie activée.'
+        : 'Détection automatique glycémie désactivée.'
+    );
+  };
+
   const handleAddPhoto = (photo: ProgressPhoto) => {
     setPhotos((prev) => [photo, ...prev]);
     notify('Photo ajoutée à votre album.');
@@ -536,6 +924,7 @@ export default function App() {
         cardio,
         pedometer,
         weights,
+        glucose,
         photos,
         exercises,
         templates,
@@ -549,7 +938,7 @@ export default function App() {
     } finally {
       setDriveBusy(false);
     }
-  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, photos, exercises, templates, driveRemoteFile, handleDriveError]);
+  }, [googleToken, profile, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, exercises, templates, driveRemoteFile, handleDriveError]);
 
   const handleRestoreFromDrive = async (): Promise<DriveSyncPayload | null> => {
     if (!googleToken || !driveRemoteFile) return null;
@@ -566,6 +955,9 @@ export default function App() {
         setPedometer(payload.pedometer);
       }
       setWeights(Array.isArray(payload.weights) ? payload.weights : []);
+      if (Array.isArray(payload.glucose)) {
+        setGlucose(payload.glucose);
+      }
       setPhotos(Array.isArray(payload.photos) ? payload.photos : []);
       if (Array.isArray(payload.templates)) {
         setTemplates(payload.templates);
@@ -619,7 +1011,7 @@ export default function App() {
     }, 2500);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, bookmarks, workouts, cardio, pedometer, weights, photos, templates, drivePrefs.autoSync]);
+  }, [profile, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, templates, drivePrefs.autoSync]);
 
   const hasOngoingSession = Boolean(workoutStartedAt);
 
@@ -705,13 +1097,24 @@ export default function App() {
               profile={profile}
               exercises={exercises}
               workouts={workouts}
+              templates={templates}
               cardio={cardio}
               pedometer={pedometer}
               weights={weights}
+              glucose={glucose}
               photos={photos}
               onNavigate={setActiveTab}
               onStartWorkout={handleStartWorkout}
+              onStartFromTemplate={handleStartFromTemplate}
+              onManageLists={() => {
+                setExerciseSubTab('lists');
+                setActiveTab('exercises');
+              }}
               onDeleteWorkoutSets={handleDeleteWorkoutSets}
+              glucoseBtStatus={glucoseBtStatus}
+              pairedGlucoseName={pairedGlucoseName}
+              glucoseAutoDetect={glucoseAutoDetect}
+              onReadGlucoseAll={handleReadAllGlucose}
             />
           )}
 
@@ -767,12 +1170,32 @@ export default function App() {
             {activeTab === 'scale' && (
               <ScaleView
                 weights={weights}
+                glucose={glucose}
                 profile={profile}
                 onAddWeight={handleAddWeight}
                 onBulkAddWeights={handleBulkAddWeights}
                 onDeleteWeight={handleDeleteWeight}
                 onDeleteWeights={handleDeleteWeights}
+                onAddGlucose={handleAddGlucose}
+                onBulkAddGlucose={handleBulkAddGlucose}
+                onDeleteGlucose={handleDeleteGlucose}
+                onDeleteGlucoseBulk={handleDeleteGlucoseBulk}
                 onUpdateProfile={setProfile}
+                glucoseBtProps={{
+                  btStatus: glucoseBtStatus,
+                  liveReading: glucoseLiveReading,
+                  pairedDeviceName: pairedGlucoseName,
+                  autoDetectEnabled: glucoseAutoDetect,
+                  onToggleAutoDetect: handleToggleGlucoseAutoDetect,
+                  onConnectWeb: () => void handleConnectGlucoseWeb(),
+                  onConnectNative: (device) => void handleConnectGlucoseNative(device),
+                  onDisconnect: handleDisconnectGlucose,
+                  onRequestAllRecords: handleReadAllGlucose,
+                  onRequestLatestRecord: handleReadLatestGlucose,
+                  onForgetDevice: handleForgetGlucose,
+                  onPauseAutoDetect: handlePauseGlucoseAutoDetect,
+                  onResumeAutoDetect: handleResumeGlucoseAutoDetect,
+                }}
               />
             )}
 
@@ -858,7 +1281,14 @@ export default function App() {
                 active ? 'text-[#DC3B2A]' : 'text-[#6B7280]'
               }`}
             >
-              <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.8} />
+              {item.iconSrc ? (
+                <span
+                  aria-hidden="true"
+                  className="w-[22px] h-[22px] inline-block bg-current sante-icon-mask"
+                />
+              ) : (
+                <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.8} />
+              )}
               {!isSettings && (
                 <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
                   {item.shortLabel || item.label}
