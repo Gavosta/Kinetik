@@ -102,7 +102,7 @@ function formatNativeGoogleError(err: unknown): Error {
     lower.includes('[16]')
   ) {
     return new Error(
-      `Connexion Google refusée ([16]). L’empreinte SHA-1 de cet APK n’est pas enregistrée pour com.kinetik.app (projet ${firebaseConfig.projectId}), ou la session du compte Google doit être réinitialisée sur le téléphone.`
+      `Connexion Google refusée ([16]). Vérifiez que l’empreinte SHA-1 exacte de cet APK (indiquée dans les notes de release GitHub) est bien enregistrée dans le projet ${firebaseConfig.projectId} pour com.kinetik.app (et non dans un autre projet), et que votre compte Gmail est bien autorisé.${raw ? ` (${raw})` : ''}`
     );
   }
   if (lower.includes('modifiedmainactivity')) {
@@ -140,10 +140,19 @@ export function initGoogleAuth(
 async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; accessToken: string }> {
   await ensureNativeGoogleAuthReady();
 
-  const loginOptions = {
+  const standardOptions = {
     scopes: SCOPES,
     style: 'standard' as const,
     filterByAuthorizedAccounts: false,
+    forceRefreshToken: true,
+  };
+
+  const bottomFallbackOptions = {
+    scopes: SCOPES,
+    style: 'bottom' as const,
+    filterByAuthorizedAccounts: false,
+    autoSelectEnabled: false,
+    forcePrompt: true,
     forceRefreshToken: true,
   };
 
@@ -151,12 +160,12 @@ async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; acces
   try {
     loginResult = await SocialLogin.login({
       provider: 'google',
-      options: loginOptions,
+      options: standardOptions,
     });
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err ?? '');
     const lower = raw.toLowerCase();
-    // Retry once after clearing stale Android Credential Manager state on [16] Account reauth failed
+    // Retry with Credential Manager bottom-sheet flow (GetGoogleIdOption) after clearing stale state on [16]
     if (lower.includes('account reauth failed') || lower.includes('[16]')) {
       try {
         await SocialLogin.logout({ provider: 'google' });
@@ -166,7 +175,7 @@ async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; acces
       try {
         loginResult = await SocialLogin.login({
           provider: 'google',
-          options: loginOptions,
+          options: bottomFallbackOptions,
         });
       } catch (retryErr) {
         throw formatNativeGoogleError(retryErr);
