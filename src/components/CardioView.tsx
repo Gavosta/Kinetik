@@ -542,7 +542,20 @@ export function CardioView({
       {cardioTab === 'cardio' ? (
         <>
           {/* Bluetooth Fitness Machine Multi-Device Live Sync Panel */}
-          <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
+          <div
+            className={
+              isBtConnected ||
+              isBtReconnecting ||
+              Boolean(btStatus.lastSyncAt) ||
+              btStatus.state === 'error' ||
+              btStatus.blockedByPolicy ||
+              savedDevices.length > 0 ||
+              activeDevices.length > 0 ||
+              Boolean(liveMachine)
+                ? 'bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4'
+                : ''
+            }
+          >
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy) && (
             <div className="min-w-0">
