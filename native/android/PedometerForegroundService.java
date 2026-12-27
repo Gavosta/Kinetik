@@ -818,17 +818,6 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             return;
         }
 
-        // Reject small bursts triggered while plugged in by cable/USB/AC/wireless/dock (pickup / desk handling)
-        if (!walkingBoutConfirmed && isDevicePluggedIn() && deltaLong < MIN_CHARGING_BURST_STEPS) {
-            recordRejected((int) deltaLong);
-            prefs.edit().putLong(KEY_BASELINE_RAW, raw - prefs.getInt(KEY_DAILY_STEPS, 0)).apply();
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            notifyListener();
-            return;
-        }
-
         int delta = (int) deltaLong;
 
         // Case A: Real-time or short screen-off window (<= 20s) -> strict cadence & anti-vibration check
@@ -880,10 +869,13 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                 }
             }
         } else {
-            // Case B: Long Doze / screen-off wake-up (> 20s)
+            // Case B: Long Doze / idle wake-up (> 20s without step events, screen on or off)
+            // Require a higher wake batch when plugged in (wall cable/dock/battery pack) to reject pickup bursts,
+            // while real-time sustained walks (e.g. moving with a battery pack) still confirm immediately via Case A.
+            int minWakeBatch = isDevicePluggedIn() ? MIN_CHARGING_BURST_STEPS : MIN_WAKE_BATCH_STEPS;
             long maxPlausible = Math.round(gapSec * 3.0);
-            if (delta < MIN_WAKE_BATCH_STEPS) {
-                // Small wake-up drift (1-14 ticks over > 20s, e.g. charging/unplugging/pickup) -> NOT walking
+            if (delta < minWakeBatch) {
+                // Small wake-up drift (e.g. charging/unplugging/picking up phone from table) -> NOT walking
                 recordRejected(delta);
                 pendingStepsBuffer = 0;
                 pendingStartMs = 0L;
@@ -917,16 +909,6 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             pendingStartMs = 0L;
             pendingLastMs = 0L;
             walkingBoutConfirmed = false;
-            notifyListener();
-            return;
-        }
-
-        if (!walkingBoutConfirmed && isDevicePluggedIn()) {
-            recordRejected(1);
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            detectorIntervalCount = 0;
             notifyListener();
             return;
         }
