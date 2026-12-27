@@ -745,7 +745,7 @@ export function ScaleView({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0 max-w-full">
             {btStatus.blockedByPolicy ? (
               <a
                 href={typeof window !== 'undefined' ? window.location.href : '/'}

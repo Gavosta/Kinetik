@@ -440,7 +440,7 @@ export function GlucoseSection({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto min-w-0 max-w-full">
             {/* Unit switch */}
             <div className="flex items-center gap-0.5 p-1 bg-[#F3F4F6] rounded-xl">
               {(['mmol/L', 'mg/dL'] as GlucoseUnit[]).map((u) => (

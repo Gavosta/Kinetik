@@ -591,7 +591,7 @@ export function CardioView({
             </div>
           )}
 
-          <div className="shrink-0 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             {isBtConnected && displayDurationSec >= 30 && (
               <button
                 type="button"
