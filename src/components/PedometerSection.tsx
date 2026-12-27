@@ -422,7 +422,7 @@ export function PedometerSection({
               </div>
               {live.status === 'listening' && !live.gaitConfirmed && live.pendingSteps > 0 && (
                 <p className="text-[11px] text-[#1D4ED8] mt-1 tabular-nums">
-                  Vérification de la marche ({live.pendingSteps}/{live.mode === 'android-native' ? 6 : 8} foulées régulières)…
+                  Vérification de la marche ({live.pendingSteps}/{live.mode === 'android-native' ? 10 : 8} foulées régulières)…
                 </p>
               )}
               {live.rejectedCount > 0 && (

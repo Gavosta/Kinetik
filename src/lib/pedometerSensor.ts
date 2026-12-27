@@ -253,9 +253,14 @@ function computeCadence(): number {
   const now = Date.now();
   recentStepTimestamps = recentStepTimestamps.filter((t) => now - t <= 20000);
   if (recentStepTimestamps.length < 2) return 0;
-  const spanSec = (now - recentStepTimestamps[0]) / 1000;
+  const latest = recentStepTimestamps[recentStepTimestamps.length - 1];
+  // Clear cadence promptly once walking stops instead of decaying a fake low spm
+  if (now - latest > 6000) return 0;
+  if (nativeModeActive && !gaitConfirmed) return 0;
+  const spanSec = (latest - recentStepTimestamps[0]) / 1000;
   if (spanSec < 1.8) return 0;
-  return Math.round(((recentStepTimestamps.length - 1) / spanSec) * 60);
+  const spm = Math.round(((recentStepTimestamps.length - 1) / spanSec) * 60);
+  return spm > 200 ? 0 : spm;
 }
 
 function getSnapshot(): LivePedometerSnapshot {
@@ -674,13 +679,23 @@ function applyNativeState(st: NativePedometerState): void {
   nativeModeActive = true;
   nativeSensorType = st.sensorType;
 
-  // Track approximate cadence from native deltas
+  // Track approximate cadence only during live confirmed walking deltas (not Doze wake batches)
   const now = Date.now();
-  if (st.steps > nativeLastStepsForCadence && nativeLastStepsTs > 0) {
+  const intervalMs = now - nativeLastStepsTs;
+  if (
+    st.gaitConfirmed &&
+    st.steps > nativeLastStepsForCadence &&
+    nativeLastStepsTs > 0 &&
+    intervalMs >= 500 &&
+    intervalMs <= 12000
+  ) {
     const delta = Math.min(20, st.steps - nativeLastStepsForCadence);
     for (let i = 0; i < delta; i++) {
-      recentStepTimestamps.push(now);
+      const ratio = (i + 1) / delta;
+      recentStepTimestamps.push(Math.round(nativeLastStepsTs + intervalMs * ratio));
     }
+  } else if (!st.gaitConfirmed) {
+    recentStepTimestamps = [];
   }
   nativeLastStepsForCadence = st.steps;
   nativeLastStepsTs = now;
