@@ -15,6 +15,7 @@ import {
   BluetoothOff,
   Check,
   CheckSquare,
+  Download,
   Droplet,
   ExternalLink,
   FileSpreadsheet,
@@ -37,6 +38,7 @@ import {
 } from '../lib/bluetoothGlucose';
 import type { DiscoveredBleDevice } from '../lib/nativeBluetooth';
 import { NativeBlePickerModal } from './NativeBlePickerModal';
+import { exportGlucoseEntriesDetailedCsv } from '../lib/exportHealthCsv';
 import { generateId } from '../lib/utils';
 
 interface GlucoseSectionProps {
@@ -132,6 +134,24 @@ export function GlucoseSection({
   const showNotice = (msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 3200);
+  };
+
+  const handleExportCsv = async () => {
+    if (entries.length === 0) {
+      showNotice('Aucune mesure de glycémie à exporter.');
+      return;
+    }
+    try {
+      const result = await exportGlucoseEntriesDetailedCsv(entries, unit);
+      if (result.method === 'cancelled') return;
+      showNotice(
+        result.method === 'shared'
+          ? `${result.count} mesure${result.count > 1 ? 's' : ''} détaillée${result.count > 1 ? 's' : ''} prête${result.count > 1 ? 's' : ''} à être partagée${result.count > 1 ? 's' : ''}.`
+          : `Export détaillé téléchargé (${result.count} mesure${result.count > 1 ? 's' : ''}).`
+      );
+    } catch {
+      showNotice('Impossible d’exporter les données de glycémie.');
+    }
   };
 
   const sortedAsc = useMemo(
@@ -497,6 +517,16 @@ export function GlucoseSection({
             >
               <FileSpreadsheet className="w-4 h-4" />
               Importer CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportCsv()}
+              disabled={entries.length === 0}
+              title="Exporter toutes les mesures de glycémie détaillées en CSV"
+              className="h-11 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Exporter détaillé
             </button>
             <input
               ref={csvRef}

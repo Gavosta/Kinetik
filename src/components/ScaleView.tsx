@@ -13,6 +13,7 @@ import {
   Bluetooth,
   Check,
   CheckSquare,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   Plus,
@@ -43,6 +44,7 @@ import {
   isNativeBluetoothPlatform,
 } from '../lib/nativeBluetooth';
 import { NativeBlePickerModal } from './NativeBlePickerModal';
+import { exportWeightEntriesDetailedCsv } from '../lib/exportHealthCsv';
 import {
   bmiLabel,
   calcBmi,
@@ -472,6 +474,27 @@ export function ScaleView({
     }
   };
 
+  const handleExportCsv = async () => {
+    if (weights.length === 0) {
+      setImportNotice('Aucune pesée à exporter.');
+      window.setTimeout(() => setImportNotice(null), 3000);
+      return;
+    }
+    try {
+      const result = await exportWeightEntriesDetailedCsv(weights, profile);
+      if (result.method === 'cancelled') return;
+      setImportNotice(
+        result.method === 'shared'
+          ? `${result.count} pesée${result.count > 1 ? 's' : ''} détaillée${result.count > 1 ? 's' : ''} prête${result.count > 1 ? 's' : ''} à être partagée${result.count > 1 ? 's' : ''}.`
+          : `Export détaillé téléchargé (${result.count} pesée${result.count > 1 ? 's' : ''}).`
+      );
+      window.setTimeout(() => setImportNotice(null), 3500);
+    } catch {
+      setImportNotice('Impossible d’exporter les données de balance.');
+      window.setTimeout(() => setImportNotice(null), 3500);
+    }
+  };
+
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const wVal = parseFloat(weightInput.replace(',', '.'));
@@ -760,6 +783,16 @@ export function ScaleView({
             >
               <FileSpreadsheet className="w-4 h-4" />
               Importer CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportCsv()}
+              disabled={weights.length === 0}
+              title="Exporter toutes les pesées et données de composition corporelle en CSV"
+              className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Exporter détaillé
             </button>
             <input
               ref={csvRef}
