@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Bluetooth, Loader2, RefreshCw, Signal, X } from 'lucide-react';
 import type { ScanResult } from '@capacitor-community/bluetooth-le';
 import {
@@ -120,9 +121,9 @@ export function NativeBlePickerModal({
 
   const hiddenCount = devices.length - devices.filter((d) => d.matched).length;
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
       onClick={onClose}
@@ -246,6 +247,7 @@ export function NativeBlePickerModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

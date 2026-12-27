@@ -11,7 +11,6 @@ import {
 } from 'recharts';
 import {
   Bluetooth,
-  BluetoothOff,
   Check,
   CheckSquare,
   ExternalLink,
@@ -691,30 +690,21 @@ export function ScaleView({
       {/* Bluetooth Connection Panel */}
       <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                isConnected ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#F1F4FB] text-[#111827]'
-              }`}
-            >
-              {isConnected ? <Bluetooth className="w-5 h-5" /> : <BluetoothOff className="w-5 h-5" />}
+          {(isConnected || btStatus.message || btStatus.blockedByPolicy) && (
+            <div className="min-w-0">
+              {isConnected && (
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Connectée : {btStatus.deviceName}
+                </h2>
+              )}
+              {(btStatus.message || btStatus.blockedByPolicy) && (
+                <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+                  {btStatus.message ||
+                    'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
+                </p>
+              )}
             </div>
-            {(isConnected || btStatus.message || btStatus.blockedByPolicy) && (
-              <div className="min-w-0">
-                {isConnected && (
-                  <h2 className="text-base font-semibold text-[#111827]">
-                    Connectée : {btStatus.deviceName}
-                  </h2>
-                )}
-                {(btStatus.message || btStatus.blockedByPolicy) && (
-                  <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
-                    {btStatus.message ||
-                      'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {btStatus.blockedByPolicy ? (

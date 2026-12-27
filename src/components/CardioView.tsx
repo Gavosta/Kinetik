@@ -10,7 +10,6 @@ import {
 } from 'recharts';
 import {
   Bluetooth,
-  BluetoothOff,
   Calendar,
   Clock,
   ExternalLink,
@@ -545,58 +544,39 @@ export function CardioView({
           {/* Bluetooth Fitness Machine Multi-Device Live Sync Panel */}
           <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                isBtReconnecting
-                  ? 'bg-[#FEF3C7] text-[#D97706]'
-                  : isBtConnected
-                  ? 'bg-[#DCFCE7] text-[#15803D]'
-                  : 'bg-[#F1F4FB] text-[#111827]'
-              }`}
-            >
-              {isBtReconnecting ? (
-                <RefreshCw className="w-5 h-5 animate-spin" />
-              ) : isBtConnected ? (
-                <Bluetooth className="w-5 h-5" />
-              ) : (
-                <BluetoothOff className="w-5 h-5" />
+          {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy) && (
+            <div className="min-w-0">
+              {(isBtConnected || isBtReconnecting) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold text-[#111827]">
+                    {activeDevices.length > 1
+                      ? `${activeDevices.length} appareils connectés`
+                      : `${activeDevices[0]?.name || btStatus.deviceName || 'Cardio'}${
+                          activeDevices[0]?.machineLabel ? ` (${activeDevices[0].machineLabel})` : ''
+                        }`}
+                  </h2>
+                  {isBtLive && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse" />
+                      En direct
+                      {btStatus.lastSyncAt ? ` · ${formatClockTime(btStatus.lastSyncAt)}` : ''}
+                    </span>
+                  )}
+                  {isBtReconnecting && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                      Reconnexion auto…
+                    </span>
+                  )}
+                </div>
+              )}
+              {(btStatus.state === 'error' || btStatus.blockedByPolicy) && (
+                <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+                  {btStatus.message ||
+                    'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
+                </p>
               )}
             </div>
-            {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy) && (
-              <div className="min-w-0">
-                {(isBtConnected || isBtReconnecting) && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-semibold text-[#111827]">
-                      {activeDevices.length > 1
-                        ? `${activeDevices.length} appareils connectés`
-                        : `${activeDevices[0]?.name || btStatus.deviceName || 'Cardio'}${
-                            activeDevices[0]?.machineLabel ? ` (${activeDevices[0].machineLabel})` : ''
-                          }`}
-                    </h2>
-                    {isBtLive && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse" />
-                        En direct
-                        {btStatus.lastSyncAt ? ` · ${formatClockTime(btStatus.lastSyncAt)}` : ''}
-                      </span>
-                    )}
-                    {isBtReconnecting && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
-                        Reconnexion auto…
-                      </span>
-                    )}
-                  </div>
-                )}
-                {(btStatus.state === 'error' || btStatus.blockedByPolicy) && (
-                  <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
-                    {btStatus.message ||
-                      'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+          )}
 
           <div className="shrink-0 flex flex-wrap items-center gap-2">
             {isBtConnected && displayDurationSec >= 30 && (
