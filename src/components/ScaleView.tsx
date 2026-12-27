@@ -48,10 +48,14 @@ import { exportWeightEntriesDetailedCsv } from '../lib/exportHealthCsv';
 import {
   bmiLabel,
   calcBmi,
+  cmToUnit,
   formatDateShort,
+  formatLengthFromCm,
   formatWeight,
   generateId,
   kgToUnit,
+  lengthUnitLabel,
+  unitToCm,
   unitToKg,
 } from '../lib/utils';
 
@@ -169,8 +173,9 @@ export function ScaleView({
   const [manualError, setManualError] = useState<string | null>(null);
 
   // Profile editor toggle
+  const lengthUnit = profile.lengthUnit ?? 'cm';
   const [editingProfile, setEditingProfile] = useState(false);
-  const [heightInput, setHeightInput] = useState(String(profile.heightCm));
+  const [heightInput, setHeightInput] = useState(String(cmToUnit(profile.heightCm, lengthUnit)));
   const [targetInput, setTargetInput] = useState(String(kgToUnit(profile.targetWeightKg, profile.unit)));
 
   // Multi-selection delete mode for weigh-ins
@@ -530,11 +535,12 @@ export function ScaleView({
   };
 
   const handleSaveProfile = () => {
-    const h = parseFloat(heightInput);
+    const hRaw = parseFloat(heightInput.replace(',', '.'));
+    const hCm = Number.isFinite(hRaw) ? unitToCm(hRaw, lengthUnit) : NaN;
     const t = parseFloat(targetInput.replace(',', '.'));
     onUpdateProfile({
       ...profile,
-      heightCm: Number.isFinite(h) && h > 100 && h < 250 ? Math.round(h) : profile.heightCm,
+      heightCm: Number.isFinite(hCm) && hCm > 100 && hCm < 250 ? Math.round(hCm) : profile.heightCm,
       targetWeightKg: Number.isFinite(t) && t > 25 ? unitToKg(t, profile.unit) : profile.targetWeightKg,
     });
     setEditingProfile(false);
@@ -621,7 +627,11 @@ export function ScaleView({
           {healthTab === 'scale' && (
             <button
               type="button"
-              onClick={() => setEditingProfile((v) => !v)}
+              onClick={() => {
+                setHeightInput(String(cmToUnit(profile.heightCm, lengthUnit)));
+                setTargetInput(String(kgToUnit(profile.targetWeightKg, profile.unit)));
+                setEditingProfile((v) => !v);
+              }}
               className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] cursor-pointer whitespace-nowrap"
             >
               Objectif & taille
@@ -649,9 +659,12 @@ export function ScaleView({
       {editingProfile && (
         <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4 flex flex-wrap items-end gap-4">
           <div>
-            <label className="block text-xs font-medium text-[#374151] mb-1">Taille (cm)</label>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Taille ({lengthUnitLabel(lengthUnit)})
+            </label>
             <input
-              type="number"
+              type="text"
+              inputMode="decimal"
               value={heightInput}
               onChange={(e) => setHeightInput(e.target.value)}
               className="w-28 h-10 px-3 rounded-xl border border-[#E5E9F0] font-mono tabular-nums text-sm"
@@ -709,7 +722,7 @@ export function ScaleView({
           )}
         </div>
         <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4">
-          <span className="text-xs text-[#6B7280]">IMC ({profile.heightCm} cm)</span>
+          <span className="text-xs text-[#6B7280]">IMC ({formatLengthFromCm(profile.heightCm, lengthUnit)})</span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
             {bmi > 0 ? bmi.toLocaleString('fr-FR') : '—'}
           </p>

@@ -41,6 +41,8 @@ export const DEFAULT_PROFILE: UserProfile = {
   heightCm: 178,
   targetWeightKg: 76,
   unit: 'kg',
+  distanceUnit: 'm',
+  lengthUnit: 'cm',
   weeklyWorkoutGoal: 4,
   weeklyCardioMinGoal: 120,
 };

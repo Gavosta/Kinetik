@@ -1712,6 +1712,8 @@ export default function App() {
                 sessions={cardio}
                 pedometer={pedometer}
                 heightCm={profile.heightCm}
+                distanceUnit={profile.distanceUnit ?? 'm'}
+                lengthUnit={profile.lengthUnit ?? 'cm'}
                 latestWeightKg={
                   weights.length > 0
                     ? [...weights].sort((a, b) => b.date.localeCompare(a.date))[0]?.weightKg
@@ -1782,6 +1784,18 @@ export default function App() {
                 onChangeUnit={(unit) => {
                   setProfile((prev) => ({ ...prev, unit }));
                   notify(`Unité définie sur ${unit === 'kg' ? 'kilogrammes (kg)' : 'livres (lbs)'}.`);
+                }}
+                onChangeDistanceUnit={(distanceUnit) => {
+                  setProfile((prev) => ({ ...prev, distanceUnit }));
+                  notify(
+                    `Unité de distance définie sur ${distanceUnit === 'm' ? 'mètres (m)' : 'pieds (pi)'}.`
+                  );
+                }}
+                onChangeLengthUnit={(lengthUnit) => {
+                  setProfile((prev) => ({ ...prev, lengthUnit }));
+                  notify(
+                    `Unité de longueur définie sur ${lengthUnit === 'cm' ? 'centimètres (cm)' : 'pouces (po)'}.`
+                  );
                 }}
                 onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
                 cacheMeta={cacheMeta}

@@ -8,11 +8,12 @@ import {
   Download,
   Loader2,
   RefreshCw,
+  Ruler,
   Scale,
   Smartphone,
   Tag,
 } from 'lucide-react';
-import type { UserProfile } from '../types';
+import type { DistanceUnit, LengthUnit, UserProfile } from '../types';
 import type { CacheMeta } from '../lib/dataCache';
 import { formatDateShort } from '../lib/utils';
 import { GoogleDriveSyncPanel, type GoogleDriveSyncPanelProps } from './GoogleDriveSyncModal';
@@ -21,6 +22,8 @@ interface SettingsViewProps {
   profile: UserProfile;
   currentVersion: string;
   onChangeUnit: (unit: 'kg' | 'lbs') => void;
+  onChangeDistanceUnit: (unit: DistanceUnit) => void;
+  onChangeLengthUnit: (unit: LengthUnit) => void;
   onOpenReleaseNotes: () => void;
   driveProps: GoogleDriveSyncPanelProps;
   cacheMeta: CacheMeta | null;
@@ -70,6 +73,8 @@ export function SettingsView({
   profile,
   currentVersion,
   onChangeUnit,
+  onChangeDistanceUnit,
+  onChangeLengthUnit,
   onOpenReleaseNotes,
   driveProps,
   cacheMeta,
@@ -77,6 +82,8 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
   const isDriveConnected = Boolean(driveProps.user && driveProps.hasActiveToken);
+  const distanceUnit: DistanceUnit = profile.distanceUnit ?? 'm';
+  const lengthUnit: LengthUnit = profile.lengthUnit ?? 'cm';
 
   const handleCheckUpdates = async () => {
     setUpdateState({ status: 'checking' });
@@ -197,6 +204,90 @@ export function SettingsView({
                 key={value}
                 type="button"
                 onClick={() => onChangeUnit(value)}
+                className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#111827] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Units Card: m / pied */}
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+            <Ruler className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">Unité de distance</h2>
+            <p className="text-sm text-[#6B7280] mt-0.5">
+              Appliquée à la distance parcourue lors de la calibration de la foulée.
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Unité de distance"
+          className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
+        >
+          {([
+            ['m', 'Mètres (m)'],
+            ['ft', 'Pieds (pi)'],
+          ] as const).map(([value, label]) => {
+            const active = distanceUnit === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChangeDistanceUnit(value)}
+                className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#111827] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Units Card: cm / pouces */}
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+            <Ruler className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">Unité de longueur</h2>
+            <p className="text-sm text-[#6B7280] mt-0.5">
+              Appliquée à la foulée du podomètre et à la taille (balance / IMC).
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Unité de longueur"
+          className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
+        >
+          {([
+            ['cm', 'Centimètres (cm)'],
+            ['in', 'Pouces (po)'],
+          ] as const).map(([value, label]) => {
+            const active = lengthUnit === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChangeLengthUnit(value)}
                 className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#111827] text-white shadow-xs'

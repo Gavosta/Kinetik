@@ -16,8 +16,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CardioSession, PedometerEntry } from '../types';
-import { formatDuration, formatDurationWords, generateId } from '../lib/utils';
+import type { CardioSession, DistanceUnit, LengthUnit, PedometerEntry } from '../types';
+import {
+  cmToUnit,
+  distanceUnitLabel,
+  formatDuration,
+  formatDurationWords,
+  formatLengthFromCm,
+  generateId,
+  lengthUnitLabel,
+  unitToCm,
+  unitToMeters,
+} from '../lib/utils';
 import {
   getLivePedometerSnapshot,
   requestBatteryOptimizationExemption,
@@ -35,6 +45,8 @@ import {
 interface PedometerSectionProps {
   entries: PedometerEntry[];
   heightCm: number;
+  distanceUnit?: DistanceUnit;
+  lengthUnit?: LengthUnit;
   latestWeightKg?: number;
   onAdd: (entry: PedometerEntry) => void;
   onAddCardio?: (session: CardioSession) => void;
@@ -91,6 +103,8 @@ export function estimatePedometerMetrics(
 export function PedometerSection({
   entries,
   heightCm,
+  distanceUnit = 'm',
+  lengthUnit = 'cm',
   latestWeightKg,
   onAdd,
   onAddCardio,
@@ -131,7 +145,11 @@ export function PedometerSection({
 
   const defaultStrideM = heightCm > 0 ? (heightCm * 0.415) / 100 : 0.74;
   const activeStrideM = live.customStrideM ?? defaultStrideM;
-  const activeStrideCm = Math.round(activeStrideM * 100);
+  const activeStrideCm = activeStrideM * 100;
+  const distLabel = distanceUnitLabel(distanceUnit);
+  const lenLabel = lengthUnitLabel(lengthUnit);
+  const activeStrideDisplay = formatLengthFromCm(activeStrideCm, lengthUnit);
+  const defaultStrideDisplay = formatLengthFromCm(defaultStrideM * 100, lengthUnit);
 
   const todayYmd = getTodayDateInput();
   const todaySavedSteps = useMemo(
@@ -147,19 +165,27 @@ export function PedometerSection({
 
   const handleSaveCalibration = (e: React.FormEvent) => {
     e.preventDefault();
-    const dist = parseFloat(calibDistanceM.replace(',', '.'));
+    const distRaw = parseFloat(calibDistanceM.replace(',', '.'));
     const st = parseInt(calibSteps, 10);
-    const directCm = parseFloat(calibStrideCm.replace(',', '.'));
+    const directLenRaw = parseFloat(calibStrideCm.replace(',', '.'));
 
     let nextStrideM: number | null = null;
-    if (Number.isFinite(dist) && dist >= 10 && Number.isFinite(st) && st >= 10) {
-      nextStrideM = dist / st;
-    } else if (Number.isFinite(directCm) && directCm >= 40 && directCm <= 140) {
-      nextStrideM = directCm / 100;
+    const distMeters = Number.isFinite(distRaw) ? unitToMeters(distRaw, distanceUnit) : NaN;
+    if (Number.isFinite(distMeters) && distMeters >= 10 && Number.isFinite(st) && st >= 10) {
+      nextStrideM = distMeters / st;
+    } else if (Number.isFinite(directLenRaw) && directLenRaw > 0) {
+      const directCm = unitToCm(directLenRaw, lengthUnit);
+      if (directCm >= 40 && directCm <= 140) {
+        nextStrideM = directCm / 100;
+      }
     }
 
     if (nextStrideM === null || nextStrideM < 0.4 || nextStrideM > 1.4) {
-      setLiveNotice('Entrez une distance (min 10 m) et un nombre de pas, ou une foulée entre 40 et 140 cm.');
+      const minDistLabel = distanceUnit === 'ft' ? '33 pi' : '10 m';
+      const rangeLenLabel = lengthUnit === 'in' ? '15,7 et 55,1 po' : '40 et 140 cm';
+      setLiveNotice(
+        `Entrez une distance (min ${minDistLabel}) et un nombre de pas, ou une foulée entre ${rangeLenLabel}.`
+      );
       window.setTimeout(() => setLiveNotice(null), 3500);
       return;
     }
@@ -167,9 +193,9 @@ export function PedometerSection({
     setLivePedometerStrideM(nextStrideM);
     setCalibDistanceM('');
     setCalibSteps('');
-    setCalibStrideCm(String(Math.round(nextStrideM * 100)));
+    setCalibStrideCm(String(cmToUnit(nextStrideM * 100, lengthUnit)));
     setShowCalib(false);
-    setLiveNotice(`Foulée calibrée à ${Math.round(nextStrideM * 100)} cm/pas.`);
+    setLiveNotice(`Foulée calibrée à ${formatLengthFromCm(nextStrideM * 100, lengthUnit)}/pas.`);
     window.setTimeout(() => setLiveNotice(null), 3000);
   };
 
@@ -635,13 +661,13 @@ export function PedometerSection({
                 <button
                   type="button"
                   onClick={() => {
-                    setCalibStrideCm(String(activeStrideCm));
+                    setCalibStrideCm(String(cmToUnit(activeStrideCm, lengthUnit)));
                     setShowCalib((prev) => !prev);
                   }}
                   className="text-xs text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1 underline cursor-pointer"
                 >
                   <Ruler className="w-3.5 h-3.5" />
-                  Foulée : {activeStrideCm} cm{live.customStrideM ? ' (calibrée)' : ''}
+                  Foulée : {activeStrideDisplay}{live.customStrideM ? ' (calibrée)' : ''}
                 </button>
 
                 {editingGoal ? (
@@ -698,11 +724,13 @@ export function PedometerSection({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[11px] text-[#4B5563] mb-1">Distance parcourue (m)</label>
+                    <label className="block text-[11px] text-[#4B5563] mb-1">
+                      Distance parcourue ({distLabel})
+                    </label>
                     <input
                       type="text"
                       inputMode="decimal"
-                      placeholder="ex. 100"
+                      placeholder={distanceUnit === 'ft' ? 'ex. 328' : 'ex. 100'}
                       value={calibDistanceM}
                       onChange={(e) => setCalibDistanceM(e.target.value)}
                       className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
@@ -721,11 +749,13 @@ export function PedometerSection({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-[#4B5563] mb-1">Ou foulée directe (cm)</label>
+                    <label className="block text-[11px] text-[#4B5563] mb-1">
+                      Ou foulée directe ({lenLabel})
+                    </label>
                     <input
                       type="text"
                       inputMode="decimal"
-                      placeholder={String(activeStrideCm)}
+                      placeholder={String(cmToUnit(activeStrideCm, lengthUnit))}
                       value={calibStrideCm}
                       onChange={(e) => setCalibStrideCm(e.target.value)}
                       className="w-full h-9 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
@@ -745,14 +775,14 @@ export function PedometerSection({
                       type="button"
                       onClick={() => {
                         setLivePedometerStrideM(null);
-                        setCalibStrideCm(String(Math.round(defaultStrideM * 100)));
+                        setCalibStrideCm(String(cmToUnit(defaultStrideM * 100, lengthUnit)));
                         setShowCalib(false);
                         setLiveNotice('Foulée réinitialisée selon votre taille.');
                         window.setTimeout(() => setLiveNotice(null), 2600);
                       }}
                       className="h-8 px-3 rounded-lg bg-white border border-[#E5E9F0] text-xs text-[#4B5563] hover:text-[#111827] cursor-pointer"
                     >
-                      Auto ({Math.round(defaultStrideM * 100)} cm selon taille)
+                      Auto ({defaultStrideDisplay} selon taille)
                     </button>
                   )}
                 </div>

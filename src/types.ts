@@ -184,11 +184,16 @@ export interface ProgressPhoto {
   folderId?: string; // Optional PhotoFolder id (undefined = "Sans dossier")
 }
 
+export type DistanceUnit = 'm' | 'ft';
+export type LengthUnit = 'cm' | 'in';
+
 export interface UserProfile {
   name: string;
   heightCm: number;
   targetWeightKg: number;
   unit: 'kg' | 'lbs';
+  distanceUnit?: DistanceUnit;
+  lengthUnit?: LengthUnit;
   glucoseUnit?: GlucoseUnit;
   weeklyWorkoutGoal: number;
   weeklyCardioMinGoal: number;

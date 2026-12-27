@@ -53,6 +53,8 @@ interface CardioViewProps {
   sessions: CardioSession[];
   pedometer: PedometerEntry[];
   heightCm: number;
+  distanceUnit?: 'm' | 'ft';
+  lengthUnit?: 'cm' | 'in';
   latestWeightKg?: number;
   weeklyCardioMinGoal: number;
   onAddSession: (session: CardioSession) => void;
@@ -109,6 +111,8 @@ export function CardioView({
   sessions,
   pedometer,
   heightCm,
+  distanceUnit = 'm',
+  lengthUnit = 'cm',
   latestWeightKg,
   weeklyCardioMinGoal,
   onAddSession,
@@ -1361,6 +1365,8 @@ export function CardioView({
         <PedometerSection
           entries={pedometer}
           heightCm={heightCm}
+          distanceUnit={distanceUnit}
+          lengthUnit={lengthUnit}
           latestWeightKg={latestWeightKg}
           onAdd={onAddPedometer}
           onAddCardio={onAddSession}

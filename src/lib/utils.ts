@@ -11,6 +11,43 @@ export function formatWeight(kg: number, unit: 'kg' | 'lbs'): string {
   return `${val.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`;
 }
 
+export const METERS_PER_FOOT = 0.3048;
+export const CM_PER_INCH = 2.54;
+
+export function distanceUnitLabel(unit: 'm' | 'ft'): string {
+  return unit === 'ft' ? 'pi' : 'm';
+}
+
+export function lengthUnitLabel(unit: 'cm' | 'in'): string {
+  return unit === 'in' ? 'po' : 'cm';
+}
+
+export function metersToUnit(meters: number, unit: 'm' | 'ft'): number {
+  return unit === 'ft'
+    ? Number((meters / METERS_PER_FOOT).toFixed(1))
+    : Number(meters.toFixed(1));
+}
+
+export function unitToMeters(value: number, unit: 'm' | 'ft'): number {
+  return unit === 'ft' ? value * METERS_PER_FOOT : value;
+}
+
+export function cmToUnit(cm: number, unit: 'cm' | 'in'): number {
+  return unit === 'in' ? Number((cm / CM_PER_INCH).toFixed(1)) : Math.round(cm);
+}
+
+export function unitToCm(value: number, unit: 'cm' | 'in'): number {
+  return unit === 'in' ? value * CM_PER_INCH : value;
+}
+
+export function formatLengthFromCm(cm: number, unit: 'cm' | 'in'): string {
+  if (unit === 'in') {
+    const val = cmToUnit(cm, 'in');
+    return `${val.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} po`;
+  }
+  return `${Math.round(cm)} cm`;
+}
+
 export function formatDuration(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
