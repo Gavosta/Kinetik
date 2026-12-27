@@ -10,6 +10,7 @@ import type {
   WorkoutSession,
   WorkoutTemplate,
 } from '../types';
+import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
 
 const DB_NAME = 'kinetik_data_cache_v1';
 const DB_VERSION = 1;
@@ -31,6 +32,7 @@ export interface CachedAppSnapshot {
   photos: ProgressPhoto[];
   photoFolders?: PhotoFolder[];
   templates: WorkoutTemplate[];
+  dashboardLayout?: DashboardLayoutState;
 }
 
 export interface CacheMeta {

@@ -50,6 +50,13 @@ import {
 } from './lib/storage';
 import { generateId } from './lib/utils';
 import { DashboardView } from './components/DashboardView';
+import {
+  hasSavedDashboardLayout,
+  loadDashboardLayout,
+  normalizeDashboardLayout,
+  saveDashboardLayout,
+  type DashboardLayoutState,
+} from './components/dashboard/widgetConfig';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AutoUpdateHandler } from './components/AutoUpdateHandler';
 
@@ -275,6 +282,10 @@ export default function App() {
   useEffect(() => savePhotos(photos), [photos]);
   useEffect(() => savePhotoFolders(photoFolders), [photoFolders]);
   useEffect(() => saveTemplates(templates), [templates]);
+  const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutState>(() =>
+    loadDashboardLayout()
+  );
+  useEffect(() => saveDashboardLayout(dashboardLayout), [dashboardLayout]);
   useEffect(() => {
     try {
       localStorage.setItem(DRIVE_PREFS_KEY, JSON.stringify(drivePrefs));
@@ -320,6 +331,16 @@ export default function App() {
           setPhotoFolders(snap.photoFolders);
         }
         setTemplates(snap.templates);
+        const cachedLayout = normalizeDashboardLayout(snap.dashboardLayout);
+        if (cachedLayout) {
+          setDashboardLayout(cachedLayout);
+        }
+      } else if (!hasSavedDashboardLayout()) {
+        const cachedLayout = normalizeDashboardLayout(snap.dashboardLayout);
+        if (cachedLayout) {
+          skipAutoSyncRef.current = true;
+          setDashboardLayout(cachedLayout);
+        }
       }
     });
     return () => {
@@ -343,12 +364,13 @@ export default function App() {
         photos,
         photoFolders,
         templates,
+        dashboardLayout,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
 
   const handleRefreshCache = useCallback(() => {
     void saveCacheSnapshot({
@@ -363,13 +385,14 @@ export default function App() {
       photos,
       photoFolders,
       templates,
+      dashboardLayout,
     }).then((meta) => {
       if (meta) {
         setCacheMeta(meta);
         notify('Cache local mis à jour.');
       }
     });
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
 
   useEffect(() => {
     return initGoogleAuth(
@@ -1216,6 +1239,7 @@ export default function App() {
           photoFolders,
           exercises,
           templates,
+          dashboardLayout,
           photoFileMap: mediaResult.photoFileMap,
         });
         const targetFileId =
@@ -1235,6 +1259,7 @@ export default function App() {
           photos,
           photoFolders,
           templates,
+          dashboardLayout,
         });
         if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
         setDriveRemoteFile(meta);
@@ -1304,6 +1329,7 @@ export default function App() {
       photoFolders,
       exercises,
       templates,
+      dashboardLayout,
       driveRemoteFile,
       handleDriveError,
     ]
@@ -1359,6 +1385,7 @@ export default function App() {
         photos,
         photoFolders,
         templates,
+        dashboardLayout,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
       });
@@ -1405,6 +1432,8 @@ export default function App() {
         ? payload.photoFolders
         : photoFolders;
       const nextTemplates = Array.isArray(payload.templates) ? payload.templates : templates;
+      const nextDashboardLayout =
+        normalizeDashboardLayout(payload.dashboardLayout) ?? dashboardLayout;
 
       skipAutoSyncRef.current = true;
       setProfile(payload.profile);
@@ -1424,6 +1453,9 @@ export default function App() {
       }
       if (Array.isArray(payload.templates)) {
         setTemplates(nextTemplates);
+      }
+      if (payload.dashboardLayout) {
+        setDashboardLayout(nextDashboardLayout);
       }
       const lastPerf = payload.exerciseLastPerformed || {};
       const customImages = payload.customExerciseImages || {};
@@ -1453,6 +1485,7 @@ export default function App() {
         photos: nextPhotos,
         photoFolders: nextPhotoFolders,
         templates: nextTemplates,
+        dashboardLayout: nextDashboardLayout,
       });
       if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
 
@@ -1525,7 +1558,7 @@ export default function App() {
     }, 1800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
 
   // Flush queued local-cache changes as soon as Wi-Fi / mobile data returns & Drive is ready
   useEffect(() => {
@@ -1640,6 +1673,8 @@ export default function App() {
               pairedGlucoseName={pairedGlucoseName}
               glucoseAutoDetect={glucoseAutoDetect}
               onReadGlucoseAll={handleReadAllGlucose}
+              dashboardLayout={dashboardLayout}
+              onDashboardLayoutChange={setDashboardLayout}
             />
           )}
 

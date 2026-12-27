@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -91,6 +91,8 @@ interface DashboardViewProps {
   pairedGlucoseName?: string | null;
   glucoseAutoDetect?: boolean;
   onReadGlucoseAll?: () => void;
+  dashboardLayout?: DashboardLayoutState;
+  onDashboardLayoutChange?: (next: DashboardLayoutState) => void;
 }
 
 export function DashboardView({
@@ -112,22 +114,45 @@ export function DashboardView({
   pairedGlucoseName,
   glucoseAutoDetect,
   onReadGlucoseAll,
+  dashboardLayout,
+  onDashboardLayoutChange,
 }: DashboardViewProps) {
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
 
-  // Customizable widget layout state
-  const [layout, setLayout] = useState<DashboardLayoutState>(() => loadDashboardLayout());
+  // Customizable widget layout state (controlled by App.tsx when provided so it syncs with Drive)
+  const [internalLayout, setInternalLayout] = useState<DashboardLayoutState>(() =>
+    loadDashboardLayout()
+  );
+  const layout = dashboardLayout ?? internalLayout;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const setLayout = useCallback(
+    (updater: DashboardLayoutState | ((prev: DashboardLayoutState) => DashboardLayoutState)) => {
+      const next = typeof updater === 'function' ? updater(layoutRef.current) : updater;
+      layoutRef.current = next;
+      if (onDashboardLayoutChange) {
+        onDashboardLayoutChange(next);
+      } else {
+        setInternalLayout(next);
+      }
+    },
+    [onDashboardLayoutChange]
+  );
+
   const [isEditing, setIsEditing] = useState(false);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [draggedId, setDraggedId] = useState<DashboardWidgetId | null>(null);
   const [dragOverId, setDragOverId] = useState<DashboardWidgetId | null>(null);
 
   useEffect(() => {
-    saveDashboardLayout(layout);
-  }, [layout]);
+    if (!onDashboardLayoutChange) {
+      saveDashboardLayout(layout);
+    }
+  }, [layout, onDashboardLayoutChange]);
 
   const weeklySummary = useMemo(() => computeWeeklySummary(workouts), [workouts]);
   const latestWeight = useMemo(() => {

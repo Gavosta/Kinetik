@@ -138,46 +138,63 @@ const VALID_IDS = new Set<string>(DASHBOARD_WIDGETS.map((w) => w.id));
 // Widgets added after the initial layout release that should appear once automatically
 const AUTO_ADDED_WIDGETS: DashboardWidgetId[] = ['pedometer-7d', 'workout-lists'];
 
+export function hasSavedDashboardLayout(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeDashboardLayout(raw: unknown): DashboardLayoutState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Partial<DashboardLayoutState>;
+  if (!Array.isArray(parsed.visibleIds) && !Array.isArray(parsed.removedIds) && !parsed.sizes) {
+    return null;
+  }
+
+  const visibleIds = Array.isArray(parsed.visibleIds)
+    ? Array.from(
+        new Set(
+          parsed.visibleIds.filter((id): id is DashboardWidgetId => VALID_IDS.has(id))
+        )
+      )
+    : [...DEFAULT_DASHBOARD_LAYOUT.visibleIds];
+
+  const removedIds = Array.isArray(parsed.removedIds)
+    ? Array.from(
+        new Set(
+          parsed.removedIds.filter((id): id is DashboardWidgetId => VALID_IDS.has(id))
+        )
+      )
+    : [];
+
+  // Automatically surface newly introduced widgets only if user hasn't explicitly removed them
+  for (const wid of AUTO_ADDED_WIDGETS) {
+    if (!visibleIds.includes(wid) && !removedIds.includes(wid)) {
+      visibleIds.push(wid);
+    }
+  }
+
+  const sizes: Partial<Record<DashboardWidgetId, WidgetSize>> = {
+    ...DEFAULT_DASHBOARD_LAYOUT.sizes,
+  };
+  if (parsed.sizes && typeof parsed.sizes === 'object') {
+    for (const [k, v] of Object.entries(parsed.sizes)) {
+      if (VALID_IDS.has(k) && (v === 'half' || v === 'full')) {
+        sizes[k as DashboardWidgetId] = v;
+      }
+    }
+  }
+
+  return { visibleIds, removedIds, sizes };
+}
+
 export function loadDashboardLayout(): DashboardLayoutState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DASHBOARD_LAYOUT;
-    const parsed = JSON.parse(raw) as Partial<DashboardLayoutState>;
-    const visibleIds = Array.isArray(parsed.visibleIds)
-      ? Array.from(
-          new Set(
-            parsed.visibleIds.filter((id): id is DashboardWidgetId => VALID_IDS.has(id))
-          )
-        )
-      : [...DEFAULT_DASHBOARD_LAYOUT.visibleIds];
-
-    const removedIds = Array.isArray(parsed.removedIds)
-      ? Array.from(
-          new Set(
-            parsed.removedIds.filter((id): id is DashboardWidgetId => VALID_IDS.has(id))
-          )
-        )
-      : [];
-
-    // Automatically surface newly introduced widgets if user hasn't explicitly removed them
-    for (const wid of AUTO_ADDED_WIDGETS) {
-      if (!visibleIds.includes(wid) && !removedIds.includes(wid)) {
-        visibleIds.push(wid);
-      }
-    }
-
-    const sizes: Partial<Record<DashboardWidgetId, WidgetSize>> = {
-      ...DEFAULT_DASHBOARD_LAYOUT.sizes,
-    };
-    if (parsed.sizes && typeof parsed.sizes === 'object') {
-      for (const [k, v] of Object.entries(parsed.sizes)) {
-        if (VALID_IDS.has(k) && (v === 'half' || v === 'full')) {
-          sizes[k as DashboardWidgetId] = v;
-        }
-      }
-    }
-
-    return { visibleIds, removedIds, sizes };
+    return normalizeDashboardLayout(JSON.parse(raw)) ?? DEFAULT_DASHBOARD_LAYOUT;
   } catch {
     return DEFAULT_DASHBOARD_LAYOUT;
   }

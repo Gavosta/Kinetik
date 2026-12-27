@@ -11,6 +11,7 @@ import type {
   WorkoutTemplate,
 } from '../types';
 
+import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
 import { getImageFromDb, saveImageToDb } from './photoDb';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -36,6 +37,7 @@ export interface DriveSyncPayload {
   photoFileMap?: Record<string, string>; // local imageKey -> Drive fileId
   exerciseLastPerformed: Record<string, string>;
   templates?: WorkoutTemplate[];
+  dashboardLayout?: DashboardLayoutState;
 }
 
 export interface DriveFileMeta {
@@ -477,6 +479,7 @@ export function buildSyncPayload(state: {
   photoFolders?: PhotoFolder[];
   exercises: Exercise[];
   templates?: WorkoutTemplate[];
+  dashboardLayout?: DashboardLayoutState;
   photoFileMap?: Record<string, string>;
 }): DriveSyncPayload {
   const customExercises = state.exercises.filter((e) => e.isCustom);
@@ -507,5 +510,6 @@ export function buildSyncPayload(state: {
     photoFileMap: state.photoFileMap ?? {},
     exerciseLastPerformed,
     templates: state.templates ?? [],
+    ...(state.dashboardLayout ? { dashboardLayout: state.dashboardLayout } : {}),
   };
 }
