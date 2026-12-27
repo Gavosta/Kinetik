@@ -106,6 +106,7 @@ import { INITIAL_EXERCISES } from './data/exercises';
 import {
   isBluetoothAllowedByPolicy,
   isBluetoothSupported,
+  sanitizeStoredScale,
   type BluetoothStatus,
 } from './lib/bluetoothScale';
 import {
@@ -247,9 +248,10 @@ export default function App() {
     };
   });
   const [glucoseLiveReading, setGlucoseLiveReading] = useState<GlucoseReading | null>(null);
-  const [pairedGlucoseName, setPairedGlucoseName] = useState<string | null>(() =>
-    getLastGlucoseMeterName()
-  );
+  const [pairedGlucoseName, setPairedGlucoseName] = useState<string | null>(() => {
+    sanitizeStoredScale();
+    return getLastGlucoseMeterName();
+  });
   const [glucoseAutoDetect, setGlucoseAutoDetect] = useState<boolean>(() =>
     getGlucoseAutoDetectEnabled()
   );

@@ -35,6 +35,48 @@ export function normalizeBleUuid(uuid: number | string): string {
   return lower;
 }
 
+export const BLE_GLUCOSE_SERVICE_UUID = '00001808-0000-1000-8000-00805f9b34fb';
+export const BLE_WEIGHT_SCALE_SERVICE_UUID = '0000181d-0000-1000-8000-00805f9b34fb';
+export const BLE_BODY_COMP_SERVICE_UUID = '0000181b-0000-1000-8000-00805f9b34fb';
+
+// Brands/tokens that are dedicated blood glucose meters or CGMs (excluding dual-product brands like Beurer/Omron)
+const DEDICATED_GLUCOSE_NAME_TOKENS = [
+  'contour',
+  'accu-chek',
+  'accuchek',
+  'onetouch',
+  'verio',
+  'freestyle',
+  'caresens',
+  'gluco',
+  'vivachek',
+  'dexcom',
+  'relion',
+  'fora',
+  'agamatrix',
+  'dario',
+  'ascensia',
+  'bayer',
+  'roche',
+  'bgm',
+];
+
+export function isDedicatedGlucoseMeterName(name?: string | null): boolean {
+  if (!name) return false;
+  const lower = name.trim().toLowerCase();
+  return DEDICATED_GLUCOSE_NAME_TOKENS.some((token) => lower.includes(token));
+}
+
+export function isGlucoseOnlyAdvertisedDevice(name?: string | null, uuids?: string[]): boolean {
+  const normalized = (uuids || []).map((u) => normalizeBleUuid(u));
+  const hasScaleService =
+    normalized.includes(BLE_WEIGHT_SCALE_SERVICE_UUID) ||
+    normalized.includes(BLE_BODY_COMP_SERVICE_UUID);
+  if (hasScaleService) return false;
+  if (normalized.includes(BLE_GLUCOSE_SERVICE_UUID)) return true;
+  return isDedicatedGlucoseMeterName(name);
+}
+
 export function isWebBluetoothApiAvailable(): boolean {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 }

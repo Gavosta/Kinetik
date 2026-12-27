@@ -39,6 +39,7 @@ import {
 } from '../lib/bluetoothScale';
 import {
   type DiscoveredBleDevice,
+  isGlucoseOnlyAdvertisedDevice,
   isNativeBluetoothPlatform,
 } from '../lib/nativeBluetooth';
 import { NativeBlePickerModal } from './NativeBlePickerModal';
@@ -323,6 +324,19 @@ export function ScaleView({
     setBlePickerOpen(false);
     btHandleRef.current?.disconnect();
     btHandleRef.current = null;
+
+    if (isGlucoseOnlyAdvertisedDevice(device.name, device.uuids)) {
+      setBtStatus({
+        supported: true,
+        state: 'error',
+        message: `« ${device.name} » est un lecteur de glycémie, pas une balance. Connectez-le dans l’onglet Santé → Glycémie.`,
+      });
+      if (!getLastScaleName()) {
+        resumeGlucoseRef.current?.();
+      }
+      return;
+    }
+
     const handle = await connectNativeBluetoothScale(
       device,
       handleScaleReading,
@@ -348,13 +362,15 @@ export function ScaleView({
     btHandleRef.current = handle;
     if (handle) {
       setPairedScaleName(handle.deviceName);
+    } else if (!getLastScaleName()) {
+      resumeGlucoseRef.current?.();
     }
   };
 
   const handleCloseNativeScalePicker = () => {
     scalePickerOpenRef.current = false;
     setBlePickerOpen(false);
-    if (!scaleSelectedFromPickerRef.current && scaleAutoDetectRef.current) {
+    if (!scaleSelectedFromPickerRef.current && scaleAutoDetectRef.current && getLastScaleName()) {
       void launchScaleAutoDetect();
     } else if (!scaleSelectedFromPickerRef.current) {
       resumeGlucoseRef.current?.();

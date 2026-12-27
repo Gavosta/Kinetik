@@ -1,10 +1,15 @@
 import { ScanMode, type ScanResult } from '@capacitor-community/bluetooth-le';
 import type { WeightEntry } from '../types';
 import {
+  BLE_BODY_COMP_SERVICE_UUID,
+  BLE_GLUCOSE_SERVICE_UUID,
+  BLE_WEIGHT_SCALE_SERVICE_UUID,
   BleClient,
   type DiscoveredBleDevice,
   ensureNativeBleReady,
   formatNativeBleError,
+  isDedicatedGlucoseMeterName,
+  isGlucoseOnlyAdvertisedDevice,
   isNativeBluetoothPlatform,
   normalizeBleUuid,
 } from './nativeBluetooth';
@@ -82,9 +87,35 @@ export function isBluetoothSupported(): boolean {
 const LAST_SCALE_NAME_KEY = 'kinetik_last_scale_name';
 const LAST_SCALE_ID_KEY = 'kinetik_last_scale_id';
 const SCALE_AUTO_DETECT_KEY = 'kinetik_scale_autodetect_v1';
+const LAST_GLUCOSE_NAME_KEY = 'kinetik_last_glucose_meter_name';
+const LAST_GLUCOSE_ID_KEY = 'kinetik_last_glucose_meter_id';
+
+/**
+ * If a dedicated blood glucose meter (e.g. Contour, Accu-Chek) was mistakenly saved
+ * as the paired smart scale, remove it from Balance storage and migrate it to Glycémie
+ * when no glucose meter is saved yet.
+ */
+export function sanitizeStoredScale(): void {
+  try {
+    const savedName = window.localStorage.getItem(LAST_SCALE_NAME_KEY);
+    if (!savedName || !isDedicatedGlucoseMeterName(savedName)) return;
+    const savedId = window.localStorage.getItem(LAST_SCALE_ID_KEY);
+    if (!window.localStorage.getItem(LAST_GLUCOSE_NAME_KEY)) {
+      window.localStorage.setItem(LAST_GLUCOSE_NAME_KEY, savedName);
+      if (savedId) {
+        window.localStorage.setItem(LAST_GLUCOSE_ID_KEY, savedId);
+      }
+    }
+    window.localStorage.removeItem(LAST_SCALE_NAME_KEY);
+    window.localStorage.removeItem(LAST_SCALE_ID_KEY);
+  } catch {
+    // ignore quota/private mode
+  }
+}
 
 export function getLastScaleName(): string | null {
   try {
+    sanitizeStoredScale();
     return window.localStorage.getItem(LAST_SCALE_NAME_KEY);
   } catch {
     return null;
@@ -93,6 +124,7 @@ export function getLastScaleName(): string | null {
 
 export function getLastScaleId(): string | null {
   try {
+    sanitizeStoredScale();
     return window.localStorage.getItem(LAST_SCALE_ID_KEY);
   } catch {
     return null;
@@ -100,6 +132,7 @@ export function getLastScaleId(): string | null {
 }
 
 export function saveLastScale(name: string, deviceId?: string): void {
+  if (isDedicatedGlucoseMeterName(name)) return;
   try {
     window.localStorage.setItem(LAST_SCALE_NAME_KEY, name);
     if (deviceId) {
@@ -429,9 +462,11 @@ function isLikelyScaleName(name?: string): boolean {
 }
 
 export function isLikelyScaleScanResult(result: ScanResult): boolean {
+  const rawName = result.device?.name || result.localName;
   const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
+  if (isGlucoseOnlyAdvertisedDevice(rawName, uuids)) return false;
   if (uuids.some((u) => SCALE_SERVICE_UUID_STRINGS.has(u))) return true;
-  return isLikelyScaleName(result.device?.name || result.localName);
+  return isLikelyScaleName(rawName);
 }
 
 function matchesSavedScale(
@@ -439,11 +474,15 @@ function matchesSavedScale(
   lastId: string | null,
   lastName: string | null
 ): boolean {
+  const rawName = result.device?.name || result.localName || '';
+  const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
+  if (isGlucoseOnlyAdvertisedDevice(rawName, uuids)) return false;
+
   const id = result.device?.deviceId || '';
   if (lastId && id && id.toLowerCase() === lastId.toLowerCase()) {
     return true;
   }
-  const candidate = (result.device?.name || result.localName || '').trim().toLowerCase();
+  const candidate = rawName.trim().toLowerCase();
   const saved = (lastName || '').trim().toLowerCase();
   if (saved && candidate) {
     if (candidate === saved) return true;
@@ -686,6 +725,29 @@ async function attachToWebScaleDevice(
 
       if (lastError) {
         throw lastError;
+      }
+
+      const webServiceUuids = services.map((s) => normalizeBleUuid(s.uuid));
+      const webHasScaleService =
+        webServiceUuids.includes(BLE_WEIGHT_SCALE_SERVICE_UUID) ||
+        webServiceUuids.includes(BLE_BODY_COMP_SERVICE_UUID);
+      if (
+        (webServiceUuids.includes(BLE_GLUCOSE_SERVICE_UUID) && !webHasScaleService) ||
+        (isDedicatedGlucoseMeterName(deviceName) && !webHasScaleService)
+      ) {
+        connectingInProgress = false;
+        manualDisconnect = true;
+        try {
+          if (device.gatt.connected) device.gatt.disconnect();
+        } catch {
+          // ignore
+        }
+        onStatus({
+          supported: true,
+          state: 'error',
+          message: `« ${deviceName} » est un lecteur de glycémie, pas une balance. Connectez-le dans l’onglet Santé → Glycémie.`,
+        });
+        return false;
       }
 
       saveLastScale(deviceName, device.id);
@@ -1064,6 +1126,17 @@ export async function connectNativeBluetoothScale(
     );
   };
 
+  if (isGlucoseOnlyAdvertisedDevice(deviceName, target.uuids)) {
+    if (!silentFail) {
+      onStatus({
+        supported: true,
+        state: 'error',
+        message: `« ${deviceName} » est un lecteur de glycémie, pas une balance. Connectez-le dans l’onglet Santé → Glycémie.`,
+      });
+    }
+    return null;
+  }
+
   try {
     await ensureNativeBleReady();
 
@@ -1117,6 +1190,31 @@ export async function connectNativeBluetoothScale(
         }
         throw err;
       }
+    }
+
+    const serviceUuids = services.map((s) => normalizeBleUuid(s.uuid));
+    const hasScaleService =
+      serviceUuids.includes(BLE_WEIGHT_SCALE_SERVICE_UUID) ||
+      serviceUuids.includes(BLE_BODY_COMP_SERVICE_UUID);
+    if (
+      (serviceUuids.includes(BLE_GLUCOSE_SERVICE_UUID) && !hasScaleService) ||
+      (isDedicatedGlucoseMeterName(deviceName) && !hasScaleService)
+    ) {
+      connectingInProgress = false;
+      manualDisconnect = true;
+      try {
+        await BleClient.disconnect(deviceId);
+      } catch {
+        // ignore
+      }
+      if (!silentFail) {
+        onStatus({
+          supported: true,
+          state: 'error',
+          message: `« ${deviceName} » est un lecteur de glycémie, pas une balance. Connectez-le dans l’onglet Santé → Glycémie.`,
+        });
+      }
+      return null;
     }
 
     saveLastScale(deviceName, deviceId);
@@ -1391,8 +1489,9 @@ async function watchNativeScale(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Rechercher ».`,
+        message: `Relance de l’écoute automatique pour « ${displayName} »…`,
       });
+      scheduleRestart(4_000);
     }
   };
 

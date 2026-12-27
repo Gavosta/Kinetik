@@ -404,8 +404,16 @@ function matchesSavedGlucoseMeter(
     if (saved.length >= 4 && (candidate.includes(saved) || saved.includes(candidate))) {
       return true;
     }
+    if (candidate.length >= 4 && saved.startsWith(candidate)) {
+      return true;
+    }
   }
-  // If we only have a saved ID (no name) or device rotated MAC and advertises glucose service 0x1808
+  const uuids = (result.uuids || []).map((u) => normalizeBleUuid(u));
+  const advertisesGlucoseService = uuids.some((u) => GLUCOSE_SERVICE_UUID_STRINGS.has(u));
+  // Handle BLE MAC rotation: match unnamed or glucose-named 0x1808 advertisements
+  if (advertisesGlucoseService && (!candidate || isLikelyGlucoseDeviceName(candidate))) {
+    return true;
+  }
   if (!saved && isLikelyGlucoseScanResult(result)) {
     return true;
   }
@@ -1149,6 +1157,7 @@ export async function connectNativeBluetoothGlucoseMeter(
   options?: {
     silentFail?: boolean;
     autoReconnect?: boolean;
+    connectAttempts?: number;
     onSyncComplete?: (summary: GlucoseSyncSummary) => void;
     onDisconnected?: () => void;
   }
@@ -1157,6 +1166,7 @@ export async function connectNativeBluetoothGlucoseMeter(
   const deviceName = target.name || 'Lecteur de glycémie';
   const silentFail = Boolean(options?.silentFail);
   const autoReconnect = options?.autoReconnect !== false;
+  const connectAttempts = options?.connectAttempts;
   const onDisconnected = options?.onDisconnected;
 
   let manualDisconnect = false;
@@ -1355,7 +1365,7 @@ export async function connectNativeBluetoothGlucoseMeter(
       await ensureNativeBleReady();
 
       let services = [] as Awaited<ReturnType<typeof BleClient.getServices>>;
-      const maxAttempts = isReconnect || silentFail ? 1 : 3;
+      const maxAttempts = connectAttempts ?? (isReconnect || silentFail ? 1 : 3);
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           if (!isReconnect && !silentFail) {
@@ -1566,6 +1576,7 @@ async function watchNativeGlucoseMeter(
   let connecting = false;
   let activeHandle: GlucoseConnectionHandle | null = null;
   let restartTimer: number | null = null;
+  const cooldownUntil = new Map<string, number>();
 
   const clearRestartTimer = () => {
     if (restartTimer !== null) {
@@ -1606,6 +1617,7 @@ async function watchNativeGlucoseMeter(
         deviceName: lastName || undefined,
         message: `En attente des autorisations Bluetooth pour détecter « ${displayName} ».`,
       });
+      scheduleRestart(5_000);
       return;
     }
     if (!enabled) {
@@ -1615,6 +1627,7 @@ async function watchNativeGlucoseMeter(
         deviceName: lastName || undefined,
         message: `Activez le Bluetooth pour détecter automatiquement « ${displayName} ».`,
       });
+      scheduleRestart(4_000);
       return;
     }
 
@@ -1629,7 +1642,7 @@ async function watchNativeGlucoseMeter(
     try {
       await BleClient.requestLEScan(
         {
-          allowDuplicates: false,
+          allowDuplicates: true,
           scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
         },
         (result) => {
@@ -1638,10 +1651,19 @@ async function watchNativeGlucoseMeter(
 
           const foundId = result.device?.deviceId;
           if (!foundId) return;
+          const now = Date.now();
+          if ((cooldownUntil.get(foundId) ?? 0) > now) return;
+
           const foundName = (result.device?.name || result.localName || lastName || 'Lecteur de glycémie').trim();
 
           connecting = true;
           void stopScan().then(async () => {
+            if (stopped) {
+              connecting = false;
+              return;
+            }
+            // Brief settle time so Android's BLE stack releases the scanner before opening GATT
+            await sleep(250);
             if (stopped) {
               connecting = false;
               return;
@@ -1662,9 +1684,11 @@ async function watchNativeGlucoseMeter(
                 {
                   silentFail: true,
                   autoReconnect: false,
+                  connectAttempts: 2,
                   onSyncComplete,
                   onDisconnected: () => {
                     activeHandle = null;
+                    cooldownUntil.set(foundId, Date.now() + 3_000);
                     if (stopped) return;
                     onStatus({
                       supported: true,
@@ -1685,11 +1709,13 @@ async function watchNativeGlucoseMeter(
               if (handle) {
                 activeHandle = handle;
               } else {
-                scheduleRestart(2_500);
+                cooldownUntil.set(foundId, Date.now() + 1_500);
+                scheduleRestart(2_000);
               }
             } catch {
               connecting = false;
-              scheduleRestart(3_000);
+              cooldownUntil.set(foundId, Date.now() + 2_000);
+              scheduleRestart(2_500);
             }
           });
         }
@@ -1700,8 +1726,9 @@ async function watchNativeGlucoseMeter(
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
-        message: `Impossible de lancer l’écoute automatique pour « ${displayName} ». Appuyez sur « Rechercher ».`,
+        message: `Relance de l’écoute automatique pour « ${displayName} »…`,
       });
+      scheduleRestart(3_500);
     }
   };
 
