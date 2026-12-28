@@ -22,7 +22,6 @@ interface PersonalRecordsCardProps {
   workouts: WorkoutSession[];
   exercises: Exercise[];
   unit: UserProfile['unit'];
-  onStartWorkout: () => void;
   onDeleteWorkoutSets: (targets: Array<{ workoutId: string; logId: string; setId: string }>) => void;
 }
 
@@ -51,7 +50,6 @@ export function PersonalRecordsCard({
   workouts,
   exercises,
   unit,
-  onStartWorkout,
   onDeleteWorkoutSets,
 }: PersonalRecordsCardProps) {
   const [sortBy, setSortBy] = useState<'weight' | 'recent'>('weight');
@@ -228,13 +226,6 @@ export function PersonalRecordsCard({
             <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
               Terminez une séance de musculation avec des séries validées pour voir apparaître vos meilleurs poids automatiquement.
             </p>
-            <button
-              type="button"
-              onClick={onStartWorkout}
-              className="mt-1 h-9 px-4 rounded-xl bg-[#111827] text-white text-xs font-medium cursor-pointer hover:bg-[#1F2937]"
-            >
-              Démarrer une séance
-            </button>
           </div>
         ) : (
           <div className="space-y-5">

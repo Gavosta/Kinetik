@@ -62,7 +62,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}', 'pwa-*.png', 'apple-touch-icon.png', 'favicon.png', 'kinetik-wordmark.png'],
           runtimeCaching: [
             {
-              urlPattern: /\/assets\/(exercises|muscles)\/.*\.(png|jpg|jpeg|webp)$/i,
+              urlPattern: /\/assets\/(exercises|muscles|cardio)\/.*\.(png|jpg|jpeg|webp)$/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'kinetik-exercise-assets',

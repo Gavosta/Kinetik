@@ -57,6 +57,7 @@ export function ExerciseImage({ exercise, className = '', compact = false, onAtt
   }, [exercise.imageUrl]);
 
   if (resolvedUrl && !failed) {
+    const isCardioIcon = resolvedUrl.startsWith('/assets/cardio/');
     return (
       <img
         src={resolvedUrl}
@@ -67,8 +68,8 @@ export function ExerciseImage({ exercise, className = '', compact = false, onAtt
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
         className={`w-full h-full object-contain select-none transition-opacity duration-200 ${
-          loaded ? 'opacity-100' : 'opacity-0'
-        } ${className}`}
+          isCardioIcon ? (compact ? 'p-1.5' : 'p-6') : ''
+        } ${loaded ? 'opacity-100' : 'opacity-0'} ${className}`}
       />
     );
   }

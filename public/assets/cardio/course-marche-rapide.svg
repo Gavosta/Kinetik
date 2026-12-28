@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <mask id="run-gaps">
+      <rect width="256" height="256" fill="white" />
+      <!-- Clean gap separating front arm from torso -->
+      <line x1="166" y1="118" x2="214" y2="82" stroke="black" stroke-width="12" />
+      <!-- Clean horizontal gap separating back leg from front shin -->
+      <line x1="78" y1="204" x2="176" y2="204" stroke="black" stroke-width="12" />
+    </mask>
+  </defs>
+  <!-- 4 speed lines -->
+  <g fill="#111827">
+    <rect x="8" y="68" width="90" height="14" rx="7" />
+    <rect x="8" y="96" width="72" height="14" rx="7" />
+    <rect x="8" y="124" width="60" height="14" rx="7" />
+    <rect x="8" y="152" width="84" height="14" rx="7" />
+  </g>
+  <!-- Running body with masked transparent gaps -->
+  <g fill="none" stroke="#111827" stroke-linecap="round" stroke-linejoin="round" mask="url(#run-gaps)">
+    <!-- Back arm -->
+    <polyline points="82,36 136,34 176,78" stroke-width="26" />
+    <!-- Torso -->
+    <line x1="174" y1="80" x2="108" y2="128" stroke-width="40" />
+    <!-- Front arm -->
+    <polyline points="172,92 192,120 232,120" stroke-width="24" />
+    <!-- Bent front leg -->
+    <polyline points="110,128 164,186 82,186" stroke-width="30" />
+    <!-- Trailing back leg -->
+    <line x1="130" y1="196" x2="88" y2="238" stroke-width="28" />
+  </g>
+  <!-- Head -->
+  <circle cx="216" cy="48" r="24" fill="#111827" />
+</svg>

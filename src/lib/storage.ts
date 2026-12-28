@@ -79,20 +79,93 @@ export function saveProfile(profile: UserProfile): void {
   writeJson(KEYS.profile, profile);
 }
 
-export function loadExercises(): Exercise[] {
-  const saved = readJson<Exercise[] | null>(KEYS.exercises, null);
+const REMOVED_EXERCISE_IDS = new Set([
+  'lying-neck-extension',
+  'neck-flexor-and-rotational-stretch',
+  'neck-extensor-and-rotational-stretch',
+  'lying-neck-flexion',
+  'forward-flexion-neck-stretch',
+  'side-neck-stretch',
+  'neck-extension-stretch',
+  'neck-circle-stretch',
+  'weighted-side-lying-side-neck-raise',
+  'neck-side-stretch',
+  'rotating-neck-stretch',
+  'seated-neck-extension',
+  'chin-tuck',
+  'lying-neck-extension-stretch',
+  'diagonal-flexion-neck-stretch',
+  'neck-bridge-prone',
+  'lying-neck-extensor-stretch',
+  'weighted-lying-neck-head-twist',
+  'front-and-back-neck-stretch',
+  'sitting-neck-flexion-stretch',
+  'weighted-lying-neck-flexion',
+  'lying-chin-tucks',
+  'weighted-lying-side-neck-raise',
+  'side-push-neck-stretch',
+  'weighted-lying-neck-side-to-side',
+  'weighted-standing-neck-extension',
+  'prone-cervical-extension',
+  'chin-tuck-against-the-wall',
+  'neck-side-stretch-female',
+  'neck-protraction-stretch',
+  'lever-neck-extension',
+  'lever-neck-left-side-flexion',
+  'cable-seated-neck-extension',
+  'roll-neck-rotation-lying-on-floor',
+  'weighted-lying-neck-extension',
+  'seated-flexion-and-extension-neck',
+  'extension-and-inclination-neck',
+  'chin-tuck-female',
+  'prone-cervical-extension-isometric',
+  'seated-neck-stretch',
+  'lever-neck-right-side-flexion',
+  'neck-flexor-stretch',
+  'posterior-neck-isometric',
+  'cable-seated-neck-flexion',
+  'weighted-lying-side-lifting-head',
+  'superman-floor-touch',
+  'roll-neck-decompress-lying-on-floor',
+  'standing-side-neck-stretch-female',
+  'roll-neck-decompress-lying-on-floor-female',
+  'seated-chin-tuck',
+  'lying-chin-tuck-raise',
+  'five-sec-fist-against-chin',
+  'tiger-tail-neck',
+  'neck-stretch-with-hand-assisted-female',
+  'sternocleidomastoid',
+  'roll-neck-rotation-lying-on-floor-female',
+  'lying-scalene-muscles-activation-female',
+  'head-full-rotation-fpov',
+  // Removed cardio exercises
+  'cardio-tapis-roulant-compact',
+  'cardio-elliptique-compact',
+  'cardio-elliptique-cross-trainer',
+  'cardio-escalier-cardio-incline',
+  'cardio-elliptique-roue-arriere',
+  'cardio-tapis-incurve-course',
+  'cardio-velo-semi-allonge-confort',
+]);
+
+export function normalizeExercises(saved: Exercise[] | null | undefined): Exercise[] {
   if (!saved || !Array.isArray(saved)) return INITIAL_EXERCISES;
   // Ensure all extracted user-screenshot exercises stay available and migrate legacy 'jambes' id + .png -> .jpg
-  const normalized = saved.map((e) => {
-    let next = e;
-    if ((next.muscleGroup as string) === 'jambes') {
-      next = { ...next, muscleGroup: 'quadriceps' as const };
-    }
-    if (next.imageUrl && /^\/assets\/exercises\/[^/]+\.png$/i.test(next.imageUrl)) {
-      next = { ...next, imageUrl: next.imageUrl.replace(/\.png$/i, '.jpg') };
-    }
-    return next;
-  });
+  const normalized = saved
+    .filter((e) => !(REMOVED_EXERCISE_IDS.has(e.id) && !e.isCustom && !e.imageUrl?.startsWith('idb:')))
+    .map((e) => {
+      let next = e;
+      if ((next.muscleGroup as string) === 'jambes') {
+        next = { ...next, muscleGroup: 'quadriceps' as const };
+      }
+      if (next.imageUrl && /^\/assets\/exercises\/[^/]+\.png$/i.test(next.imageUrl)) {
+        next = { ...next, imageUrl: next.imageUrl.replace(/\.png$/i, '.jpg') };
+      }
+      if ((next.equipment as string) === 'Machine cardio' || (next.muscleGroup === 'cardio' && !next.isCustom)) {
+        next = { ...next, equipment: 'Cardio' as const };
+      }
+      return next;
+    });
   const byId = new Map(normalized.map((e) => [e.id, e]));
   for (const seed of INITIAL_EXERCISES) {
     if (!byId.has(seed.id)) {
@@ -102,6 +175,11 @@ export function loadExercises(): Exercise[] {
     }
   }
   return Array.from(byId.values());
+}
+
+export function loadExercises(): Exercise[] {
+  const saved = readJson<Exercise[] | null>(KEYS.exercises, null);
+  return normalizeExercises(saved);
 }
 export function saveExercises(exercises: Exercise[]): void {
   writeJson(KEYS.exercises, exercises);

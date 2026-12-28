@@ -35,6 +35,9 @@ export interface EnduranceInfo {
   source: 'fc' | 'met' | 'puissance' | 'vitesse' | 'resistance';
 }
 
+export type CardioMachineEvent = 'start' | 'pause' | 'stop' | 'reset';
+export type CardioMachineRunState = 'idle' | 'active' | 'paused' | 'stopped';
+
 export interface CardioMachineReading {
   deviceId?: string;
   machineKind: FitnessMachineKind;
@@ -51,6 +54,9 @@ export interface CardioMachineReading {
   resistanceLevel?: number;
   met?: number;
   elapsedSec?: number;
+  machineEvent?: CardioMachineEvent;
+  machineState?: CardioMachineRunState;
+  isStatusEvent?: boolean;
   timestamp: number;
 }
 
@@ -413,7 +419,7 @@ const MACHINE_KIND_META: Record<
   bike: { label: 'Vélo stationnaire', activity: 'Vélo' },
   rower: { label: 'Rameur', activity: 'Rameur' },
   elliptical: { label: 'Elliptique', activity: 'Elliptique' },
-  stepper: { label: 'Stepper / Escalier', activity: 'Tapis incliné' },
+  stepper: { label: 'Stepper / Escalier', activity: 'Escalier cardio' },
   'heart-rate': { label: 'Capteur cardiaque', activity: 'Course à pied' },
   generic: { label: 'Machine cardio', activity: 'Course à pied' },
 };
@@ -839,7 +845,7 @@ function parseStepperData(
   return {
     machineKind: 'stepper',
     machineLabel: MACHINE_KIND_META.stepper.label,
-    suggestedActivity: 'Tapis incliné',
+    suggestedActivity: 'Escalier cardio',
     deviceName,
     cadenceRpm,
     calories,
@@ -850,13 +856,26 @@ function parseStepperData(
   };
 }
 
-/** Heart Rate Measurement (0x2A37) */
+/** Heart Rate Measurement (0x2A37) — includes optional Energy Expended (kJ -> kcal) */
 function parseHeartRate2A37(view: DataView, deviceName: string): CardioMachineReading | null {
   if (view.byteLength < 2) return null;
   const flags = view.getUint8(0);
   const is16Bit = (flags & 0x01) !== 0;
-  const hr = is16Bit && view.byteLength >= 3 ? view.getUint16(1, true) : view.getUint8(1);
+  let offset = 1;
+  if (is16Bit && view.byteLength < 3) return null;
+  const hr = is16Bit ? view.getUint16(offset, true) : view.getUint8(offset);
+  offset += is16Bit ? 2 : 1;
   if (hr < 25 || hr > 250) return null;
+
+  let calories: number | undefined;
+  const hasEnergyExpended = (flags & 0x08) !== 0;
+  if (hasEnergyExpended && view.byteLength >= offset + 2) {
+    const energyKj = view.getUint16(offset, true);
+    if (energyKj > 0 && energyKj < 0xffff) {
+      calories = Math.round(energyKj / 4.184);
+    }
+  }
+
   const kind = guessKindFromName(deviceName);
   const meta = MACHINE_KIND_META[kind];
   return {
@@ -865,6 +884,7 @@ function parseHeartRate2A37(view: DataView, deviceName: string): CardioMachineRe
     suggestedActivity: meta.activity,
     deviceName,
     heartRateBpm: hr,
+    calories,
     timestamp: Date.now(),
   };
 }
@@ -903,6 +923,105 @@ function parseCyclingPower2A63(view: DataView, deviceName: string): CardioMachin
     suggestedActivity: 'Vélo',
     deviceName,
     powerWatts: watts >= 0 ? watts : undefined,
+    timestamp: Date.now(),
+  };
+}
+
+/** FTMS Machine Status (0x2ADA) — detects Start, Pause, Stop, Safety Stop, Reset pressed on the machine */
+function parseMachineStatus2ADA(
+  view: DataView,
+  deviceName: string,
+  fallbackKind: FitnessMachineKind
+): CardioMachineReading | null {
+  if (view.byteLength < 1) return null;
+  const opcode = view.getUint8(0);
+  const param = view.byteLength >= 2 ? view.getUint8(1) : undefined;
+  const meta = MACHINE_KIND_META[fallbackKind];
+
+  let machineEvent: CardioMachineEvent | undefined;
+  let machineState: CardioMachineRunState | undefined;
+
+  switch (opcode) {
+    case 0x01: // Reset
+      machineEvent = 'reset';
+      machineState = 'idle';
+      break;
+    case 0x02: // Fitness Machine Stopped or Paused by the User
+      if (param === 0x02) {
+        machineEvent = 'pause';
+        machineState = 'paused';
+      } else {
+        machineEvent = 'stop';
+        machineState = 'stopped';
+      }
+      break;
+    case 0x03: // Fitness Machine Stopped by Safety Key
+      machineEvent = 'stop';
+      machineState = 'stopped';
+      break;
+    case 0x04: // Fitness Machine Started or Resumed by the User
+      machineEvent = 'start';
+      machineState = 'active';
+      break;
+    default:
+      return null;
+  }
+
+  return {
+    machineKind: fallbackKind,
+    machineLabel: meta.label,
+    suggestedActivity: meta.activity,
+    deviceName,
+    machineEvent,
+    machineState,
+    isStatusEvent: true,
+    timestamp: Date.now(),
+  };
+}
+
+/** FTMS Training Status (0x2AD3) — reports current workout state from the machine console */
+function parseTrainingStatus2AD3(
+  view: DataView,
+  deviceName: string,
+  fallbackKind: FitnessMachineKind
+): CardioMachineReading | null {
+  if (view.byteLength < 2) return null;
+  const status = view.getUint8(1);
+  const meta = MACHINE_KIND_META[fallbackKind];
+
+  let machineEvent: CardioMachineEvent | undefined;
+  let machineState: CardioMachineRunState | undefined;
+
+  if (status === 0x01) {
+    // Idle
+    machineEvent = 'stop';
+    machineState = 'idle';
+  } else if (status === 0x0d) {
+    // Pre-Workout
+    machineState = 'idle';
+  } else if (status === 0x0e) {
+    // Post-Workout
+    machineEvent = 'stop';
+    machineState = 'stopped';
+  } else if (
+    (status >= 0x02 && status <= 0x0c) ||
+    status === 0x0f
+  ) {
+    // Warming Up .. Cool Down, or Manual Mode / Quick Start
+    machineEvent = 'start';
+    machineState = 'active';
+  } else {
+    return null;
+  }
+
+  return {
+    machineKind: fallbackKind,
+    machineLabel: meta.label,
+    suggestedActivity: meta.activity,
+    deviceName,
+    machineEvent,
+    machineState,
+    isStatusEvent: true,
     timestamp: Date.now(),
   };
 }
@@ -1077,6 +1196,8 @@ async function attachToCardioDevice(
             uuid.includes('2ad1') ||
             uuid.includes('2acf') ||
             uuid.includes('2ad0') ||
+            uuid.includes('2ada') ||
+            uuid.includes('2ad3') ||
             uuid.includes('2a37') ||
             uuid.includes('2a53') ||
             uuid.includes('2a63') ||
@@ -1098,7 +1219,12 @@ async function attachToCardioDevice(
             char.addEventListener('characteristicvaluechanged', (ev) => {
               const value = ev.target.value;
               if (!value) return;
-              const reading = parseCardioCharacteristicValue(uuid, value, deviceName);
+              const reading = parseCardioCharacteristicValue(
+                uuid,
+                value,
+                deviceName,
+                activeKind
+              );
               if (reading) onReading({ ...reading, deviceId });
             });
           } catch {
@@ -1283,7 +1409,8 @@ export async function connectCardioMachineBluetooth(
 function parseCardioCharacteristicValue(
   uuidLower: string,
   value: DataView,
-  deviceName: string
+  deviceName: string,
+  fallbackKind: FitnessMachineKind = 'generic'
 ): CardioMachineReading | null {
   if (uuidLower.includes('2acd')) return parseTreadmillData(value, deviceName);
   if (uuidLower.includes('2ad2')) return parseIndoorBikeData(value, deviceName);
@@ -1291,6 +1418,8 @@ function parseCardioCharacteristicValue(
   if (uuidLower.includes('2ad1')) return parseRowerData(value, deviceName);
   if (uuidLower.includes('2acf')) return parseStepperData(value, deviceName, false);
   if (uuidLower.includes('2ad0')) return parseStepperData(value, deviceName, true);
+  if (uuidLower.includes('2ada')) return parseMachineStatus2ADA(value, deviceName, fallbackKind);
+  if (uuidLower.includes('2ad3')) return parseTrainingStatus2AD3(value, deviceName, fallbackKind);
   if (uuidLower.includes('2a37')) return parseHeartRate2A37(value, deviceName);
   if (uuidLower.includes('2a53')) return parseRsc2A53(value, deviceName);
   if (uuidLower.includes('2a63')) return parseCyclingPower2A63(value, deviceName);
@@ -1355,7 +1484,7 @@ export async function connectNativeCardioMachine(
             if (manualDisconnect || connectingInProgress) return;
             scheduleReconnect();
           },
-          { timeout: options?.silentFail ? 4_000 : 10_000 }
+          { timeout: options?.silentFail ? 3_000 : 10_000 }
         );
 
         await sleep(350);
@@ -1402,6 +1531,8 @@ export async function connectNativeCardioMachine(
           uuid.includes('2ad1') ||
           uuid.includes('2acf') ||
           uuid.includes('2ad0') ||
+          uuid.includes('2ada') ||
+          uuid.includes('2ad3') ||
           uuid.includes('2a37') ||
           uuid.includes('2a53') ||
           uuid.includes('2a63') ||
@@ -1420,7 +1551,12 @@ export async function connectNativeCardioMachine(
         try {
           await BleClient.startNotifications(deviceId, svc.uuid, char.uuid, (value) => {
             if (!value || value.byteLength === 0) return;
-            const reading = parseCardioCharacteristicValue(uuid, value, deviceName);
+            const reading = parseCardioCharacteristicValue(
+              uuid,
+              value,
+              deviceName,
+              activeKind
+            );
             if (reading) onReading({ ...reading, deviceId });
           });
           subscribed++;

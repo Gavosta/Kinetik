@@ -9,18 +9,26 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlarmClock,
+  Bell,
+  BellOff,
   Bluetooth,
   Calendar,
+  CheckCircle2,
   Clock,
   ExternalLink,
   Flame,
   Gauge,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
+  Upload,
+  Volume2,
+  X,
 } from 'lucide-react';
 import type { CardioActivity, CardioSession, PedometerEntry } from '../types';
 import { PedometerSection } from './PedometerSection';
@@ -48,6 +56,19 @@ import {
   formatPace,
   generateId,
 } from '../lib/utils';
+import {
+  type CardioAlarmPrefs,
+  BUILTIN_ALARM_SOUNDS,
+  deleteCustomAlarmAudio,
+  fireAlarmNotification,
+  loadAlarmPrefs,
+  previewAlarmSound,
+  saveAlarmPrefs,
+  saveCustomAlarmAudio,
+  startAlarmLoop,
+  stopAlarmLoop,
+  unlockAlarmAudio,
+} from '../lib/cardioAlarm';
 
 interface CardioViewProps {
   sessions: CardioSession[];
@@ -57,6 +78,7 @@ interface CardioViewProps {
   lengthUnit?: 'cm' | 'in';
   latestWeightKg?: number;
   weeklyCardioMinGoal: number;
+  onUpdateWeeklyCardioGoal?: (goalMin: number) => void;
   onAddSession: (session: CardioSession) => void;
   onDeleteSession: (id: string) => void;
   onAddPedometer: (entry: PedometerEntry) => void;
@@ -74,7 +96,55 @@ const ACTIVITIES: CardioActivity[] = [
   'Marche rapide',
   'HIIT',
   'Corde à sauter',
+  'Tapis roulant',
+  'Tapis incurvé (manuel)',
+  'Vélo semi-allongé',
+  'Vélo de spinning',
+  'Air Bike',
+  'Vélo allongé (bas)',
+  'Rameur magnétique / à eau',
+  'SkiErg',
+  'Escalier cardio',
+  'Stepper guidé',
+  'Grimpeur vertical',
+  'Arc Trainer',
+  'Montée d’escaliers',
+  'Marche',
+  'Vélo extérieur',
+  'Natation',
+  'Boxe',
+  'Step aérobic',
+  'Cordes ondulatoires',
 ];
+
+const ACTIVITY_ICONS: Partial<Record<CardioActivity, string>> = {
+  'Course à pied': '/assets/cardio/course-marche-rapide.svg',
+  'Marche rapide': '/assets/cardio/course-marche-rapide.svg',
+  'Corde à sauter': '/assets/cardio/corde-a-sauter.png',
+  'Vélo': '/assets/cardio/velo-stationnaire-droit.png',
+  'Tapis incliné': '/assets/cardio/tapis-roulant-incline.png',
+  'Rameur': '/assets/cardio/rameur-air.png',
+  'Elliptique': '/assets/cardio/elliptique-classique.png',
+  'Tapis roulant': '/assets/cardio/tapis-roulant-classique.png',
+  'Tapis incurvé (manuel)': '/assets/cardio/tapis-incurve-manuel.png',
+  'Vélo semi-allongé': '/assets/cardio/velo-semi-allonge.png',
+  'Vélo de spinning': '/assets/cardio/velo-spinning.png',
+  'Air Bike': '/assets/cardio/air-bike.png',
+  'Vélo allongé (bas)': '/assets/cardio/velo-allonge-bas.png',
+  'Rameur magnétique / à eau': '/assets/cardio/rameur-eau-magnetique.png',
+  'SkiErg': '/assets/cardio/skierg.png',
+  'Escalier cardio': '/assets/cardio/escalier-cardio.png',
+  'Stepper guidé': '/assets/cardio/stepper-guide.png',
+  'Grimpeur vertical': '/assets/cardio/grimpeur-vertical.png',
+  'Arc Trainer': '/assets/cardio/stepper-arc-trainer.png',
+  'Montée d’escaliers': '/assets/cardio/montee-escaliers.png',
+  'Marche': '/assets/cardio/marche.svg',
+  'Vélo extérieur': '/assets/cardio/velo-exterieur.png',
+  'Natation': '/assets/cardio/natation.png',
+  'Boxe': '/assets/cardio/boxe.png',
+  'Step aérobic': '/assets/cardio/step-aerobic.png',
+  'Cordes ondulatoires': '/assets/cardio/cordes-ondulatoires.png',
+};
 
 const ENDURANCE_SOURCE_LABEL: Record<'fc' | 'met' | 'puissance' | 'vitesse' | 'resistance', string> = {
   fc: 'FC',
@@ -107,6 +177,29 @@ function getZoneFromLabelOrNumber(zone?: 1 | 2 | 3 | 4 | 5): typeof ENDURANCE_ZO
   return ENDURANCE_ZONES[zone];
 }
 
+const COUNTDOWN_PRESETS_MIN = [5, 10, 15, 20, 30, 45, 60];
+
+function formatInputTimeHHMM(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function resolveEndTimeEpochMs(hhmm: string): { epochMs: number; isTomorrow: boolean } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(h, m, 0, 0);
+  let isTomorrow = false;
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+    isTomorrow = true;
+  }
+  return { epochMs: target.getTime(), isTomorrow };
+}
+
 export function CardioView({
   sessions,
   pedometer,
@@ -115,6 +208,7 @@ export function CardioView({
   lengthUnit = 'cm',
   latestWeightKg,
   weeklyCardioMinGoal,
+  onUpdateWeeklyCardioGoal,
   onAddSession,
   onDeleteSession,
   onAddPedometer,
@@ -123,11 +217,44 @@ export function CardioView({
   onDeletePedometers,
 }: CardioViewProps) {
   const [cardioTab, setCardioTab] = useState<'cardio' | 'pedometer'>('cardio');
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [draftGoalMin, setDraftGoalMin] = useState(String(weeklyCardioMinGoal));
+
+  const openGoalEditor = () => {
+    setDraftGoalMin(String(weeklyCardioMinGoal));
+    setEditingGoal(true);
+  };
+
+  const commitGoalEdit = (value?: number) => {
+    const raw = value !== undefined ? value : parseInt(draftGoalMin, 10);
+    if (!Number.isFinite(raw) || raw < 10) return;
+    const clamped = Math.min(1500, Math.round(raw));
+    onUpdateWeeklyCardioGoal?.(clamped);
+    setDraftGoalMin(String(clamped));
+    setEditingGoal(false);
+  };
 
   // Live timer state
   const [activity, setActivity] = useState<CardioActivity>('Course à pied');
   const [timerSec, setTimerSec] = useState(0);
   const [running, setRunning] = useState(false);
+
+  // Target countdown / end-time + customizable alarm state
+  const [timerTargetMode, setTimerTargetMode] = useState<'none' | 'countdown' | 'endTime'>('none');
+  const [targetTotalSec, setTargetTotalSec] = useState<number | null>(null);
+  const [targetEndEpochMs, setTargetEndEpochMs] = useState<number | null>(null);
+  const [targetPanelOpen, setTargetPanelOpen] = useState(false);
+  const [draftTargetMode, setDraftTargetMode] = useState<'countdown' | 'endTime'>('countdown');
+  const [draftCountdownMin, setDraftCountdownMin] = useState('20');
+  const [draftCountdownSec, setDraftCountdownSec] = useState('0');
+  const [draftEndTime, setDraftEndTime] = useState(() =>
+    formatInputTimeHHMM(new Date(Date.now() + 30 * 60_000))
+  );
+  const [alarmPrefs, setAlarmPrefs] = useState<CardioAlarmPrefs>(() => loadAlarmPrefs());
+  const [alarmRinging, setAlarmRinging] = useState(false);
+  const [alarmFiredKey, setAlarmFiredKey] = useState<string | null>(null);
+  const [alarmError, setAlarmError] = useState<string | null>(null);
+  const alarmFileInputRef = useRef<HTMLInputElement>(null);
 
   // Live wall-clock date/time for real-time display
   const [nowTs, setNowTs] = useState(() => Date.now());
@@ -151,7 +278,7 @@ export function CardioView({
   const [blePickerOpen, setBlePickerOpen] = useState(false);
 
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const autoTimerStartedRef = useRef(false);
+  const lastHandledAutoSaveAtRef = useRef<number | null>(null);
 
   const liveMachine = btSnap.mergedLive;
   const activeDevices = btSnap.activeDevices;
@@ -161,6 +288,11 @@ export function CardioView({
   const isBtReconnecting =
     activeDevices.length > 0 &&
     activeDevices.every((d) => d.state === 'reconnecting');
+  const machineSessionActive = btSnap.sessionState === 'active';
+  const machineSessionPaused = btSnap.sessionState === 'paused';
+  const machineSessionStopped = btSnap.sessionState === 'stopped';
+  const isMachineSessionDriven =
+    machineSessionActive || machineSessionPaused || (machineSessionStopped && btSnap.sessionElapsedSec > 0);
 
   // Legacy btStatus adapter for existing layout checks
   const btStatus: CardioBluetoothStatus = {
@@ -185,57 +317,95 @@ export function CardioView({
     message: btSnap.lastError || btSnap.statusMessage || undefined,
   };
 
-  // Subscribe to persistent multi-device manager (does NOT disconnect on tab switch!)
+  // Subscribe to persistent multi-device manager & trigger immediate saved-device check
   useEffect(() => {
     const unsubscribe = cardioDeviceManager.subscribe((next) => {
       setBtSnap(next);
     });
+    void cardioDeviceManager.tryAutoConnectSaved();
     return unsubscribe;
   }, []);
 
-  // Sync merged live metrics into form fields and timer
+  // Sync merged live / peak machine metrics into form fields (timer is driven directly by cardioDeviceManager)
   useEffect(() => {
-    if (!liveMachine) return;
+    if (btSnap.sessionSaved) return;
 
-    setActivity(liveMachine.suggestedActivity);
+    if (btSnap.sessionActivity) {
+      setActivity(btSnap.sessionActivity);
+    } else if (liveMachine) {
+      setActivity(liveMachine.suggestedActivity);
+    }
 
-    if (liveMachine.distanceKm !== undefined && liveMachine.distanceKm > 0) {
-      setDistanceKm(String(liveMachine.distanceKm));
+    const effectiveDist = btSnap.sessionPeakDistanceKm ?? liveMachine?.distanceKm;
+    if (effectiveDist !== undefined && effectiveDist > 0) {
+      setDistanceKm(String(effectiveDist));
     }
-    if (liveMachine.calories !== undefined && liveMachine.calories > 0) {
-      setCalories(String(liveMachine.calories));
+    const effectiveCal = btSnap.sessionPeakCalories ?? liveMachine?.calories;
+    if (effectiveCal !== undefined && effectiveCal > 0) {
+      setCalories(String(Math.round(effectiveCal)));
     }
-    if (liveMachine.inclinePct !== undefined) {
-      setInclinePct(String(liveMachine.inclinePct));
+    const effectiveIncline = btSnap.sessionInclinePct ?? liveMachine?.inclinePct;
+    if (effectiveIncline !== undefined && effectiveIncline !== null) {
+      setInclinePct(String(effectiveIncline));
     }
     if (btSnap.avgHr !== null) {
       setAvgHr(String(btSnap.avgHr));
     }
-    if (liveMachine.elapsedSec !== undefined && liveMachine.elapsedSec >= 0) {
-      setTimerSec(liveMachine.elapsedSec);
-      if (autoTimerStartedRef.current) {
-        autoTimerStartedRef.current = false;
-        setRunning(false);
-      }
-    } else if (
-      !btSnap.machineSuppliesElapsed &&
-      !autoTimerStartedRef.current &&
-      ((liveMachine.speedKmh ?? 0) > 0 ||
-        (liveMachine.cadenceRpm ?? 0) > 0 ||
-        (liveMachine.powerWatts ?? 0) > 0 ||
-        (liveMachine.heartRateBpm ?? 0) > 0)
-    ) {
-      autoTimerStartedRef.current = true;
-      setRunning(true);
+    if (isMachineSessionDriven) {
+      setRunning(false);
+      setTimerSec(btSnap.sessionElapsedSec);
     }
-  }, [liveMachine, btSnap.avgHr, btSnap.machineSuppliesElapsed]);
+  }, [
+    liveMachine,
+    btSnap.sessionSaved,
+    btSnap.sessionActivity,
+    btSnap.sessionPeakDistanceKm,
+    btSnap.sessionPeakCalories,
+    btSnap.sessionInclinePct,
+    btSnap.avgHr,
+    btSnap.sessionElapsedSec,
+    isMachineSessionDriven,
+  ]);
 
-  // Keep real-time clock ticking while on Cardio tab (1s while connected, 30s otherwise)
+  // Clear form fields automatically after a machine-triggered auto-save completes
   useEffect(() => {
-    const interval = isBtConnected || running ? 1000 : 30000;
+    if (
+      btSnap.lastAutoSavedAt &&
+      btSnap.lastAutoSavedAt !== lastHandledAutoSaveAtRef.current
+    ) {
+      lastHandledAutoSaveAtRef.current = btSnap.lastAutoSavedAt;
+      setRunning(false);
+      setTimerSec(0);
+      setDistanceKm('');
+      setCalories('');
+      setAvgHr('');
+      setInclinePct('');
+      setManualEndurance('');
+      setNotes('');
+      setSessionDateIso(new Date().toISOString());
+    }
+  }, [btSnap.lastAutoSavedAt]);
+
+  // Keep real-time clock ticking while on Cardio tab (1s while connected/active/end-time set, 30s otherwise)
+  useEffect(() => {
+    const interval =
+      isBtConnected || running || machineSessionActive || timerTargetMode === 'endTime'
+        ? 1000
+        : 30000;
     const t = window.setInterval(() => setNowTs(Date.now()), interval);
     return () => window.clearInterval(t);
-  }, [isBtConnected, running]);
+  }, [isBtConnected, running, machineSessionActive, timerTargetMode]);
+
+  // Persist alarm preferences & stop any ringing loop on unmount
+  useEffect(() => {
+    saveAlarmPrefs(alarmPrefs);
+  }, [alarmPrefs]);
+
+  useEffect(() => {
+    return () => {
+      stopAlarmLoop();
+    };
+  }, []);
 
   // Screen Wake Lock so the phone/tablet stays synced without sleeping mid-workout
   useEffect(() => {
@@ -298,7 +468,6 @@ export function CardioView({
   }, [btSnap.hasReceivedReading, btSnap.sessionDateIso]);
 
   const resetSampleAccumulators = () => {
-    autoTimerStartedRef.current = false;
     cardioDeviceManager.resetSessionMetrics();
   };
 
@@ -442,7 +611,9 @@ export function CardioView({
   const saveCurrentSession = (fromLivePanel = false) => {
     const durationSec =
       fromLivePanel || mode === 'timer'
-        ? timerSec || liveMachine?.elapsedSec || 0
+        ? (isMachineSessionDriven ? btSnap.sessionElapsedSec : timerSec) ||
+          liveMachine?.elapsedSec ||
+          0
         : Math.round((parseFloat(manualMin) || 0) * 60);
 
     if (durationSec < 30) {
@@ -452,38 +623,49 @@ export function CardioView({
 
     const dist = distanceKm
       ? parseFloat(distanceKm.replace(',', '.'))
-      : liveMachine?.distanceKm;
-    const cal = calories ? parseInt(calories, 10) : liveMachine?.calories;
+      : btSnap.sessionPeakDistanceKm ?? liveMachine?.distanceKm;
+    const cal = calories
+      ? parseInt(calories, 10)
+      : btSnap.sessionPeakCalories ?? liveMachine?.calories;
     const hr = avgHr
       ? parseInt(avgHr, 10)
       : btSnap.avgHr ?? liveMachine?.heartRateBpm;
     const inc = inclinePct
       ? parseFloat(inclinePct.replace(',', '.'))
-      : liveMachine?.inclinePct;
+      : btSnap.sessionInclinePct ?? liveMachine?.inclinePct;
 
     const chosenEndurance = effectiveEndurance;
 
     onAddSession({
       id: generateId('cardio'),
-      activity: fromLivePanel && liveMachine ? liveMachine.suggestedActivity : activity,
-      date: liveMachine ? sessionDateIso : new Date().toISOString(),
+      activity:
+        fromLivePanel && (btSnap.sessionActivity || liveMachine?.suggestedActivity)
+          ? btSnap.sessionActivity || liveMachine!.suggestedActivity
+          : activity,
+      date: liveMachine || isMachineSessionDriven ? sessionDateIso : new Date().toISOString(),
       durationSec,
       distanceKm: dist !== undefined && Number.isFinite(dist) && dist > 0 ? dist : undefined,
-      calories: cal !== undefined && Number.isFinite(cal) && cal > 0 ? cal : undefined,
+      calories: cal !== undefined && Number.isFinite(cal) && cal > 0 ? Math.round(cal) : undefined,
       avgHeartRate: hr !== undefined && Number.isFinite(hr) && hr > 0 ? hr : undefined,
-      inclinePct: inc !== undefined && Number.isFinite(inc) ? inc : undefined,
+      inclinePct: inc !== undefined && inc !== null && Number.isFinite(inc) ? inc : undefined,
       enduranceZone: chosenEndurance?.zone,
       enduranceLabel: chosenEndurance?.label,
-      resistanceLevel: liveMachine?.resistanceLevel,
+      resistanceLevel: btSnap.sessionResistanceLevel ?? liveMachine?.resistanceLevel,
       avgSpeedKmh: btSnap.avgSpeedKmh ?? liveMachine?.speedKmh,
       avgPowerWatts: btSnap.avgPowerWatts ?? liveMachine?.powerWatts,
       avgCadenceRpm: btSnap.avgCadenceRpm ?? liveMachine?.cadenceRpm,
-      machineName: liveMachine?.deviceName || (isBtConnected ? btStatus.deviceName : undefined),
+      machineName:
+        btSnap.sessionMachineName ||
+        liveMachine?.deviceName ||
+        (isBtConnected ? btStatus.deviceName : undefined),
       notes: notes.trim() || undefined,
     });
 
     setRunning(false);
     setTimerSec(0);
+    stopAlarmLoop();
+    setAlarmRinging(false);
+    setAlarmFiredKey(null);
     setDistanceKm('');
     setCalories('');
     setAvgHr('');
@@ -491,7 +673,7 @@ export function CardioView({
     setManualEndurance('');
     setNotes('');
     setSessionDateIso(new Date().toISOString());
-    resetSampleAccumulators();
+    cardioDeviceManager.markSessionSaved(true);
     setFormMsg('Séance cardio enregistrée.');
     window.setTimeout(() => setFormMsg(null), 2500);
   };
@@ -501,7 +683,185 @@ export function CardioView({
     saveCurrentSession(false);
   };
 
-  const displayDurationSec = timerSec || liveMachine?.elapsedSec || 0;
+  const displayDurationSec = isMachineSessionDriven
+    ? btSnap.sessionElapsedSec
+    : timerSec || liveMachine?.elapsedSec || 0;
+
+  // Derived countdown / end-time target state
+  const activeTargetKey =
+    timerTargetMode === 'countdown' && targetTotalSec !== null
+      ? `countdown:${targetTotalSec}`
+      : timerTargetMode === 'endTime' && targetEndEpochMs !== null
+      ? `endTime:${targetEndEpochMs}`
+      : null;
+
+  const remainingSec = useMemo(() => {
+    if (timerTargetMode === 'countdown' && targetTotalSec !== null) {
+      return Math.max(0, targetTotalSec - displayDurationSec);
+    }
+    if (timerTargetMode === 'endTime' && targetEndEpochMs !== null) {
+      return Math.max(0, Math.ceil((targetEndEpochMs - nowTs) / 1000));
+    }
+    return null;
+  }, [timerTargetMode, targetTotalSec, targetEndEpochMs, displayDurationSec, nowTs]);
+
+  const targetProgressPct = useMemo(() => {
+    if (timerTargetMode === 'countdown' && targetTotalSec && targetTotalSec > 0 && remainingSec !== null) {
+      return Math.min(100, Math.max(0, ((targetTotalSec - remainingSec) / targetTotalSec) * 100));
+    }
+    if (timerTargetMode === 'endTime' && targetEndEpochMs !== null && remainingSec !== null) {
+      const totalApprox = Math.max(1, displayDurationSec + remainingSec);
+      return Math.min(100, Math.max(0, (displayDurationSec / totalApprox) * 100));
+    }
+    return 0;
+  }, [timerTargetMode, targetTotalSec, targetEndEpochMs, remainingSec, displayDurationSec]);
+
+  const targetClockLabel = useMemo(() => {
+    if (timerTargetMode === 'endTime' && targetEndEpochMs !== null) {
+      return new Date(targetEndEpochMs).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+    if (timerTargetMode === 'countdown' && remainingSec !== null && (running || machineSessionActive)) {
+      return new Date(nowTs + remainingSec * 1000).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+    return null;
+  }, [timerTargetMode, targetEndEpochMs, remainingSec, running, machineSessionActive, nowTs]);
+
+  // Trigger alarm once per active target when remainingSec hits 0
+  useEffect(() => {
+    if (!activeTargetKey || remainingSec !== 0 || alarmFiredKey === activeTargetKey) return;
+    setAlarmFiredKey(activeTargetKey);
+    setAlarmRinging(true);
+    if (alarmPrefs.autoStopOnEnd && !isMachineSessionDriven && running) {
+      setRunning(false);
+    }
+    void startAlarmLoop(alarmPrefs);
+    fireAlarmNotification(
+      'Kinetik — Temps écoulé !',
+      `Votre objectif cardio (${activity}) est atteint.`
+    );
+  }, [activeTargetKey, remainingSec, alarmFiredKey, alarmPrefs, isMachineSessionDriven, running, activity]);
+
+  const handleOpenTargetPanel = () => {
+    unlockAlarmAudio();
+    if (!targetPanelOpen) {
+      if (timerTargetMode === 'endTime' && targetEndEpochMs !== null) {
+        setDraftTargetMode('endTime');
+        setDraftEndTime(formatInputTimeHHMM(new Date(targetEndEpochMs)));
+      } else if (timerTargetMode === 'countdown' && targetTotalSec !== null) {
+        setDraftTargetMode('countdown');
+        const rem = Math.max(0, targetTotalSec - displayDurationSec);
+        setDraftCountdownMin(String(Math.floor(rem / 60)));
+        setDraftCountdownSec(String(rem % 60));
+      } else {
+        setDraftEndTime(formatInputTimeHHMM(new Date(Date.now() + 30 * 60_000)));
+      }
+      setAlarmError(null);
+    }
+    setTargetPanelOpen((v) => !v);
+  };
+
+  const handleApplyTarget = () => {
+    unlockAlarmAudio();
+    setAlarmError(null);
+    stopAlarmLoop();
+    setAlarmRinging(false);
+    setAlarmFiredKey(null);
+
+    if (draftTargetMode === 'countdown') {
+      const mins = Math.max(0, parseInt(draftCountdownMin, 10) || 0);
+      const secs = Math.max(0, Math.min(59, parseInt(draftCountdownSec, 10) || 0));
+      const deltaSec = mins * 60 + secs;
+      if (deltaSec < 5) {
+        setAlarmError('Entrez une durée d’au moins 5 secondes.');
+        return;
+      }
+      setTimerTargetMode('countdown');
+      // Always count down `deltaSec` from the current elapsed time so it works before OR during a workout
+      setTargetTotalSec(displayDurationSec + deltaSec);
+      setTargetEndEpochMs(null);
+      setTargetPanelOpen(false);
+      return;
+    }
+
+    const resolved = resolveEndTimeEpochMs(draftEndTime);
+    if (!resolved) {
+      setAlarmError('Choisissez une heure de fin valide (ex. 19:30).');
+      return;
+    }
+    setTimerTargetMode('endTime');
+    setTargetEndEpochMs(resolved.epochMs);
+    setTargetTotalSec(null);
+    setNowTs(Date.now());
+    setTargetPanelOpen(false);
+  };
+
+  const handleClearTarget = () => {
+    stopAlarmLoop();
+    setAlarmRinging(false);
+    setAlarmFiredKey(null);
+    setTimerTargetMode('none');
+    setTargetTotalSec(null);
+    setTargetEndEpochMs(null);
+    setAlarmError(null);
+  };
+
+  const handleSnooze5Min = () => {
+    unlockAlarmAudio();
+    stopAlarmLoop();
+    setAlarmRinging(false);
+    setAlarmFiredKey(null);
+    if (timerTargetMode === 'endTime') {
+      setTargetEndEpochMs(Date.now() + 5 * 60_000);
+      setNowTs(Date.now());
+    } else {
+      setTimerTargetMode('countdown');
+      setTargetTotalSec(displayDurationSec + 5 * 60);
+    }
+  };
+
+  const handleImportAlarmFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAlarmError(null);
+    try {
+      const saved = await saveCustomAlarmAudio(file);
+      const next: CardioAlarmPrefs = {
+        ...alarmPrefs,
+        soundId: 'custom',
+        customSoundName: saved.name,
+      };
+      setAlarmPrefs(next);
+      void previewAlarmSound(next);
+    } catch (err) {
+      setAlarmError(err instanceof Error ? err.message : 'Impossible d’importer ce son.');
+    }
+  };
+
+  const handleRemoveCustomAlarm = async () => {
+    stopAlarmLoop();
+    await deleteCustomAlarmAudio();
+    setAlarmPrefs((prev) => ({
+      ...prev,
+      soundId: prev.soundId === 'custom' ? 'classic' : prev.soundId,
+      customSoundName: null,
+    }));
+  };
+
+  const displayDistanceKm =
+    btSnap.sessionPeakDistanceKm !== null && (machineSessionActive || machineSessionPaused || machineSessionStopped)
+      ? btSnap.sessionPeakDistanceKm
+      : liveMachine?.distanceKm;
+  const displayCalories =
+    btSnap.sessionPeakCalories !== null && (machineSessionActive || machineSessionPaused || machineSessionStopped)
+      ? Math.round(btSnap.sessionPeakCalories)
+      : liveMachine?.calories;
   const displayMinutes = Math.floor(displayDurationSec / 60);
   const progressPct = Math.min(
     100,
@@ -553,15 +913,17 @@ export function CardioView({
               Boolean(btStatus.lastSyncAt) ||
               btStatus.state === 'error' ||
               btStatus.blockedByPolicy ||
+              !btSnap.supported ||
               savedDevices.length > 0 ||
               activeDevices.length > 0 ||
-              Boolean(liveMachine)
+              Boolean(liveMachine) ||
+              Boolean(btSnap.lastAutoSavedSummary)
                 ? 'bg-white rounded-2xl border border-[#E5E9F0] p-4 sm:p-5 space-y-4'
                 : ''
             }
           >
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy) && (
+          {(isBtConnected || isBtReconnecting || btStatus.lastSyncAt || btStatus.state === 'error' || btStatus.blockedByPolicy || !btSnap.supported) && (
             <div className="min-w-0">
               {(isBtConnected || isBtReconnecting) && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -572,11 +934,24 @@ export function CardioView({
                           activeDevices[0]?.machineLabel ? ` (${activeDevices[0].machineLabel})` : ''
                         }`}
                   </h2>
-                  {isBtLive && (
+                  {machineSessionActive && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D]">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse" />
-                      En direct
+                      Séance en cours
                       {btStatus.lastSyncAt ? ` · ${formatClockTime(btStatus.lastSyncAt)}` : ''}
+                    </span>
+                  )}
+                  {machineSessionPaused && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                      En pause (machine)
+                    </span>
+                  )}
+                  {!machineSessionActive && !machineSessionPaused && isBtLive && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#334155]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
+                      {machineSessionStopped && btSnap.sessionSaved
+                        ? 'Terminée · sauvegardée'
+                        : 'Prêt · lancez la machine'}
                     </span>
                   )}
                   {isBtReconnecting && (
@@ -586,7 +961,12 @@ export function CardioView({
                   )}
                 </div>
               )}
-              {(btStatus.state === 'error' || btStatus.blockedByPolicy) && (
+              {!btSnap.supported && (
+                <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+                  Ce navigateur ne prend pas en charge Web Bluetooth (ex. Safari/iOS). Utilisez Chrome ou Edge en HTTPS (ou l’application Android) pour la détection automatique des machines cardio ; la saisie manuelle reste disponible ici.
+                </p>
+              )}
+              {btSnap.supported && (btStatus.state === 'error' || btStatus.blockedByPolicy) && (
                 <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5 max-w-2xl">
                   {btStatus.message ||
                     'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans Chrome ou l’application Android.'}
@@ -596,7 +976,7 @@ export function CardioView({
           )}
 
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-            {isBtConnected && displayDurationSec >= 30 && (
+            {(isBtConnected || isMachineSessionDriven) && displayDurationSec >= 30 && !btSnap.sessionSaved && (
               <button
                 type="button"
                 onClick={() => saveCurrentSession(true)}
@@ -641,35 +1021,77 @@ export function CardioView({
           </div>
         </div>
 
+        {/* Auto-saved confirmation banner */}
+        {btSnap.lastAutoSavedSummary && (
+          <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0" />
+              <p className="text-xs sm:text-sm font-medium text-[#166534] truncate">
+                Séance sauvegardée automatiquement : {btSnap.lastAutoSavedSummary}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Fermer la notification"
+              onClick={() => cardioDeviceManager.clearLastAutoSaved()}
+              className="w-6 h-6 rounded-md flex items-center justify-center text-[#166534]/70 hover:text-[#166534] hover:bg-white/60 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Saved & Simultaneously Connected Devices List */}
         {(savedDevices.length > 0 || activeDevices.length > 0) && (
           <div className="space-y-2.5 pt-3 border-t border-[#F1F4F8]">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs font-semibold text-[#374151]">
                 Appareils enregistrés ({savedDevices.length})
               </p>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={btSnap.autoConnectEnabled}
-                onClick={() =>
-                  cardioDeviceManager.toggleGlobalAutoConnect(!btSnap.autoConnectEnabled)
-                }
-                className="inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer"
-              >
-                <span>Connexion auto</span>
-                <span
-                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                    btSnap.autoConnectEnabled ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
-                  }`}
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={btSnap.autoConnectEnabled}
+                  onClick={() =>
+                    cardioDeviceManager.toggleGlobalAutoConnect(!btSnap.autoConnectEnabled)
+                  }
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer"
                 >
+                  <span>Détection auto</span>
                   <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-                      btSnap.autoConnectEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                      btSnap.autoConnectEnabled ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
                     }`}
-                  />
-                </span>
-              </button>
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                        btSnap.autoConnectEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={btSnap.autoSaveEnabled}
+                  onClick={() => cardioDeviceManager.toggleAutoSave(!btSnap.autoSaveEnabled)}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer"
+                >
+                  <span>Sauvegarde auto</span>
+                  <span
+                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                      btSnap.autoSaveEnabled ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                        btSnap.autoSaveEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -807,7 +1229,7 @@ export function CardioView({
           </div>
         )}
 
-        {(isBtConnected || liveMachine) && (
+        {(isBtConnected || liveMachine || isMachineSessionDriven) && (
           <div className="space-y-3 pt-3 border-t border-[#F1F4F8]">
             {/* Primary real-time metrics requested: Minutes, Date, Calories, Distance, Type */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
@@ -843,24 +1265,31 @@ export function CardioView({
                   Calories
                 </p>
                 <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5 leading-tight">
-                  {liveMachine?.calories !== undefined ? `${liveMachine.calories}` : '—'}
-                  {liveMachine?.calories !== undefined && (
+                  {displayCalories !== undefined ? `${displayCalories}` : '—'}
+                  {displayCalories !== undefined && (
                     <span className="text-xs font-normal text-[#6B7280] ml-1">kcal</span>
                   )}
                 </p>
+                {btSnap.caloriesSource === 'estimated' && (
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">estimées</p>
+                )}
               </div>
 
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3">
                 <p className="text-[11px] text-[#6B7280]">Distance</p>
                 <p className="text-lg font-bold font-mono tabular-nums text-[#111827] mt-0.5 leading-tight">
-                  {liveMachine?.distanceKm !== undefined ? `${liveMachine.distanceKm}` : '—'}
-                  {liveMachine?.distanceKm !== undefined && (
+                  {displayDistanceKm !== undefined ? `${displayDistanceKm}` : '—'}
+                  {displayDistanceKm !== undefined && (
                     <span className="text-xs font-normal text-[#6B7280] ml-1">km</span>
                   )}
                 </p>
-                {liveMachine?.speedKmh !== undefined && (
+                {(liveMachine?.speedKmh !== undefined || btSnap.distanceSource === 'estimated') && (
                   <p className="text-[11px] text-[#6B7280] font-mono tabular-nums mt-0.5">
-                    {liveMachine.speedKmh} km/h
+                    {liveMachine?.speedKmh !== undefined ? `${liveMachine.speedKmh} km/h` : ''}
+                    {liveMachine?.speedKmh !== undefined && btSnap.distanceSource === 'estimated'
+                      ? ' · '
+                      : ''}
+                    {btSnap.distanceSource === 'estimated' ? 'est.' : ''}
                   </p>
                 )}
               </div>
@@ -868,7 +1297,7 @@ export function CardioView({
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3 col-span-2 sm:col-span-1">
                 <p className="text-[11px] text-[#6B7280]">Type de cardio</p>
                 <p className="text-sm font-semibold text-[#111827] mt-1 leading-tight truncate">
-                  {liveMachine?.suggestedActivity || activity}
+                  {btSnap.sessionActivity || liveMachine?.suggestedActivity || activity}
                 </p>
                 <p className="text-[11px] text-[#6B7280] mt-1 truncate">
                   {liveMachine?.machineLabel || btStatus.machineLabel || 'En attente de signal'}
@@ -1016,21 +1445,98 @@ export function CardioView({
       {/* KPI Strip (Cardio + Podomètre sur 7 jours) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4">
-          <span className="text-xs text-[#6B7280]">Minutes (7 derniers jours)</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-[#6B7280]">Minutes (7 derniers jours)</span>
+            {onUpdateWeeklyCardioGoal && !editingGoal && (
+              <button
+                type="button"
+                onClick={openGoalEditor}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#4B5563] hover:text-[#111827] cursor-pointer transition-colors"
+                title="Modifier l’objectif cardio par semaine"
+              >
+                <Pencil className="w-3 h-3" />
+                Objectif
+              </button>
+            )}
+          </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
             {weeklyStats.totalMin}
             <span className="text-sm font-normal text-[#6B7280] ml-1">/ {weeklyCardioMinGoal} min</span>
           </p>
           <div className="h-1.5 w-full bg-[#F1F4F8] rounded-full mt-2.5 overflow-hidden">
             <div
-              className="h-full bg-[#DC3B2A] rounded-full transition-all duration-300"
+              className={`h-full rounded-full transition-all duration-300 ${
+                progressPct >= 100 ? 'bg-emerald-600' : 'bg-[#DC3B2A]'
+              }`}
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          {weeklyStats.pedoMin > 0 && (
-            <p className="text-[11px] text-[#6B7280] mt-1.5 tabular-nums">
-              dont {weeklyStats.pedoMin} min podomètre
-            </p>
+          {!editingGoal ? (
+            <div className="flex items-center justify-between gap-2 mt-1.5">
+              <span className="text-[11px] text-[#6B7280] tabular-nums">
+                {weeklyStats.pedoMin > 0
+                  ? `dont ${weeklyStats.pedoMin} min podomètre`
+                  : progressPct >= 100
+                  ? 'Objectif atteint !'
+                  : `${progressPct}% de l’objectif`}
+              </span>
+              {weeklyStats.pedoMin > 0 && (
+                <span className="text-[11px] text-[#6B7280] tabular-nums">{progressPct}%</span>
+              )}
+            </div>
+          ) : (
+            <div className="mt-3 pt-2.5 border-t border-[#E5E9F0] space-y-2">
+              <div className="flex flex-wrap gap-1">
+                {[60, 90, 120, 150, 180, 240].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => commitGoalEdit(preset)}
+                    className={`h-6 px-2 rounded-md text-[11px] font-medium border cursor-pointer tabular-nums transition-colors ${
+                      weeklyCardioMinGoal === preset
+                        ? 'border-[#111827] bg-[#111827] text-white'
+                        : 'border-[#E5E9F0] bg-[#F7F8FA] text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min="10"
+                  max="1500"
+                  value={draftGoalMin}
+                  onChange={(e) => setDraftGoalMin(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitGoalEdit();
+                    } else if (e.key === 'Escape') {
+                      setEditingGoal(false);
+                    }
+                  }}
+                  aria-label="Objectif cardio en minutes par semaine"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-[#E5E9F0] font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitGoalEdit()}
+                  className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-medium hover:bg-[#1F2937] cursor-pointer shrink-0"
+                >
+                  OK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingGoal(false)}
+                  aria-label="Annuler la modification de l’objectif"
+                  className="h-8 w-8 rounded-lg border border-[#E5E9F0] text-[#6B7280] hover:text-[#111827] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           )}
         </div>
         <div className="bg-white rounded-2xl border border-[#E5E9F0] p-4">
@@ -1104,56 +1610,509 @@ export function CardioView({
           {/* Activity selector */}
           <div>
             <label className="block text-xs font-medium text-[#374151] mb-1.5">Type de cardio</label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ACTIVITIES.map((act) => (
-                <button
-                  key={act}
-                  type="button"
-                  onClick={() => setActivity(act)}
-                  className={`px-3 py-2 rounded-xl text-xs font-medium text-left border transition-colors cursor-pointer truncate ${
-                    activity === act
-                      ? 'border-[#111827] bg-[#111827] text-white'
-                      : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  {act}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
+              {ACTIVITIES.map((act) => {
+                const icon = ACTIVITY_ICONS[act];
+                const isSelected = activity === act;
+                return (
+                  <button
+                    key={act}
+                    type="button"
+                    title={act}
+                    onClick={() => setActivity(act)}
+                    className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-left border transition-colors cursor-pointer min-w-0 ${
+                      isSelected
+                        ? 'border-[#111827] bg-[#111827] text-white'
+                        : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {icon && (
+                      <img
+                        src={icon}
+                        alt=""
+                        aria-hidden="true"
+                        className={`w-5 h-5 object-contain shrink-0 ${
+                          isSelected ? 'brightness-0 invert' : 'opacity-80'
+                        }`}
+                      />
+                    )}
+                    <span className="truncate">{act}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Stopwatch OR Manual minutes */}
           {mode === 'timer' ? (
-            <div className="py-5 px-4 rounded-2xl bg-[#F7F8FA] text-center space-y-3">
-              <p className="text-4xl font-bold font-mono tabular-nums text-[#111827]">
-                {formatDuration(timerSec)}
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRunning((r) => !r)}
-                  className={`h-11 px-5 rounded-xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
-                    running
-                      ? 'bg-[#DC3B2A] text-white hover:bg-[#C23222]'
-                      : 'bg-[#111827] text-white hover:bg-[#1F2937]'
-                  }`}
-                >
-                  {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                  {running ? 'Pause' : timerSec > 0 ? 'Reprendre' : 'Démarrer'}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Réinitialiser le chronomètre"
-                  onClick={() => {
-                    setRunning(false);
-                    setTimerSec(0);
-                    autoTimerStartedRef.current = false;
-                  }}
-                  className="h-11 w-11 rounded-xl border border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827] flex items-center justify-center cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+            <div className="space-y-3">
+              <div
+                className={`py-5 px-4 rounded-2xl text-center space-y-3 transition-colors border ${
+                  alarmRinging
+                    ? 'bg-[#DC3B2A]/8 border-[#DC3B2A]'
+                    : 'bg-[#F7F8FA] border-transparent'
+                }`}
+              >
+                {alarmRinging && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#DC3B2A] text-white">
+                    <Bell className="w-4 h-4 animate-bounce shrink-0" />
+                    <span className="text-xs font-semibold">Temps écoulé !</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopAlarmLoop();
+                        setAlarmRinging(false);
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-white text-[#DC3B2A] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-white/90"
+                    >
+                      <BellOff className="w-3.5 h-3.5" />
+                      Arrêter l’alarme
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSnooze5Min}
+                      className="h-7 px-2.5 rounded-lg bg-white/20 text-white text-xs font-medium cursor-pointer hover:bg-white/30"
+                    >
+                      +5 min
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <p
+                    className={`text-4xl font-bold font-mono tabular-nums ${
+                      remainingSec !== null && remainingSec <= 300 && remainingSec > 0
+                        ? 'text-[#DC3B2A]'
+                        : alarmRinging
+                        ? 'text-[#DC3B2A]'
+                        : 'text-[#111827]'
+                    }`}
+                  >
+                    {remainingSec !== null
+                      ? formatDuration(remainingSec)
+                      : formatDuration(displayDurationSec)}
+                  </p>
+
+                  {timerTargetMode !== 'none' && remainingSec !== null && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-[#4B5563] tabular-nums">
+                      <span>Écoulé : {formatDuration(displayDurationSec)}</span>
+                      {targetClockLabel && <span>Fin prévue : {targetClockLabel}</span>}
+                      <button
+                        type="button"
+                        onClick={handleClearTarget}
+                        className="text-[#DC3B2A] hover:underline font-medium cursor-pointer"
+                      >
+                        Retirer
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {timerTargetMode !== 'none' && remainingSec !== null && (
+                  <div className="h-1.5 w-full max-w-xs mx-auto rounded-full bg-[#E5E9F0] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        alarmRinging || remainingSec <= 300 ? 'bg-[#DC3B2A]' : 'bg-[#111827]'
+                      }`}
+                      style={{ width: `${targetProgressPct}%` }}
+                    />
+                  </div>
+                )}
+
+                {isMachineSessionDriven ? (
+                  <p className="text-xs font-medium text-[#4B5563]">
+                    {machineSessionActive
+                      ? 'Synchronisé en direct avec la machine'
+                      : machineSessionPaused
+                      ? 'En pause sur la machine — reprenez ou arrêtez'
+                      : btSnap.sessionSaved
+                      ? 'Séance terminée et sauvegardée automatiquement'
+                      : 'Séance arrêtée sur la machine'}
+                  </p>
+                ) : null}
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAlarmAudio();
+                      stopAlarmLoop();
+                      setAlarmRinging(false);
+                      if (machineSessionStopped) {
+                        resetSampleAccumulators();
+                      }
+                      setRunning((r) => !r);
+                    }}
+                    disabled={machineSessionActive || machineSessionPaused}
+                    className={`h-11 px-5 rounded-xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                      running || machineSessionActive
+                        ? 'bg-[#DC3B2A] text-white hover:bg-[#C23222]'
+                        : 'bg-[#111827] text-white hover:bg-[#1F2937]'
+                    }`}
+                  >
+                    {running || machineSessionActive ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Play className="w-4 h-4" />
+                    )}
+                    {machineSessionActive
+                      ? 'Pilote : machine'
+                      : running
+                      ? 'Pause'
+                      : displayDurationSec > 0
+                      ? 'Reprendre'
+                      : 'Démarrer'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenTargetPanel}
+                    className={`h-11 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                      timerTargetMode !== 'none' || targetPanelOpen
+                        ? 'border-[#111827] bg-[#111827] text-white'
+                        : 'border-[#E5E9F0] bg-white text-[#374151] hover:text-[#111827]'
+                    }`}
+                    title="Configurer un compte à rebours ou une heure de fin avec alarme"
+                  >
+                    <AlarmClock className="w-4 h-4 shrink-0" />
+                    <span className="whitespace-nowrap">
+                      {timerTargetMode === 'endTime' && targetClockLabel
+                        ? `Fin ${targetClockLabel}`
+                        : timerTargetMode === 'countdown' && remainingSec !== null
+                        ? `Reste ${formatDuration(remainingSec)}`
+                        : 'Fin / Minuterie'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Réinitialiser le chronomètre"
+                    onClick={() => {
+                      stopAlarmLoop();
+                      setAlarmRinging(false);
+                      setAlarmFiredKey(null);
+                      setRunning(false);
+                      setTimerSec(0);
+                      if (timerTargetMode === 'countdown') {
+                        const mins = Math.max(0, parseInt(draftCountdownMin, 10) || 0);
+                        const secs = Math.max(0, Math.min(59, parseInt(draftCountdownSec, 10) || 0));
+                        const preset = mins * 60 + secs;
+                        setTargetTotalSec(preset >= 5 ? preset : targetTotalSec);
+                      }
+                      resetSampleAccumulators();
+                    }}
+                    className="h-11 w-11 rounded-xl border border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827] flex items-center justify-center cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
+
+              {/* Inline Countdown / End-Time & Alarm Settings Panel */}
+              {targetPanelOpen && (
+                <div className="rounded-2xl border border-[#E5E9F0] bg-white p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlarmClock className="w-4 h-4 text-[#111827]" />
+                      <h3 className="text-sm font-semibold text-[#111827]">
+                        Minuterie, heure de fin & alarme
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTargetPanelOpen(false)}
+                      aria-label="Fermer les réglages de minuterie"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Mode selector */}
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#F3F4F6] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftTargetMode('countdown');
+                        setAlarmError(null);
+                      }}
+                      className={`h-9 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                        draftTargetMode === 'countdown'
+                          ? 'bg-white text-[#111827] shadow-xs'
+                          : 'text-[#6B7280]'
+                      }`}
+                    >
+                      Compte à rebours
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftTargetMode('endTime');
+                        setAlarmError(null);
+                      }}
+                      className={`h-9 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                        draftTargetMode === 'endTime'
+                          ? 'bg-white text-[#111827] shadow-xs'
+                          : 'text-[#6B7280]'
+                      }`}
+                    >
+                      Heure de fin
+                    </button>
+                  </div>
+
+                  {draftTargetMode === 'countdown' ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {COUNTDOWN_PRESETS_MIN.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setDraftCountdownMin(String(m));
+                              setDraftCountdownSec('0');
+                              setAlarmError(null);
+                            }}
+                            className={`h-8 px-2.5 rounded-lg text-xs font-medium border cursor-pointer tabular-nums transition-colors ${
+                              draftCountdownMin === String(m) && draftCountdownSec === '0'
+                                ? 'border-[#111827] bg-[#111827] text-white'
+                                : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
+                            }`}
+                          >
+                            {m} min
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                            Minutes
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="300"
+                            value={draftCountdownMin}
+                            onChange={(e) => setDraftCountdownMin(e.target.value)}
+                            className="w-full h-10 px-3 rounded-xl border border-[#E5E9F0] font-mono tabular-nums text-sm focus:outline-none focus:border-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                            Secondes
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={draftCountdownSec}
+                            onChange={(e) => setDraftCountdownSec(e.target.value)}
+                            className="w-full h-10 px-3 rounded-xl border border-[#E5E9F0] font-mono tabular-nums text-sm focus:outline-none focus:border-[#111827]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-medium text-[#4B5563]">
+                        Heure d’arrêt souhaitée
+                      </label>
+                      <input
+                        type="time"
+                        value={draftEndTime}
+                        onChange={(e) => setDraftEndTime(e.target.value)}
+                        className="w-full h-11 px-3 rounded-xl border border-[#E5E9F0] font-mono tabular-nums text-sm focus:outline-none focus:border-[#111827]"
+                      />
+                      {(() => {
+                        const res = resolveEndTimeEpochMs(draftEndTime);
+                        if (!res) return null;
+                        const diffMin = Math.max(1, Math.round((res.epochMs - nowTs) / 60_000));
+                        return (
+                          <p className="text-[11px] text-[#6B7280] tabular-nums">
+                            Dans environ {diffMin} min
+                            {res.isTomorrow ? ' (demain)' : ''}.
+                          </p>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* Alarm sound selection */}
+                  <div className="space-y-2.5 pt-2 border-t border-[#E5E9F0]">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#111827]">
+                        Son de l’alarme
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void previewAlarmSound(alarmPrefs)}
+                        className="h-7 px-2.5 rounded-lg border border-[#E5E9F0] bg-[#F7F8FA] text-[11px] font-medium text-[#111827] hover:bg-[#ECEFF4] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        Tester
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {BUILTIN_ALARM_SOUNDS.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            const next: CardioAlarmPrefs = { ...alarmPrefs, soundId: s.id };
+                            setAlarmPrefs(next);
+                            void previewAlarmSound(next);
+                          }}
+                          className={`h-9 px-2.5 rounded-xl text-xs font-medium border text-left truncate cursor-pointer transition-colors ${
+                            alarmPrefs.soundId === s.id
+                              ? 'border-[#111827] bg-[#111827] text-white'
+                              : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Import custom audio from mobile device */}
+                    <div className="space-y-1.5">
+                      <input
+                        ref={alarmFileInputRef}
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac"
+                        onChange={(e) => void handleImportAlarmFile(e)}
+                        className="hidden"
+                      />
+                      {alarmPrefs.customSoundName ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: CardioAlarmPrefs = { ...alarmPrefs, soundId: 'custom' };
+                              setAlarmPrefs(next);
+                              void previewAlarmSound(next);
+                            }}
+                            className={`flex-1 min-w-0 h-9 px-3 rounded-xl text-xs font-medium border flex items-center gap-2 cursor-pointer transition-colors ${
+                              alarmPrefs.soundId === 'custom'
+                                ? 'border-[#111827] bg-[#111827] text-white'
+                                : 'border-[#E5E9F0] bg-white text-[#4B5563] hover:text-[#111827]'
+                            }`}
+                          >
+                            <Bell className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{alarmPrefs.customSoundName}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => alarmFileInputRef.current?.click()}
+                            className="h-9 px-2.5 rounded-xl border border-[#E5E9F0] text-xs font-medium text-[#374151] hover:bg-[#F7F8FA] cursor-pointer shrink-0"
+                            title="Remplacer le fichier audio"
+                          >
+                            Changer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveCustomAlarm()}
+                            aria-label="Supprimer le son importé"
+                            className="h-9 w-9 rounded-xl border border-[#E5E9F0] text-[#6B7280] hover:text-[#DC3B2A] flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => alarmFileInputRef.current?.click()}
+                          className="w-full h-10 px-3 rounded-xl border border-dashed border-[#C5CDD8] bg-[#F7F8FA] hover:bg-[#EFF2F6] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          Choisir une alarme sur mon appareil
+                        </button>
+                      )}
+                      <p className="text-[11px] text-[#6B7280]">
+                        Sélectionnez un fichier audio (MP3, WAV, M4A, OGG…) depuis votre téléphone.
+                      </p>
+                    </div>
+
+                    {/* Volume slider */}
+                    <div className="flex items-center gap-3">
+                      <span className="text-[11px] font-medium text-[#4B5563] shrink-0">
+                        Volume
+                      </span>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="1"
+                        step="0.05"
+                        value={alarmPrefs.volume}
+                        onChange={(e) =>
+                          setAlarmPrefs((prev) => ({
+                            ...prev,
+                            volume: parseFloat(e.target.value),
+                          }))
+                        }
+                        className="flex-1 accent-[#111827]"
+                      />
+                      <span className="text-[11px] font-mono tabular-nums text-[#6B7280] w-9 text-right">
+                        {Math.round(alarmPrefs.volume * 100)}%
+                      </span>
+                    </div>
+
+                    {/* Toggles */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#374151]">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={alarmPrefs.vibrate}
+                          onChange={(e) =>
+                            setAlarmPrefs((prev) => ({ ...prev, vibrate: e.target.checked }))
+                          }
+                          className="accent-[#111827] rounded"
+                        />
+                        Vibration
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={alarmPrefs.autoStopOnEnd}
+                          onChange={(e) =>
+                            setAlarmPrefs((prev) => ({
+                              ...prev,
+                              autoStopOnEnd: e.target.checked,
+                            }))
+                          }
+                          className="accent-[#111827] rounded"
+                        />
+                        Mettre le chrono en pause à la fin
+                      </label>
+                    </div>
+                  </div>
+
+                  {alarmError && (
+                    <p className="text-xs text-[#DC3B2A]">{alarmError}</p>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleApplyTarget}
+                      className="flex-1 h-10 rounded-xl bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] cursor-pointer transition-colors"
+                    >
+                      Activer la minuterie
+                    </button>
+                    {timerTargetMode !== 'none' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleClearTarget();
+                          setTargetPanelOpen(false);
+                        }}
+                        className="h-10 px-3 rounded-xl border border-[#E5E9F0] text-xs font-medium text-[#4B5563] hover:text-[#DC3B2A] cursor-pointer transition-colors"
+                      >
+                        Effacer
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div>

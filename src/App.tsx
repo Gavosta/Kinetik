@@ -36,6 +36,7 @@ import {
   loadTemplates,
   loadWeights,
   loadWorkouts,
+  normalizeExercises,
   saveBookmarks,
   saveCardio,
   saveExercises,
@@ -193,6 +194,7 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadBookmarks());
   const [workouts, setWorkouts] = useState<WorkoutSession[]>(() => loadWorkouts());
   const [cardio, setCardio] = useState<CardioSession[]>(() => loadCardio());
+  const [cardioLiveActive, setCardioLiveActive] = useState(false);
   const [pedometer, setPedometer] = useState<PedometerEntry[]>(() => loadPedometer());
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
   const [glucose, setGlucose] = useState<GlucoseEntry[]>(() => loadGlucose());
@@ -319,7 +321,7 @@ export default function App() {
       if (localEmpty && cacheHasData) {
         skipAutoSyncRef.current = true;
         setProfile(snap.profile);
-        setExercises(snap.exercises);
+        setExercises(normalizeExercises(snap.exercises));
         setBookmarks(snap.bookmarks);
         setWorkouts(snap.workouts);
         setCardio(snap.cardio);
@@ -613,6 +615,7 @@ export default function App() {
       )
     );
     syncNativePedometerProfile(profile.heightCm, latestWeightKgForPedo);
+    cardioDeviceManager.setUserWeightKg(latestWeightKgForPedo);
   }, [profile.heightCm, latestWeightKgForPedo]);
 
   useEffect(() => {
@@ -682,9 +685,26 @@ export default function App() {
     }
   }, []);
 
-  // Boot cardio multi-device manager so saved Bluetooth cardio devices auto-connect across tabs
+  // Boot cardio multi-device manager so saved Bluetooth cardio devices auto-connect & auto-save across tabs
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+
   useEffect(() => {
-    return cardioDeviceManager.subscribe(() => {});
+    cardioDeviceManager.setAutoSaveHandler((session) => {
+      setCardio((prev) => [session, ...prev]);
+      const mins = Math.max(1, Math.round(session.durationSec / 60));
+      const parts = [session.activity, `${mins} min`];
+      if (session.distanceKm) parts.push(`${session.distanceKm.toLocaleString('fr-FR')} km`);
+      if (session.calories) parts.push(`${session.calories} kcal`);
+      notifyRef.current(`Séance cardio sauvegardée automatiquement (${parts.join(' · ')}).`);
+    });
+    const unsubscribe = cardioDeviceManager.subscribe((snap) => {
+      setCardioLiveActive(snap.sessionState === 'active');
+    });
+    return () => {
+      unsubscribe();
+      cardioDeviceManager.setAutoSaveHandler(null);
+    };
   }, []);
 
   const handleDeletePedometers = (ids: string[]) => {
@@ -1617,7 +1637,15 @@ export default function App() {
                   {isSettings ? (
                     <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.2 : 1.9} />
                   ) : (
-                    item.label
+                    <span className="inline-flex items-center gap-1.5">
+                      {item.label}
+                      {item.id === 'cardio' && cardioLiveActive && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-[#15803D] animate-pulse"
+                          aria-label="Séance cardio en cours"
+                        />
+                      )}
+                    </span>
                   )}
                   {active && (
                     <span className="absolute left-0 right-0 -bottom-[19px] h-0.5 bg-[#DC3B2A]" />
@@ -1675,6 +1703,9 @@ export default function App() {
               onReadGlucoseAll={handleReadAllGlucose}
               dashboardLayout={dashboardLayout}
               onDashboardLayoutChange={setDashboardLayout}
+              onUpdateWeeklyWorkoutGoal={(goal) =>
+                setProfile((prev) => ({ ...prev, weeklyWorkoutGoal: goal }))
+              }
             />
           )}
 
@@ -1720,6 +1751,9 @@ export default function App() {
                     : undefined
                 }
                 weeklyCardioMinGoal={profile.weeklyCardioMinGoal}
+                onUpdateWeeklyCardioGoal={(goalMin) =>
+                  setProfile((prev) => ({ ...prev, weeklyCardioMinGoal: goalMin }))
+                }
                 onAddSession={handleAddCardio}
                 onDeleteSession={handleDeleteCardio}
                 onAddPedometer={handleAddPedometer}
@@ -1869,14 +1903,22 @@ export default function App() {
                 active ? 'text-[#DC3B2A]' : 'text-[#6B7280]'
               }`}
             >
-              {item.iconSrc ? (
-                <span
-                  aria-hidden="true"
-                  className="w-[22px] h-[22px] inline-block bg-current sante-icon-mask"
-                />
-              ) : (
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.8} />
-              )}
+              <span className="relative inline-flex items-center justify-center">
+                {item.iconSrc ? (
+                  <span
+                    aria-hidden="true"
+                    className="w-[22px] h-[22px] inline-block bg-current sante-icon-mask"
+                  />
+                ) : (
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.8} />
+                )}
+                {item.id === 'cardio' && cardioLiveActive && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#15803D] animate-pulse absolute -top-0.5 -right-1"
+                    aria-label="Séance cardio en cours"
+                  />
+                )}
+              </span>
               {!isSettings && (
                 <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
                   {item.shortLabel || item.label}

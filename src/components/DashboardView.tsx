@@ -24,6 +24,7 @@ import {
   ListChecks,
   Maximize2,
   Minimize2,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -93,6 +94,7 @@ interface DashboardViewProps {
   onReadGlucoseAll?: () => void;
   dashboardLayout?: DashboardLayoutState;
   onDashboardLayoutChange?: (next: DashboardLayoutState) => void;
+  onUpdateWeeklyWorkoutGoal?: (goal: number) => void;
 }
 
 export function DashboardView({
@@ -116,7 +118,26 @@ export function DashboardView({
   onReadGlucoseAll,
   dashboardLayout,
   onDashboardLayoutChange,
+  onUpdateWeeklyWorkoutGoal,
 }: DashboardViewProps) {
+  const [editingWorkoutGoal, setEditingWorkoutGoal] = useState(false);
+  const [draftWorkoutGoal, setDraftWorkoutGoal] = useState(String(profile.weeklyWorkoutGoal));
+
+  const openWorkoutGoalEditor = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDraftWorkoutGoal(String(profile.weeklyWorkoutGoal));
+    setEditingWorkoutGoal(true);
+  };
+
+  const commitWorkoutGoal = (value?: number) => {
+    const raw = value !== undefined ? value : parseInt(draftWorkoutGoal, 10);
+    if (!Number.isFinite(raw) || raw < 1) return;
+    const clamped = Math.min(14, Math.round(raw));
+    onUpdateWeeklyWorkoutGoal?.(clamped);
+    setDraftWorkoutGoal(String(clamped));
+    setEditingWorkoutGoal(false);
+  };
+
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -437,7 +458,6 @@ export function DashboardView({
             workouts={workouts}
             exercises={exercises}
             unit={profile.unit}
-            onStartWorkout={onStartWorkout}
             onDeleteWorkoutSets={onDeleteWorkoutSets}
           />
         );
@@ -459,20 +479,102 @@ export function DashboardView({
               </p>
             </button>
 
-            <button
-              type="button"
-              onClick={() => !isEditing && onStartWorkout()}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => !isEditing && !editingWorkoutGoal && onStartWorkout()}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if ((e.key === 'Enter' || e.key === ' ') && !isEditing && !editingWorkoutGoal) {
+                  e.preventDefault();
+                  onStartWorkout();
+                }
+              }}
               className="text-left bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 hover:border-[#C5CDD8] hover:shadow-[0_4px_12px_rgba(17,24,39,0.05)] transition-all duration-200 cursor-pointer"
             >
-              <span className="text-xs text-[#6B7280]">Séances musculation (7j)</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[#6B7280]">Séances musculation (7j)</span>
+                {onUpdateWeeklyWorkoutGoal && !editingWorkoutGoal && !isEditing && (
+                  <button
+                    type="button"
+                    onClick={openWorkoutGoalEditor}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#4B5563] hover:text-[#111827] cursor-pointer transition-colors shrink-0"
+                    title="Modifier le nombre de séances voulu par semaine (n’affecte pas le streak)"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    Objectif
+                  </button>
+                )}
+              </div>
               <p className="text-2xl font-bold font-mono tabular-nums text-[#111827] mt-1">
                 {weekly.workoutCount}
                 <span className="text-sm font-normal text-[#6B7280] ml-1">/ {profile.weeklyWorkoutGoal}</span>
               </p>
-              <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
-                Volume : {formatWeight(weekly.volumeKg, profile.unit)}
-              </p>
-            </button>
+              {!editingWorkoutGoal ? (
+                <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+                  Volume : {formatWeight(weekly.volumeKg, profile.unit)}
+                </p>
+              ) : (
+                <div
+                  className="mt-2.5 pt-2 border-t border-[#E5E9F0] space-y-2 cursor-default"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex flex-wrap gap-1">
+                    {[1, 2, 3, 4, 5, 6, 7].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => commitWorkoutGoal(preset)}
+                        className={`h-6 w-6 rounded-md text-[11px] font-medium border cursor-pointer tabular-nums transition-colors ${
+                          profile.weeklyWorkoutGoal === preset
+                            ? 'border-[#111827] bg-[#111827] text-white'
+                            : 'border-[#E5E9F0] bg-[#F7F8FA] text-[#4B5563] hover:text-[#111827]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      max="14"
+                      value={draftWorkoutGoal}
+                      onChange={(e) => setDraftWorkoutGoal(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitWorkoutGoal();
+                        } else if (e.key === 'Escape') {
+                          setEditingWorkoutGoal(false);
+                        }
+                      }}
+                      aria-label="Nombre de séances voulu par semaine"
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-[#E5E9F0] font-mono tabular-nums text-xs focus:outline-none focus:border-[#111827]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => commitWorkoutGoal()}
+                      className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-medium hover:bg-[#1F2937] cursor-pointer shrink-0"
+                    >
+                      OK
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingWorkoutGoal(false)}
+                      aria-label="Annuler"
+                      className="h-8 w-8 rounded-lg border border-[#E5E9F0] text-[#6B7280] hover:text-[#111827] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[#6B7280]">
+                    Ne modifie pas le streak du calendrier (min. 3 séances / sem.).
+                  </p>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

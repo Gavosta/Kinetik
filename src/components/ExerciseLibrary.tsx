@@ -56,6 +56,7 @@ const EQUIPMENT_OPTIONS: EquipmentType[] = [
   'Poulie',
   'Élastique',
   'Poids du corps',
+  'Cardio',
 ];
 
 type GroupFilter = MuscleGroup | 'all' | 'bookmarks';
@@ -180,6 +181,42 @@ export function ExerciseLibrary({
     }
     return map;
   }, [exercises]);
+
+  const groupScopedExercises = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return exercises.filter((ex) => {
+      if (groupFilter === 'bookmarks' && !bookmarks.includes(ex.id)) return false;
+      if (groupFilter !== 'all' && groupFilter !== 'bookmarks' && ex.muscleGroup !== groupFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${ex.name} ${ex.frenchName} ${ex.equipment} ${ex.muscleGroup}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [exercises, bookmarks, groupFilter, searchQuery]);
+
+  const equipmentCounts = useMemo(() => {
+    const map: Partial<Record<EquipmentType, number>> = {};
+    for (const ex of groupScopedExercises) {
+      map[ex.equipment] = (map[ex.equipment] || 0) + 1;
+    }
+    return map;
+  }, [groupScopedExercises]);
+
+  const visibleEquipmentOptions = useMemo(
+    () =>
+      EQUIPMENT_OPTIONS.filter(
+        (eq) => (equipmentCounts[eq] || 0) > 0 || equipmentFilter === eq
+      ),
+    [equipmentCounts, equipmentFilter]
+  );
+
+  const selectGroup = (next: GroupFilter) => {
+    setGroupFilter(next);
+    setEquipmentFilter('all');
+  };
 
   const handleQuickAdd = (exercise: Exercise) => {
     setTargetModalExercise(exercise);
@@ -597,7 +634,7 @@ export function ExerciseLibrary({
               <button
                 key={mg.id}
                 type="button"
-                onClick={() => setGroupFilter(mg.id)}
+                onClick={() => selectGroup(mg.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 min-w-[78px] h-[82px] px-2 rounded-xl border transition-all shrink-0 cursor-pointer ${
                   active
                     ? 'border-[#111827] bg-white shadow-xs text-[#111827]'
@@ -638,26 +675,26 @@ export function ExerciseLibrary({
           <button
             type="button"
             onClick={() => setEquipmentFilter('all')}
-            className={`px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] ${
+            className={`px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] tabular-nums ${
               equipmentFilter === 'all'
                 ? 'bg-[#111827] text-white'
                 : 'bg-white border border-[#E5E9F0] text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            Tout matériel
+            Tout matériel ({groupScopedExercises.length})
           </button>
-          {EQUIPMENT_OPTIONS.map((eq) => (
+          {visibleEquipmentOptions.map((eq) => (
             <button
               key={eq}
               type="button"
               onClick={() => setEquipmentFilter(eq)}
-              className={`px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] ${
+              className={`px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] tabular-nums ${
                 equipmentFilter === eq
                   ? 'bg-[#111827] text-white'
                   : 'bg-white border border-[#E5E9F0] text-[#4B5563] hover:text-[#111827]'
               }`}
             >
-              {eq}
+              {eq} ({equipmentCounts[eq] || 0})
             </button>
           ))}
         </div>

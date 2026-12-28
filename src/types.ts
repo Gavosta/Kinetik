@@ -10,7 +10,8 @@ export type MuscleGroup =
   | 'hanches'
   | 'mollets'
   | 'avant-bras'
-  | 'cou';
+  | 'cou'
+  | 'cardio';
 
 export type EquipmentType =
   | 'Machine Smith'
@@ -19,7 +20,8 @@ export type EquipmentType =
   | 'Machine guidée'
   | 'Poulie'
   | 'Élastique'
-  | 'Poids du corps';
+  | 'Poids du corps'
+  | 'Cardio';
 
 export interface MuscleGroupMeta {
   id: MuscleGroup;
@@ -96,7 +98,26 @@ export type CardioActivity =
   | 'Elliptique'
   | 'Marche rapide'
   | 'HIIT'
-  | 'Corde à sauter';
+  | 'Corde à sauter'
+  | 'Tapis roulant'
+  | 'Tapis incurvé (manuel)'
+  | 'Vélo semi-allongé'
+  | 'Vélo de spinning'
+  | 'Air Bike'
+  | 'Vélo allongé (bas)'
+  | 'Rameur magnétique / à eau'
+  | 'SkiErg'
+  | 'Escalier cardio'
+  | 'Stepper guidé'
+  | 'Grimpeur vertical'
+  | 'Arc Trainer'
+  | 'Montée d’escaliers'
+  | 'Marche'
+  | 'Vélo extérieur'
+  | 'Natation'
+  | 'Boxe'
+  | 'Step aérobic'
+  | 'Cordes ondulatoires';
 
 export interface CardioSession {
   id: string;

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <mask id="walk-gaps">
+      <rect width="256" height="256" fill="white" />
+      <!-- Clean gap separating front arm from torso -->
+      <line x1="146" y1="68" x2="144" y2="140" stroke="black" stroke-width="10" />
+      <!-- Clean diagonal gap separating back leg from front thigh -->
+      <line x1="88" y1="138" x2="152" y2="202" stroke="black" stroke-width="10" />
+    </mask>
+  </defs>
+  <g fill="none" stroke="#111827" stroke-linecap="round" stroke-linejoin="round" mask="url(#walk-gaps)">
+    <!-- Torso -->
+    <line x1="126" y1="90" x2="128" y2="148" stroke-width="34" />
+    <!-- Back arm -->
+    <polyline points="122,86 90,108 92,150" stroke-width="20" />
+    <!-- Front arm -->
+    <polyline points="134,86 154,108 186,118" stroke-width="20" />
+    <!-- Front leg -->
+    <polyline points="128,148 158,180 144,224" stroke-width="24" />
+    <!-- Back leg -->
+    <line x1="122" y1="158" x2="96" y2="214" stroke-width="24" />
+  </g>
+  <!-- Head -->
+  <circle cx="144" cy="48" r="21" fill="#111827" />
+</svg>
