@@ -1707,7 +1707,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-6 md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
         <div key={activeTab} className="animate-fade-in">
           {activeTab === 'dashboard' && (
             <DashboardView
@@ -1910,17 +1910,6 @@ export default function App() {
           </Suspense>
         </div>
       </main>
-
-      {/* Subtle version & release notes footer */}
-      <footer className="flex max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-6 justify-end">
-        <button
-          type="button"
-          onClick={() => setReleaseNotesOpen(true)}
-          className="text-xs text-[#6B7280] hover:text-[#111827] transition-colors cursor-pointer font-mono"
-        >
-          Kinetik v{__APP_VERSION__} · Nouveautés
-        </button>
-      </footer>
 
       {/* Mobile Bottom Tab Bar (60px height + 56px header = 116px <= 15% cap) */}
       <nav
