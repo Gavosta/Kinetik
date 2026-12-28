@@ -377,11 +377,9 @@ function syncPersistentNotification(force = false): void {
     : { distanceKm: Number(((steps * 0.74) / 1000).toFixed(2)), calories: Math.round(steps * 0.04) };
   const pct = Math.min(100, Math.round((steps / Math.max(1, dailyGoal)) * 100));
 
-  const title = 'Kinetik · Podomètre actif 24/7';
+  const title = `${steps.toLocaleString('fr-FR')} pas`;
 
-  const body = `${steps.toLocaleString('fr-FR')} pas · ${est.distanceKm.toLocaleString(
-    'fr-FR'
-  )} km · ${est.calories} kcal (${pct}% de l’objectif)`;
+  const body = `${est.calories} kcal (${pct}% de l’objectif)`;
 
   void showOrUpdateNotification(title, body, { tag: NOTIFICATION_TAG, silent: true });
 }

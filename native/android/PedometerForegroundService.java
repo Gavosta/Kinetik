@@ -1043,14 +1043,13 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         );
 
         String formattedSteps = String.format(Locale.FRANCE, "%,d", steps);
-        String formattedDist = String.format(Locale.FRANCE, "%.2f", distanceKm);
         String transitLabel = "bicycle".equals(transitType) ? "Vélo détecté" : "Véhicule détecté";
         String title = inTransit
-                ? "Kinetik · " + formattedSteps + " pas (" + transitLabel + ")"
-                : "Kinetik · " + formattedSteps + " pas (actif 24/7)";
+                ? formattedSteps + " pas (" + transitLabel + ")"
+                : formattedSteps + " pas";
         String body = inTransit
-                ? "Comptage bloqué pendant le trajet · " + formattedDist + " km · " + calories + " kcal"
-                : formattedDist + " km · " + calories + " kcal (" + pct + "% de l’objectif)";
+                ? "Comptage bloqué pendant le trajet · " + calories + " kcal"
+                : calories + " kcal (" + pct + "% de l’objectif)";
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(resolveSmallIcon(this))
