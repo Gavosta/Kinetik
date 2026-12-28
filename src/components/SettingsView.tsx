@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Cloud,
   CloudOff,
   CloudUpload,
@@ -13,9 +14,9 @@ import {
   Smartphone,
   Tag,
 } from 'lucide-react';
-import type { DistanceUnit, LengthUnit, UserProfile } from '../types';
+import type { DistanceUnit, LengthUnit, TimeFormat, UserProfile } from '../types';
 import type { CacheMeta } from '../lib/dataCache';
-import { formatDateShort } from '../lib/utils';
+import { formatDateShort, formatTimeAmPm } from '../lib/utils';
 import { GoogleDriveSyncPanel, type GoogleDriveSyncPanelProps } from './GoogleDriveSyncModal';
 
 interface SettingsViewProps {
@@ -24,6 +25,7 @@ interface SettingsViewProps {
   onChangeUnit: (unit: 'kg' | 'lbs') => void;
   onChangeDistanceUnit: (unit: DistanceUnit) => void;
   onChangeLengthUnit: (unit: LengthUnit) => void;
+  onChangeTimeFormat: (format: TimeFormat) => void;
   onOpenReleaseNotes: () => void;
   driveProps: GoogleDriveSyncPanelProps;
   cacheMeta: CacheMeta | null;
@@ -59,14 +61,11 @@ function isNewerVersion(candidate: string, current: string): boolean {
   return a[2] > b[2];
 }
 
-function formatCacheTime(iso: string | undefined): string {
+function formatCacheTime(iso: string | undefined, timeFormat?: TimeFormat): string {
   if (!iso) return 'En attente';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'En attente';
-  return `${formatDateShort(iso)} à ${d.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })}`;
+  return `${formatDateShort(iso)} à ${formatTimeAmPm(d, { format: timeFormat })}`;
 }
 
 export function SettingsView({
@@ -75,6 +74,7 @@ export function SettingsView({
   onChangeUnit,
   onChangeDistanceUnit,
   onChangeLengthUnit,
+  onChangeTimeFormat,
   onOpenReleaseNotes,
   driveProps,
   cacheMeta,
@@ -84,6 +84,7 @@ export function SettingsView({
   const isDriveConnected = Boolean(driveProps.user && driveProps.hasActiveToken);
   const distanceUnit: DistanceUnit = profile.distanceUnit ?? 'm';
   const lengthUnit: LengthUnit = profile.lengthUnit ?? 'cm';
+  const timeFormat: TimeFormat = profile.timeFormat ?? '24h';
 
   const handleCheckUpdates = async () => {
     setUpdateState({ status: 'checking' });
@@ -301,6 +302,48 @@ export function SettingsView({
         </div>
       </section>
 
+      {/* Time Format Card: 24h / 12h (always with AM/PM) */}
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">Format de l’heure</h2>
+            <p className="text-sm text-[#6B7280] mt-0.5">
+              AM et PM sont toujours affichés, que vous choisissiez le format 24h ou 12h.
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Format de l’heure"
+          className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
+        >
+          {([
+            ['24h', '24h (21:04 PM)'],
+            ['12h', '12h (09:04 PM)'],
+          ] as const).map(([value, label]) => {
+            const active = timeFormat === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChangeTimeFormat(value)}
+                className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#111827] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Google Drive Sync Card */}
       <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#E5E9F0]">
@@ -389,7 +432,7 @@ export function SettingsView({
             <p className="text-sm text-[#6B7280]">
               Dernière mise en cache :{' '}
               <span className="font-medium text-[#111827] tabular-nums">
-                {formatCacheTime(cacheMeta?.cachedAt)}
+                {formatCacheTime(cacheMeta?.cachedAt, timeFormat)}
               </span>
             </p>
             {cacheMeta && (

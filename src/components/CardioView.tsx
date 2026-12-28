@@ -53,7 +53,9 @@ import {
   formatDateShort,
   formatDuration,
   formatDurationWords,
+  formatHHMMAmPm,
   formatPace,
+  formatTimeAmPm,
   generateId,
 } from '../lib/utils';
 import {
@@ -155,11 +157,7 @@ const ENDURANCE_SOURCE_LABEL: Record<'fc' | 'met' | 'puissance' | 'vitesse' | 'r
 };
 
 function formatClockTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  return formatTimeAmPm(ts, { includeSeconds: true });
 }
 
 function formatDateWithYear(isoOrDate: string | Date): string {
@@ -718,16 +716,10 @@ export function CardioView({
 
   const targetClockLabel = useMemo(() => {
     if (timerTargetMode === 'endTime' && targetEndEpochMs !== null) {
-      return new Date(targetEndEpochMs).toLocaleTimeString('fr-FR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      return formatTimeAmPm(targetEndEpochMs);
     }
     if (timerTargetMode === 'countdown' && remainingSec !== null && (running || machineSessionActive)) {
-      return new Date(nowTs + remainingSec * 1000).toLocaleTimeString('fr-FR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      return formatTimeAmPm(nowTs + remainingSec * 1000);
     }
     return null;
   }, [timerTargetMode, targetEndEpochMs, remainingSec, running, machineSessionActive, nowTs]);
@@ -1928,7 +1920,7 @@ export function CardioView({
                         const diffMin = Math.max(1, Math.round((res.epochMs - nowTs) / 60_000));
                         return (
                           <p className="text-[11px] text-[#6B7280] tabular-nums">
-                            Dans environ {diffMin} min
+                            À <span className="font-mono font-semibold text-[#111827]">{formatHHMMAmPm(draftEndTime)}</span> — dans environ {diffMin} min
                             {res.isTomorrow ? ' (demain)' : ''}.
                           </p>
                         );

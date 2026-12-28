@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import type { GoogleDriveUser } from '../lib/googleAuth';
 import type { DriveFileMeta, DriveSyncPayload } from '../lib/googleDriveSync';
-import { formatDateShort } from '../lib/utils';
+import { formatDateShort, formatTimeAmPm } from '../lib/utils';
+import type { TimeFormat } from '../types';
 
 type ConfirmAction = null | 'restore-local' | 'delete-drive';
 
@@ -48,6 +49,7 @@ export interface GoogleDriveSyncPanelProps {
   onRestoreFromDrive: () => Promise<DriveSyncPayload | null>;
   onDeleteRemote: () => Promise<void>;
   onToggleAutoSync: (next: boolean) => void;
+  timeFormat?: TimeFormat;
 }
 
 interface GoogleDriveSyncModalProps extends GoogleDriveSyncPanelProps {
@@ -55,14 +57,11 @@ interface GoogleDriveSyncModalProps extends GoogleDriveSyncPanelProps {
   onClose: () => void;
 }
 
-function formatDateTime(iso: string | null | undefined): string {
+function formatDateTime(iso: string | null | undefined, timeFormat?: TimeFormat): string {
   if (!iso) return 'Jamais';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Inconnue';
-  return `${formatDateShort(iso)} à ${d.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })}`;
+  return `${formatDateShort(iso)} à ${formatTimeAmPm(d, { format: timeFormat })}`;
 }
 
 export function GoogleDriveSyncPanel({
@@ -84,6 +83,7 @@ export function GoogleDriveSyncPanel({
   onRestoreFromDrive,
   onDeleteRemote,
   onToggleAutoSync,
+  timeFormat,
 }: GoogleDriveSyncPanelProps) {
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const isConnected = Boolean(user && hasActiveToken);
@@ -148,6 +148,25 @@ export function GoogleDriveSyncPanel({
                 </p>
               </div>
 
+              {user && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0]">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#111827] truncate">
+                      {user.displayName || 'Compte Google'}
+                    </p>
+                    <p className="text-xs text-[#6B7280] truncate">{user.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Déconnecter
+                  </button>
+                </div>
+              )}
+
               {/* Official-style Sign in with Google button */}
               <button
                 type="button"
@@ -177,11 +196,13 @@ export function GoogleDriveSyncPanel({
                     />
                   </svg>
                 )}
-                <span>{user ? 'Reconnecter Google Drive' : 'Se connecter avec Google'}</span>
+                <span>{user ? 'Réactiver Google Drive' : 'Se connecter avec Google'}</span>
               </button>
 
               <p className="text-[11px] text-[#6B7280] text-center">
-                L’application accède uniquement aux fichiers créés par Kinetik dans votre Google Drive, avec votre autorisation.
+                {user
+                  ? 'Votre compte reste mémorisé. Sur navigateur web, Google exige une réautorisation après ~1 h d’inactivité.'
+                  : 'L’application accède uniquement aux fichiers créés par Kinetik dans votre Google Drive, avec votre autorisation.'}
               </p>
             </div>
           ) : (
@@ -223,7 +244,7 @@ export function GoogleDriveSyncPanel({
                 {remoteFile ? (
                   <div className="flex items-center gap-2 text-xs text-[#15803D]">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Modifiée le {formatDateTime(remoteFile.modifiedTime)}</span>
+                    <span>Modifiée le {formatDateTime(remoteFile.modifiedTime, timeFormat)}</span>
                   </div>
                 ) : (
                   <p className="text-xs text-[#6B7280]">
@@ -232,7 +253,7 @@ export function GoogleDriveSyncPanel({
                 )}
                 {lastSyncedAt && (
                   <p className="text-[11px] text-[#6B7280]">
-                    Dernière synchronisation locale : {formatDateTime(lastSyncedAt)}
+                    Dernière synchronisation locale : {formatDateTime(lastSyncedAt, timeFormat)}
                   </p>
                 )}
               </div>

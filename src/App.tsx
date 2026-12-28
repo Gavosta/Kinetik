@@ -49,7 +49,7 @@ import {
   saveWeights,
   saveWorkouts,
 } from './lib/storage';
-import { generateId } from './lib/utils';
+import { generateId, setTimeFormatPreference } from './lib/utils';
 import { DashboardView } from './components/DashboardView';
 import {
   hasSavedDashboardLayout,
@@ -90,6 +90,7 @@ import {
   initGoogleAuth,
   signInWithGoogleDrive,
   signOutGoogleDrive,
+  trySilentReconnectGoogleDrive,
   type GoogleDriveUser,
 } from './lib/googleAuth';
 import {
@@ -190,6 +191,9 @@ export default function App() {
 
   // Persisted domain state
   const [profile, setProfile] = useState<UserProfile>(() => loadProfile());
+  useEffect(() => {
+    setTimeFormatPreference(profile.timeFormat ?? '24h');
+  }, [profile.timeFormat]);
   const [exercises, setExercises] = useState<Exercise[]>(() => loadExercises());
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadBookmarks());
   const [workouts, setWorkouts] = useState<WorkoutSession[]>(() => loadWorkouts());
@@ -397,7 +401,8 @@ export default function App() {
   }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
 
   useEffect(() => {
-    return initGoogleAuth(
+    let active = true;
+    const unsubscribe = initGoogleAuth(
       (signedInUser, token) => {
         setGoogleUser(signedInUser);
         setGoogleToken(token);
@@ -405,8 +410,24 @@ export default function App() {
       (maybeUser) => {
         setGoogleUser(maybeUser);
         setGoogleToken(null);
+        if (maybeUser) {
+          void trySilentReconnectGoogleDrive().then((restored) => {
+            if (!active || !restored) return;
+            setGoogleUser(restored.user);
+            setGoogleToken(restored.accessToken);
+            void findSyncFile(restored.accessToken)
+              .then((meta) => {
+                if (active) setDriveRemoteFile(meta);
+              })
+              .catch(() => undefined);
+          });
+        }
       }
     );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const notify = (msg: string) => {
@@ -1190,7 +1211,15 @@ export default function App() {
     if (err instanceof DriveAuthError && err.status === 401) {
       clearGoogleAccessToken();
       setGoogleToken(null);
-      setDriveError('Session Google Drive expirée. Veuillez vous reconnecter.');
+      void trySilentReconnectGoogleDrive().then((restored) => {
+        if (restored) {
+          setGoogleUser(restored.user);
+          setGoogleToken(restored.accessToken);
+          setDriveError(null);
+          return;
+        }
+        setDriveError('Session Google Drive expirée. Appuyez sur « Réactiver Google Drive » pour reprendre.');
+      });
       return;
     }
     const msg = err instanceof Error ? err.message : 'Erreur lors de la synchronisation Google Drive.';
@@ -1363,7 +1392,9 @@ export default function App() {
     setDriveSigningIn(true);
     setDriveError(null);
     try {
-      const { user, accessToken } = await signInWithGoogleDrive();
+      const { user, accessToken } = await signInWithGoogleDrive({
+        hintEmail: googleUser?.email,
+      });
       setGoogleUser(user);
       setGoogleToken(accessToken);
       const found = await findSyncFile(accessToken);
@@ -1831,12 +1862,20 @@ export default function App() {
                     `Unité de longueur définie sur ${lengthUnit === 'cm' ? 'centimètres (cm)' : 'pouces (po)'}.`
                   );
                 }}
+                onChangeTimeFormat={(timeFormat) => {
+                  setTimeFormatPreference(timeFormat);
+                  setProfile((prev) => ({ ...prev, timeFormat }));
+                  notify(
+                    `Format de l’heure défini sur ${timeFormat === '12h' ? '12h (AM/PM)' : '24h (AM/PM)'}.`
+                  );
+                }}
                 onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
                 cacheMeta={cacheMeta}
                 onRefreshCache={handleRefreshCache}
                 driveProps={{
                   user: googleUser,
                   hasActiveToken: Boolean(googleToken),
+                  timeFormat: profile.timeFormat,
                   isOnline,
                   pendingSync: drivePrefs.pendingSync,
                   isSigningIn: driveSigningIn,

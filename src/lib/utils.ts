@@ -83,6 +83,63 @@ export function formatDateLong(iso: string): string {
   });
 }
 
+const TIME_FORMAT_STORAGE_KEY = 'kinetik_time_format_v1';
+
+export function getTimeFormatPreference(): '24h' | '12h' {
+  try {
+    const raw = window.localStorage.getItem(TIME_FORMAT_STORAGE_KEY);
+    if (raw === '12h' || raw === '24h') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return '24h';
+}
+
+export function setTimeFormatPreference(format: '24h' | '12h'): void {
+  try {
+    window.localStorage.setItem(TIME_FORMAT_STORAGE_KEY, format);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Formats a time value in 24h or 12h format while ALWAYS appending AM or PM.
+ */
+export function formatTimeAmPm(
+  input: Date | number | string,
+  options?: { includeSeconds?: boolean; format?: '24h' | '12h' }
+): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '—';
+  const format = options?.format ?? getTimeFormatPreference();
+  const hours24 = d.getHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const displayHour = format === '12h' ? hours24 % 12 || 12 : hours24;
+  const hh = String(displayHour).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (options?.includeSeconds) {
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss} ${period}`;
+  }
+  return `${hh}:${mm} ${period}`;
+}
+
+/**
+ * Formats an "HH:MM" 24h input string with AM/PM in the selected 24h or 12h format.
+ */
+export function formatHHMMAmPm(hhmm: string, format?: '24h' | '12h'): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return '';
+  const hours24 = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  if (hours24 < 0 || hours24 > 23 || minutes < 0 || minutes > 59) return '';
+  const effectiveFormat = format ?? getTimeFormatPreference();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const displayHour = effectiveFormat === '12h' ? hours24 % 12 || 12 : hours24;
+  return `${String(displayHour).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${period}`;
+}
+
 export function formatPace(durationSec: number, distanceKm: number): string {
   if (!distanceKm || distanceKm <= 0) return '—';
   const secPerKm = durationSec / distanceKm;

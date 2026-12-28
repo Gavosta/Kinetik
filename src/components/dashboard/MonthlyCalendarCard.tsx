@@ -21,7 +21,7 @@ import type {
   WeightEntry,
   WorkoutSession,
 } from '../../types';
-import { formatDurationWords, formatWeight } from '../../lib/utils';
+import { formatDurationWords, formatTimeAmPm, formatWeight } from '../../lib/utils';
 import {
   STREAK_MIN_WORKOUTS_PER_WEEK,
   buildCalendarMonth,
@@ -72,7 +72,7 @@ function formatFullFrenchDate(d: Date): string {
 function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return formatTimeAmPm(d);
 }
 
 export function MonthlyCalendarCard({

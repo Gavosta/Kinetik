@@ -13,6 +13,7 @@ import {
   isNativeBluetoothPlatform,
   normalizeBleUuid,
 } from './nativeBluetooth';
+import { formatTimeAmPm } from './utils';
 
 export interface GlucoseReading {
   valueMgDl: number;
@@ -217,10 +218,7 @@ export function formatDateTimeFr(iso: string): string {
     month: 'short',
     year: 'numeric',
   });
-  const timePart = d.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const timePart = formatTimeAmPm(d);
   return `${datePart} · ${timePart}`;
 }
 
@@ -231,10 +229,7 @@ export function formatDateTimeShortFr(iso: string): string {
     day: 'numeric',
     month: 'short',
   });
-  const timePart = d.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const timePart = formatTimeAmPm(d);
   return `${datePart} ${timePart}`;
 }
 

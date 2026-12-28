@@ -1,7 +1,7 @@
 import type { GlucoseEntry, GlucoseMealContext, GlucoseUnit, UserProfile, WeightEntry } from '../types';
 import { getGlucoseStatus, mgDlToMmol } from './bluetoothGlucose';
 import { isNativeBluetoothPlatform } from './nativeBluetooth';
-import { bmiLabel, calcBmi, kgToUnit } from './utils';
+import { bmiLabel, calcBmi, formatTimeAmPm, kgToUnit } from './utils';
 
 const WEIGHT_SOURCE_LABELS: Record<WeightEntry['source'], string> = {
   manual: 'Saisie manuelle',
@@ -51,9 +51,7 @@ function formatLocalDatePart(iso: string): string {
 function formatLocalTimePart(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${h}:${min}`;
+  return formatTimeAmPm(d);
 }
 
 function todayStamp(): string {

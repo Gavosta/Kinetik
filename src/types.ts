@@ -207,6 +207,7 @@ export interface ProgressPhoto {
 
 export type DistanceUnit = 'm' | 'ft';
 export type LengthUnit = 'cm' | 'in';
+export type TimeFormat = '24h' | '12h';
 
 export interface UserProfile {
   name: string;
@@ -216,6 +217,7 @@ export interface UserProfile {
   distanceUnit?: DistanceUnit;
   lengthUnit?: LengthUnit;
   glucoseUnit?: GlucoseUnit;
+  timeFormat?: TimeFormat;
   weeklyWorkoutGoal: number;
   weeklyCardioMinGoal: number;
 }

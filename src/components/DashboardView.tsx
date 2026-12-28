@@ -69,6 +69,7 @@ import {
 import {
   formatDateShort,
   formatDurationWords,
+  formatTimeAmPm,
   formatWeight,
   kgToUnit,
 } from '../lib/utils';
@@ -816,10 +817,7 @@ export function DashboardView({
                 <ul className="divide-y divide-[#F1F4F8] rounded-xl border border-[#F1F4F8] bg-[#FAFBFD] max-h-[156px] overflow-y-auto px-3">
                   {todayGlucose.map((entry) => {
                     const st = getGlucoseStatus(entry.valueMgDl, entry.mealContext);
-                    const timeStr = new Date(entry.date).toLocaleTimeString('fr-FR', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    });
+                    const timeStr = formatTimeAmPm(entry.date, { format: profile.timeFormat });
                     const sourceLabel =
                       entry.source === 'bluetooth-glucose'
                         ? entry.deviceName || 'Lecteur BLE'

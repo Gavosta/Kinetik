@@ -35,17 +35,102 @@ try {
   auth = getAuth(app);
 }
 
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
-}
-provider.setCustomParameters({ prompt: 'select_account' });
+const TOKEN_SESSION_KEY = 'kinetik_drive_token_session_v1';
+const STAY_CONNECTED_KEY = 'kinetik_drive_stay_connected_v1';
+const TOKEN_DEFAULT_TTL_MS = 55 * 60_000; // 55 min (Google OAuth access tokens last ~60 min)
 
-// In-memory access token & native user cache (never persisted in localStorage or sessionStorage)
+// In-memory access token cache (restored from sessionStorage during the same tab session if unexpired)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedTokenExpiresAt = 0;
 let cachedNativeUser: GoogleDriveUser | null = null;
 let nativeInitPromise: Promise<void> | null = null;
+let silentReconnectPromise: Promise<{ user: GoogleDriveUser; accessToken: string } | null> | null = null;
+
+function persistSessionToken(token: string, ttlMs = TOKEN_DEFAULT_TTL_MS): void {
+  cachedAccessToken = token;
+  cachedTokenExpiresAt = Date.now() + ttlMs;
+  try {
+    window.sessionStorage.setItem(
+      TOKEN_SESSION_KEY,
+      JSON.stringify({ token, expiresAt: cachedTokenExpiresAt })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function restoreSessionToken(): string | null {
+  if (cachedAccessToken && Date.now() < cachedTokenExpiresAt) {
+    return cachedAccessToken;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(TOKEN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 0 &&
+      typeof parsed.expiresAt === 'number' &&
+      Date.now() < parsed.expiresAt
+    ) {
+      cachedAccessToken = parsed.token;
+      cachedTokenExpiresAt = parsed.expiresAt;
+      return parsed.token;
+    }
+    window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  cachedAccessToken = null;
+  cachedTokenExpiresAt = 0;
+  return null;
+}
+
+function clearPersistedSessionToken(): void {
+  cachedAccessToken = null;
+  cachedTokenExpiresAt = 0;
+  try {
+    window.sessionStorage.removeItem(TOKEN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function saveStayConnectedHint(user: GoogleDriveUser): void {
+  try {
+    window.localStorage.setItem(STAY_CONNECTED_KEY, JSON.stringify(user));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadStayConnectedHint(): GoogleDriveUser | null {
+  try {
+    const raw = window.localStorage.getItem(STAY_CONNECTED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GoogleDriveUser>;
+    if (typeof parsed.uid === 'string' && parsed.uid.length > 0) {
+      return {
+        uid: parsed.uid,
+        displayName: parsed.displayName ?? null,
+        email: parsed.email ?? null,
+        photoURL: parsed.photoURL ?? null,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function clearStayConnectedHint(): void {
+  try {
+    window.localStorage.removeItem(STAY_CONNECTED_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function toDriveUser(user: User): GoogleDriveUser {
   return {
@@ -119,20 +204,38 @@ export function initGoogleAuth(
   onAuthSuccess?: (user: GoogleDriveUser, token: string) => void,
   onAuthSignedOut?: (user: GoogleDriveUser | null) => void
 ) {
+  const rememberedHint = loadStayConnectedHint();
+  const restoredToken = restoreSessionToken();
+
+  // Immediately restore active same-tab session before waiting on Firebase listener
+  if (restoredToken && rememberedHint) {
+    cachedNativeUser = rememberedHint;
+    onAuthSuccess?.(rememberedHint, restoredToken);
+  }
+
   return onAuthStateChanged(auth, (user) => {
+    const token = restoreSessionToken();
     if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(toDriveUser(user), cachedAccessToken);
+      const mapped = toDriveUser(user);
+      if (token) {
+        saveStayConnectedHint(mapped);
+        onAuthSuccess?.(mapped, token);
       } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthSignedOut?.(toDriveUser(user));
+        clearPersistedSessionToken();
+        onAuthSignedOut?.(mapped);
       }
-    } else if (cachedNativeUser && cachedAccessToken) {
-      onAuthSuccess?.(cachedNativeUser, cachedAccessToken);
+    } else if (cachedNativeUser && token) {
+      onAuthSuccess?.(cachedNativeUser, token);
     } else if (!isSigningIn) {
-      cachedAccessToken = null;
-      cachedNativeUser = null;
-      onAuthSignedOut?.(null);
+      const hint = loadStayConnectedHint();
+      if (hint && token) {
+        cachedNativeUser = hint;
+        onAuthSuccess?.(hint, token);
+      } else {
+        clearPersistedSessionToken();
+        cachedNativeUser = null;
+        onAuthSignedOut?.(hint);
+      }
     }
   });
 }
@@ -217,11 +320,80 @@ async function signInNativeGoogleDrive(): Promise<{ user: GoogleDriveUser; acces
   }
 
   cachedNativeUser = resolvedUser;
-  cachedAccessToken = accessToken;
+  persistSessionToken(accessToken);
+  saveStayConnectedHint(resolvedUser);
   return { user: resolvedUser, accessToken };
 }
 
-export async function signInWithGoogleDrive(): Promise<{
+/**
+ * Attempts a silent Google Drive token refresh without showing UI when possible.
+ * On native Android (Capacitor), Credential Manager auto-selects the already-authorized account.
+ * On Web, returns an unexpired session token if still valid.
+ */
+export async function trySilentReconnectGoogleDrive(): Promise<{
+  user: GoogleDriveUser;
+  accessToken: string;
+} | null> {
+  const hint = getCurrentGoogleUser() ?? loadStayConnectedHint();
+  if (!hint) return null;
+
+  const existingToken = restoreSessionToken();
+  if (existingToken) {
+    return { user: hint, accessToken: existingToken };
+  }
+
+  if (!Capacitor.isNativePlatform()) {
+    return null;
+  }
+
+  if (silentReconnectPromise) return silentReconnectPromise;
+
+  silentReconnectPromise = (async () => {
+    isSigningIn = true;
+    try {
+      await ensureNativeGoogleAuthReady();
+      const loginResult = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          scopes: SCOPES,
+          style: 'bottom' as const,
+          filterByAuthorizedAccounts: true,
+          autoSelectEnabled: true,
+          forcePrompt: false,
+          forceRefreshToken: true,
+        },
+      });
+      if (loginResult.result.responseType !== 'online') return null;
+      const accessToken = loginResult.result.accessToken?.token;
+      if (!accessToken) return null;
+      const profile = loginResult.result.profile;
+      const resolvedUser: GoogleDriveUser = {
+        uid: profile.id || hint.uid,
+        displayName:
+          profile.name ||
+          [profile.givenName, profile.familyName].filter(Boolean).join(' ') ||
+          hint.displayName,
+        email: profile.email || hint.email,
+        photoURL: profile.imageUrl || hint.photoURL,
+      };
+      cachedNativeUser = resolvedUser;
+      persistSessionToken(accessToken);
+      saveStayConnectedHint(resolvedUser);
+      return { user: resolvedUser, accessToken };
+    } catch {
+      return null;
+    } finally {
+      isSigningIn = false;
+      silentReconnectPromise = null;
+    }
+  })();
+
+  return silentReconnectPromise;
+}
+
+export async function signInWithGoogleDrive(opts?: {
+  hintEmail?: string | null;
+}): Promise<{
   user: GoogleDriveUser;
   accessToken: string;
 }> {
@@ -231,13 +403,25 @@ export async function signInWithGoogleDrive(): Promise<{
       return await signInNativeGoogleDrive();
     }
 
-    const result = await signInWithPopup(auth, provider);
+    const webProvider = new GoogleAuthProvider();
+    for (const scope of SCOPES) {
+      webProvider.addScope(scope);
+    }
+    if (opts?.hintEmail) {
+      webProvider.setCustomParameters({ login_hint: opts.hintEmail });
+    } else {
+      webProvider.setCustomParameters({ prompt: 'select_account' });
+    }
+
+    const result = await signInWithPopup(auth, webProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error("Impossible d'obtenir l'autorisation Google Drive.");
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: toDriveUser(result.user), accessToken: cachedAccessToken };
+    const driveUser = toDriveUser(result.user);
+    persistSessionToken(credential.accessToken);
+    saveStayConnectedHint(driveUser);
+    return { user: driveUser, accessToken: credential.accessToken };
   } catch (err) {
     const code = (err as { code?: string })?.code;
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -266,15 +450,15 @@ export async function signInWithGoogleDrive(): Promise<{
 }
 
 export function getGoogleAccessToken(): string | null {
-  return cachedAccessToken;
+  return restoreSessionToken();
 }
 
 export function clearGoogleAccessToken(): void {
-  cachedAccessToken = null;
+  clearPersistedSessionToken();
 }
 
 export function getCurrentGoogleUser(): GoogleDriveUser | null {
-  return auth.currentUser ? toDriveUser(auth.currentUser) : cachedNativeUser;
+  return auth.currentUser ? toDriveUser(auth.currentUser) : cachedNativeUser ?? loadStayConnectedHint();
 }
 
 export async function signOutGoogleDrive(): Promise<void> {
@@ -291,6 +475,7 @@ export async function signOutGoogleDrive(): Promise<void> {
   } catch {
     // ignore if not signed in to Firebase
   }
-  cachedAccessToken = null;
+  clearPersistedSessionToken();
+  clearStayConnectedHint();
   cachedNativeUser = null;
 }

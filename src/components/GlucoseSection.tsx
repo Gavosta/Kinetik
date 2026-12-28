@@ -39,7 +39,7 @@ import {
 import type { DiscoveredBleDevice } from '../lib/nativeBluetooth';
 import { NativeBlePickerModal } from './NativeBlePickerModal';
 import { exportGlucoseEntriesDetailedCsv } from '../lib/exportHealthCsv';
-import { generateId } from '../lib/utils';
+import { formatHHMMAmPm, generateId } from '../lib/utils';
 
 interface GlucoseSectionProps {
   entries: GlucoseEntry[];
@@ -796,6 +796,11 @@ export function GlucoseSection({
                 onChange={(e) => setTimeInput(e.target.value)}
                 className="w-full h-10 px-2.5 rounded-xl border border-[#E5E9F0] font-mono text-xs focus:outline-none focus:border-[#111827]"
               />
+              {timeInput && (
+                <p className="mt-1 text-[11px] font-mono text-[#6B7280] tabular-nums">
+                  {formatHHMMAmPm(timeInput)}
+                </p>
+              )}
             </div>
           </div>
 
