@@ -5,8 +5,8 @@ import { kgToUnit } from '../../lib/utils';
 import { computeMonthlyMuscleSets } from './dashboardStats';
 
 interface MuscleRadarCardProps {
-  year: number;
-  month: number;
+  year?: number;
+  month?: number;
   workouts: WorkoutSession[];
   exercises: Exercise[];
   unit: UserProfile['unit'];
@@ -26,8 +26,6 @@ function polarPoint(angleRad: number, radius: number): { x: number; y: number } 
 }
 
 export function MuscleRadarCard({
-  year,
-  month,
   workouts,
   exercises,
   unit,
@@ -35,8 +33,8 @@ export function MuscleRadarCard({
   const [focusOpen, setFocusOpen] = useState(false);
 
   const { radarStats, allStats, maxSets, totalSets } = useMemo(
-    () => computeMonthlyMuscleSets(workouts, exercises, year, month),
-    [workouts, exercises, year, month]
+    () => computeMonthlyMuscleSets(workouts, exercises),
+    [workouts, exercises]
   );
 
   const count = radarStats.length;
@@ -64,7 +62,7 @@ export function MuscleRadarCard({
       <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-[#111827]">
-            Ce mois-ci
+            Équilibre musculaire
           </h2>
           <p className="text-sm text-[#6B7280] mt-0.5">
             Repère les zones qui ont besoin de plus d’attention
@@ -76,7 +74,7 @@ export function MuscleRadarCard({
             viewBox="0 0 380 380"
             className="w-full max-w-[360px] h-auto select-none"
             role="img"
-            aria-label="Répartition musculaire du mois"
+            aria-label="Répartition musculaire globale"
           >
             {/* Concentric polygon rings */}
             {RINGS.map((ratio) => {
@@ -189,7 +187,7 @@ export function MuscleRadarCard({
                   Zones à privilégier
                 </h3>
                 <p className="text-xs text-[#6B7280] tabular-nums">
-                  {totalSets} série{totalSets > 1 ? 's' : ''} effective{totalSets > 1 ? 's' : ''} ce mois-ci
+                  {totalSets} série{totalSets > 1 ? 's' : ''} effective{totalSets > 1 ? 's' : ''} au total
                 </p>
               </div>
               <button

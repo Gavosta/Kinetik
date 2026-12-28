@@ -264,16 +264,18 @@ export interface MuscleMonthStat {
 export function computeMonthlyMuscleSets(
   workouts: WorkoutSession[],
   exercises: Exercise[],
-  year: number,
-  month: number
+  year?: number,
+  month?: number
 ): { radarStats: MuscleMonthStat[]; allStats: MuscleMonthStat[]; maxSets: number; totalSets: number } {
   const exById = new Map(exercises.map((e) => [e.id, e]));
   const setsMap = new Map<MuscleGroup, number>();
   const volMap = new Map<MuscleGroup, number>();
 
   for (const w of workouts) {
-    const dt = new Date(w.endedAt);
-    if (dt.getFullYear() !== year || dt.getMonth() !== month) continue;
+    if (year !== undefined && month !== undefined) {
+      const dt = new Date(w.endedAt);
+      if (dt.getFullYear() !== year || dt.getMonth() !== month) continue;
+    }
     for (const log of w.exercises) {
       const ex = exById.get(log.exerciseId);
       if (!ex) continue;
