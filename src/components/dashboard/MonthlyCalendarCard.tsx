@@ -198,7 +198,6 @@ export function MonthlyCalendarCard({
     (selectedHasLivePedo ? livePedo.steps : 0);
   const selectedTotalSteps =
     selectedRecordedSteps > 0 ? selectedRecordedSteps : selectedLegacyPedoSteps;
-  const selectedHasPedometerWorkout = selectedTotalSteps >= PEDOMETER_WORKOUT_MIN_STEPS;
   const selectedHasActivity =
     selectedDay !== null &&
     (selectedSessionCount > 0 || selectedPedometer.length > 0 || selectedHasLivePedo || selectedLegacyPedoSteps > 0);
@@ -230,14 +229,10 @@ export function MonthlyCalendarCard({
       );
     }
     if (selectedTotalSteps > 0) {
-      parts.push(
-        selectedHasPedometerWorkout
-          ? `${selectedTotalSteps.toLocaleString('fr-FR')} pas (objectif 10 000 atteint)`
-          : `${selectedTotalSteps.toLocaleString('fr-FR')} pas`
-      );
+      parts.push(`${selectedTotalSteps.toLocaleString('fr-FR')} pas`);
     }
     return parts.length > 0 ? parts.join(' · ') : 'Aucun entraînement ce jour-là';
-  }, [selectedSessionCount, selectedTotalSteps, selectedHasPedometerWorkout]);
+  }, [selectedSessionCount, selectedTotalSteps]);
 
   return (
     <>
@@ -317,17 +312,15 @@ export function MonthlyCalendarCard({
                   .filter((c) => isPedometerCardioSession(c))
                   .reduce((acc, c) => acc + parsePedometerCardioSteps(c), 0);
                 const dayTotalSteps = recordedDaySteps > 0 ? recordedDaySteps : legacyPedoSteps;
-                const hasPedometer = dayTotalSteps > 0;
-                const hasPedometerWorkout = dayTotalSteps >= PEDOMETER_WORKOUT_MIN_STEPS;
-                const hasWorkout =
-                  cell.workouts.length > 0 || realDayCardio.length > 0 || hasPedometerWorkout;
+                const hasPedometerDot = dayTotalSteps >= PEDOMETER_WORKOUT_MIN_STEPS;
+                const hasWorkout = cell.workouts.length > 0 || realDayCardio.length > 0;
                 const cellMidnight = new Date(
                   cell.date.getFullYear(),
                   cell.date.getMonth(),
                   cell.date.getDate()
                 ).getTime();
                 const isMissedPastDay =
-                  cell.inMonth && !hasWorkout && !hasPedometer && cellMidnight < todayMidnight;
+                  cell.inMonth && !hasWorkout && !hasPedometerDot && cellMidnight < todayMidnight;
 
                 const dayStyle = !cell.inMonth
                   ? hasWorkout
@@ -335,7 +328,7 @@ export function MonthlyCalendarCard({
                     : 'text-[#C4C9D4] hover:bg-[#F3F4F6]'
                   : hasWorkout
                   ? 'border-2 border-[#0EA5E9] bg-white text-[#111827] font-semibold hover:bg-[#F0F9FF]'
-                  : hasPedometer
+                  : hasPedometerDot
                   ? 'text-[#111827] font-semibold hover:bg-[#F3F4F6]'
                   : isMissedPastDay
                   ? 'border-2 border-[#DC3B2A] bg-[#FEF2F2] text-[#B91C1C] font-medium hover:bg-[#FEE2E2]'
@@ -354,11 +347,11 @@ export function MonthlyCalendarCard({
                         : isMissedPastDay
                         ? ' — aucun entraînement'
                         : ''
-                    }${hasPedometer ? ` — ${dayTotalSteps.toLocaleString('fr-FR')} pas` : ''}`}
+                    }${dayTotalSteps > 0 ? ` — ${dayTotalSteps.toLocaleString('fr-FR')} pas` : ''}`}
                     className={`relative mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${dayStyle}`}
                   >
                     {cell.dayNum}
-                    {cell.inMonth && hasPedometer && (
+                    {cell.inMonth && !hasWorkout && hasPedometerDot && (
                       <span
                         aria-hidden="true"
                         className="absolute bottom-[3px] left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#16A34A]"
@@ -420,14 +413,8 @@ export function MonthlyCalendarCard({
             Entraînement
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="relative w-2.5 h-2.5 rounded-full border-2 border-[#0EA5E9] bg-white">
-              <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#16A34A] ring-1 ring-white" />
-            </span>
-            Entraînement + podomètre
-          </span>
-          <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
-            Podomètre (&lt; 10 000 pas)
+            Podomètre (10 000+ pas)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full border-2 border-[#DC3B2A] bg-[#FEF2F2]" />
