@@ -58,6 +58,7 @@ import {
   saveDashboardLayout,
   type DashboardLayoutState,
 } from './components/dashboard/widgetConfig';
+import { PEDOMETER_WORKOUT_MIN_STEPS } from './components/dashboard/dashboardStats';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AutoUpdateHandler } from './components/AutoUpdateHandler';
 
@@ -674,24 +675,28 @@ export default function App() {
         ];
       });
 
-      setCardio((prev) => {
-        if (prev.some((c) => c.id === cardioId)) return prev;
-        return [
-          {
-            id: cardioId,
-            activity: 'Marche rapide',
-            date: endOfDayIso,
-            durationSec,
-            distanceKm: est.distanceKm,
-            calories: est.calories,
-            notes: `Podomètre automatique · ${record.steps.toLocaleString('fr-FR')} pas`,
-          },
-          ...prev,
-        ];
-      });
+      if (record.steps >= PEDOMETER_WORKOUT_MIN_STEPS) {
+        setCardio((prev) => {
+          if (prev.some((c) => c.id === cardioId)) return prev;
+          return [
+            {
+              id: cardioId,
+              activity: 'Marche rapide',
+              date: endOfDayIso,
+              durationSec,
+              distanceKm: est.distanceKm,
+              calories: est.calories,
+              notes: `Podomètre automatique · ${record.steps.toLocaleString('fr-FR')} pas`,
+            },
+            ...prev,
+          ];
+        });
+      }
 
       notify(
-        `Journée du ${record.dateYmd} enregistrée (${record.steps.toLocaleString('fr-FR')} pas) dans Cardio et Podomètre.`
+        record.steps >= PEDOMETER_WORKOUT_MIN_STEPS
+          ? `Journée du ${record.dateYmd} enregistrée (${record.steps.toLocaleString('fr-FR')} pas) dans Cardio et Podomètre.`
+          : `Journée du ${record.dateYmd} enregistrée (${record.steps.toLocaleString('fr-FR')} pas) dans Podomètre.`
       );
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

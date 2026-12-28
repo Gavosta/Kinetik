@@ -23,9 +23,12 @@ import type {
 } from '../../types';
 import { formatDurationWords, formatTimeAmPm, formatWeight } from '../../lib/utils';
 import {
+  PEDOMETER_WORKOUT_MIN_STEPS,
   STREAK_MIN_WORKOUTS_PER_WEEK,
   buildCalendarMonth,
   dateKeyLocal,
+  isPedometerCardioSession,
+  parsePedometerCardioSteps,
   type CalendarDayCell,
 } from './dashboardStats';
 import { ExerciseImage } from '../ExerciseImage';
@@ -172,19 +175,33 @@ export function MonthlyCalendarCard({
     [livePedo.steps, heightCm, latestWeightKg, livePedo.customStrideM]
   );
 
-  const selectedCardio = selectedDay ? cardioByDay.get(selectedDay.key) ?? [] : [];
+  const selectedAllCardio = selectedDay ? cardioByDay.get(selectedDay.key) ?? [] : [];
+  const selectedCardio = useMemo(
+    () => selectedAllCardio.filter((c) => !isPedometerCardioSession(c)),
+    [selectedAllCardio]
+  );
+  const selectedLegacyPedoSteps = useMemo(
+    () =>
+      selectedAllCardio
+        .filter((c) => isPedometerCardioSession(c))
+        .reduce((acc, c) => acc + parsePedometerCardioSteps(c), 0),
+    [selectedAllCardio]
+  );
   const selectedPedometer = selectedDay ? pedometerByDay.get(selectedDay.key) ?? [] : [];
   const selectedWeights = selectedDay ? weightsByDay.get(selectedDay.key) ?? [] : [];
   const selectedHasLivePedo = Boolean(selectedDay?.isToday && livePedo.steps > 0);
   const selectedSessionCount = selectedDay
     ? selectedDay.workouts.length + selectedCardio.length
     : 0;
-  const selectedTotalSteps =
+  const selectedRecordedSteps =
     selectedPedometer.reduce((acc, p) => acc + p.steps, 0) +
     (selectedHasLivePedo ? livePedo.steps : 0);
+  const selectedTotalSteps =
+    selectedRecordedSteps > 0 ? selectedRecordedSteps : selectedLegacyPedoSteps;
+  const selectedHasPedometerWorkout = selectedTotalSteps >= PEDOMETER_WORKOUT_MIN_STEPS;
   const selectedHasActivity =
     selectedDay !== null &&
-    (selectedSessionCount > 0 || selectedPedometer.length > 0 || selectedHasLivePedo);
+    (selectedSessionCount > 0 || selectedPedometer.length > 0 || selectedHasLivePedo || selectedLegacyPedoSteps > 0);
   const selectedTotalDurationSec = selectedDay
     ? selectedDay.workouts.reduce((acc, w) => acc + w.durationSec, 0) +
       selectedCardio.reduce((acc, c) => acc + c.durationSec, 0) +
@@ -213,10 +230,14 @@ export function MonthlyCalendarCard({
       );
     }
     if (selectedTotalSteps > 0) {
-      parts.push(`${selectedTotalSteps.toLocaleString('fr-FR')} pas`);
+      parts.push(
+        selectedHasPedometerWorkout
+          ? `${selectedTotalSteps.toLocaleString('fr-FR')} pas (objectif 10 000 atteint)`
+          : `${selectedTotalSteps.toLocaleString('fr-FR')} pas`
+      );
     }
     return parts.length > 0 ? parts.join(' · ') : 'Aucun entraînement ce jour-là';
-  }, [selectedSessionCount, selectedTotalSteps]);
+  }, [selectedSessionCount, selectedTotalSteps, selectedHasPedometerWorkout]);
 
   return (
     <>
@@ -287,16 +308,44 @@ export function MonthlyCalendarCard({
             <div key={week.weekKey} className="contents">
               {week.days.map((cell) => {
                 const dayCardio = cardioByDay.get(cell.key) ?? [];
+                const realDayCardio = dayCardio.filter((c) => !isPedometerCardioSession(c));
                 const dayPedo = pedometerByDay.get(cell.key) ?? [];
-                const hasPedometer =
-                  dayPedo.length > 0 || (cell.isToday && livePedo.steps > 0);
-                const hasWorkout = cell.workouts.length > 0 || dayCardio.length > 0;
+                const recordedDaySteps =
+                  dayPedo.reduce((acc, p) => acc + p.steps, 0) +
+                  (cell.isToday ? livePedo.steps : 0);
+                const legacyPedoSteps = dayCardio
+                  .filter((c) => isPedometerCardioSession(c))
+                  .reduce((acc, c) => acc + parsePedometerCardioSteps(c), 0);
+                const dayTotalSteps = recordedDaySteps > 0 ? recordedDaySteps : legacyPedoSteps;
+                const hasPedometer = dayTotalSteps > 0;
+                const hasPedometerWorkout = dayTotalSteps >= PEDOMETER_WORKOUT_MIN_STEPS;
+                const hasWorkout =
+                  cell.workouts.length > 0 || realDayCardio.length > 0 || hasPedometerWorkout;
                 const cellMidnight = new Date(
                   cell.date.getFullYear(),
                   cell.date.getMonth(),
                   cell.date.getDate()
                 ).getTime();
-                const isMissedPastDay = cell.inMonth && !hasWorkout && cellMidnight < todayMidnight;
+                const isMissedPastDay =
+                  cell.inMonth && !hasWorkout && !hasPedometer && cellMidnight < todayMidnight;
+
+                const dayStyle = !cell.inMonth
+                  ? hasWorkout
+                    ? 'bg-[#F3F4F6] text-[#9CA3AF] hover:bg-[#E5E7EB]'
+                    : 'text-[#C4C9D4] hover:bg-[#F3F4F6]'
+                  : hasWorkout
+                  ? cell.isToday
+                    ? 'border-2 border-[#0EA5E9] bg-[#F0F9FF] text-[#0369A1] font-semibold ring-2 ring-[#0EA5E9]/25 ring-offset-1 hover:bg-[#E0F2FE]'
+                    : 'border-2 border-[#0EA5E9] bg-white text-[#0369A1] font-semibold hover:bg-[#F0F9FF]'
+                  : hasPedometer
+                  ? cell.isToday
+                    ? 'bg-[#16A34A] text-white font-semibold ring-2 ring-[#16A34A]/30 ring-offset-1 hover:bg-[#15803D]'
+                    : 'bg-[#16A34A] text-white font-semibold hover:bg-[#15803D]'
+                  : isMissedPastDay
+                  ? 'bg-[#DC3B2A] text-white font-medium hover:bg-[#B91C1C]'
+                  : cell.isToday
+                  ? 'bg-[#F1F5F9] ring-2 ring-[#94A3B8]/60 text-[#111827] font-semibold hover:bg-[#E2E8F0]'
+                  : 'text-[#111827] font-medium hover:bg-[#F3F4F6]';
 
                 return (
                   <button
@@ -309,25 +358,11 @@ export function MonthlyCalendarCard({
                         : isMissedPastDay
                         ? ' — aucun entraînement'
                         : ''
-                    }${hasPedometer ? ' — données podomètre disponibles' : ''}`}
-                    className={`relative mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${
-                      cell.isToday
-                        ? hasWorkout
-                          ? 'bg-[#0EA5E9] text-white font-semibold ring-2 ring-[#0EA5E9] ring-offset-1'
-                          : 'border-2 border-[#0EA5E9] text-[#111827] font-semibold hover:bg-[#F0F9FF]'
-                        : hasWorkout
-                        ? cell.inMonth
-                          ? 'bg-[#E0F2FE] text-[#0369A1] font-semibold hover:bg-[#BAE6FD]'
-                          : 'bg-[#F3F4F6] text-[#9CA3AF] hover:bg-[#E5E7EB]'
-                        : isMissedPastDay
-                        ? 'border-2 border-[#DC3B2A] bg-[#FEF2F2] text-[#B91C1C] font-medium hover:bg-[#FEE2E2]'
-                        : cell.inMonth
-                        ? 'text-[#111827] font-medium hover:bg-[#F3F4F6]'
-                        : 'text-[#C4C9D4] hover:bg-[#F3F4F6]'
-                    }`}
+                    }${hasPedometer ? ` — ${dayTotalSteps.toLocaleString('fr-FR')} pas` : ''}`}
+                    className={`relative mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${dayStyle}`}
                   >
                     {cell.dayNum}
-                    {hasPedometer && !hasWorkout && (
+                    {cell.inMonth && hasWorkout && hasPedometer && (
                       <span
                         aria-hidden="true"
                         className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#16A34A]"
@@ -383,18 +418,24 @@ export function MonthlyCalendarCard({
         </div>
 
         {/* Subtle legend */}
-        <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-[#6B7280]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[11px] text-[#6B7280]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#0EA5E9]" />
+            <span className="w-2.5 h-2.5 rounded-full border-2 border-[#0EA5E9] bg-white" />
             Entraînement
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full border-2 border-[#DC3B2A] bg-[#FEF2F2]" />
-            Sans entraînement
+            <span className="relative w-2.5 h-2.5 rounded-full border-2 border-[#0EA5E9] bg-white">
+              <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#16A34A] ring-1 ring-white" />
+            </span>
+            Entraînement + podomètre
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
-            Podomètre
+            <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
+            Podomètre (&lt; 10 000 pas)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#DC3B2A]" />
+            Sans entraînement
           </span>
         </div>
       </section>
@@ -631,7 +672,7 @@ export function MonthlyCalendarCard({
                 </>
               ) : (
                 <div className="py-6 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-[#FEF2F2] border-2 border-[#DC3B2A] text-[#DC3B2A] mx-auto flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-full bg-[#DC3B2A] text-white mx-auto flex items-center justify-center">
                     <Dumbbell className="w-5 h-5" />
                   </div>
                   <div className="space-y-1">

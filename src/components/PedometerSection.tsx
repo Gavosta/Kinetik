@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CardioSession, DistanceUnit, LengthUnit, PedometerEntry } from '../types';
+import { PEDOMETER_WORKOUT_MIN_STEPS } from './dashboard/dashboardStats';
 import {
   cmToUnit,
   distanceUnitLabel,
@@ -215,7 +216,8 @@ export function PedometerSection({
       notes: 'Podomètre intégré',
       createdAt: nowIso,
     });
-    if (onAddCardio) {
+    const countsAsCardio = Boolean(onAddCardio && live.steps >= PEDOMETER_WORKOUT_MIN_STEPS);
+    if (countsAsCardio && onAddCardio) {
       onAddCardio({
         id: generateId('cardio'),
         activity: 'Marche rapide',
@@ -230,7 +232,7 @@ export function PedometerSection({
     resetLivePedometer();
     setConfirmResetLive(false);
     setLiveNotice(
-      onAddCardio
+      countsAsCardio
         ? `${savedCount.toLocaleString('fr-FR')} pas enregistrés dans Podomètre et Cardio.`
         : `${savedCount.toLocaleString('fr-FR')} pas enregistrés dans l’historique.`
     );

@@ -1,5 +1,6 @@
 package com.kinetik.app;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -38,6 +39,7 @@ import org.json.JSONObject;
 import java.lang.ref.WeakReference;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -62,6 +64,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     public static final String ACTION_START = "com.kinetik.app.PEDO_START";
     public static final String ACTION_RESET_TODAY = "com.kinetik.app.PEDO_RESET_TODAY";
     public static final String ACTION_REFRESH = "com.kinetik.app.PEDO_REFRESH";
+    public static final String ACTION_MIDNIGHT_ROLLOVER = "com.kinetik.app.PEDO_MIDNIGHT_ROLLOVER";
 
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_DATE_YMD = "date_ymd";
@@ -71,6 +74,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private static final String KEY_BASELINE_RAW = "baseline_raw";
     private static final String KEY_LAST_RAW = "last_raw";
     private static final String KEY_LAST_RAW_TS = "last_raw_ts";
+    private static final String KEY_LAST_RAW_EVENT_NS = "last_raw_event_ns";
     private static final String KEY_HAS_BASELINE = "has_baseline";
     private static final String KEY_DAILY_GOAL = "daily_goal";
     private static final String KEY_HEIGHT_CM = "height_cm";
@@ -82,21 +86,25 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private static final String KEY_LAST_ROLLED_DATE = "last_rolled_date";
     private static final String KEY_REJECTED_COUNT = "rejected_count";
     private static final int TRANSITION_PENDING_INTENT_CODE = 4210;
+    private static final int MIDNIGHT_ALARM_CODE = 4211;
 
-    // High-accuracy anti-vibration / anti-handling constants
-    private static final int MIN_CONFIRM_STEPS = 10;          // require 10 consistent steps before counting
-    private static final int MIN_WAKE_BATCH_STEPS = 15;       // require >=15 steps after >20s Doze/screen-off gap
-    private static final int MIN_CHARGING_BURST_STEPS = 25;   // reject small bumps/handling while plugged in (USB/AC/wireless/dock)
-    private static final double MIN_CONFIRM_WINDOW_SEC = 3.0; // reject instant single/double-event bursts
-    private static final double MIN_WALK_RATE_SPS = 0.65;     // ~39 steps/min floor
-    private static final double MAX_WALK_RATE_SPS = 3.30;     // ~198 steps/min ceiling (rejects vibrations/shaking)
-    private static final long PENDING_IDLE_TIMEOUT_MS = 6000L;// 6s gap between pending events resets unconfirmed buffer
-    private static final long BOUT_TIMEOUT_MS = 14000L;       // 14s stillness ends the confirmed walking bout
-    private static final long REALTIME_WINDOW_SEC = 20L;      // <=20s gaps use strict real-time cadence check
-    private static final int MAX_WAKE_BATCH_STEPS = 400;      // hard cap for single wake-up sensor flush
-    private static final long DETECTOR_MIN_INTERVAL_MS = 320L;
-    private static final long DETECTOR_MAX_INTERVAL_MS = 1700L;
-    private static final double DETECTOR_VARIANCE_RATIO = 0.36;
+    // Balanced hardware accuracy + strict anti-shake / anti-handling constants
+    private static final int MIN_CONFIRM_STEPS = 6;            // catches genuine short walks while rejecting 1–5 bumps/pickups
+    private static final int MIN_WAKE_BATCH_STEPS = 8;         // catches short screen-off walks while rejecting small Doze drifts
+    private static final double MIN_CONFIRM_WINDOW_SEC = 2.5;  // rejects rapid hand-shaking bursts
+    private static final double MIN_WALK_RATE_SPS = 0.65;      // ~39 steps/min floor
+    private static final double MAX_WALK_RATE_SPS = 3.00;      // ~180 steps/min ceiling (strict anti-shake)
+    private static final double MAX_WAKE_RATE_SPS = 2.80;      // ceiling average rate for Doze batches
+    private static final long PENDING_IDLE_TIMEOUT_MS = 6000L; // 6s gap between pending events resets unconfirmed buffer
+    private static final long BOUT_TIMEOUT_MS = 12000L;        // 12s stillness ends confirmed walking bout
+    private static final long REALTIME_WINDOW_SEC = 20L;       // <=20s gaps use strict real-time cadence check
+    private static final int MAX_WAKE_BATCH_STEPS = 4000;      // allows real 30–40 min screen-off walks in Doze
+    private static final long SHAKE_WINDOW_MS = 3000L;         // rolling window for confirmed-bout anti-shake check
+    private static final int MAX_STEPS_IN_SHAKE_WINDOW = 10;   // >10 steps in 3s (~200 spm) breaks bout & rejects
+    private static final long DETECTOR_MIN_INTERVAL_MS = 340L; // ~176 spm ceiling
+    private static final long DETECTOR_MAX_INTERVAL_MS = 1650L;
+    private static final double DETECTOR_VARIANCE_RATIO = 0.32;
+    private static final int DETECTOR_MAX_SHAKE_STRIKES = 3;
 
     public interface StepListener {
         void onStateChanged();
@@ -113,31 +121,44 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private boolean usingCounterSensor = false;
     private SharedPreferences prefs;
 
-    // Runtime gait-validation buffer (not persisted across crashes; prevents unconfirmed noise from sticking)
+    // Runtime gait-validation buffer (uses hardware event.timestamp ns when available)
     private long lastSensorEventMs = 0L;
+    private long lastSensorEventNs = 0L;
     private long lastConfirmedStepMs = 0L;
     private long pendingStartMs = 0L;
+    private long pendingStartNs = 0L;
     private long pendingLastMs = 0L;
     private long detectorLastCandidateMs = 0L;
+    private int detectorShakeStrikes = 0;
     private final long[] detectorIntervals = new long[8];
     private int detectorIntervalCount = 0;
+
+    // Rolling anti-shake ring buffer for confirmed step-counter bursts
+    private static final int RECENT_BURST_CAP = 16;
+    private final long[] recentBurstMs = new long[RECENT_BURST_CAP];
+    private final int[] recentBurstDelta = new int[RECENT_BURST_CAP];
+    private int recentBurstHead = 0;
+    private int recentBurstCount = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastNotificationUpdateMs = 0L;
     private int lastNotificationSteps = -1;
     private boolean lastNotificationTransit = false;
+    private boolean lastNotificationCharging = false;
     private boolean dateReceiverRegistered = false;
+    private boolean powerReceiverRegistered = false;
+    private boolean midnightReceiverRegistered = false;
     private boolean activityTransitionsRegistered = false;
     private PendingIntent transitionPendingIntent;
+    private PendingIntent midnightPendingIntent;
 
-    private final Runnable tickRunnable = new Runnable() {
+    // On-demand idle buffer expiration (runs ONLY when a buffer or bout is active — zero polling when still)
+    private final Runnable expiryRunnable = new Runnable() {
         @Override
         public void run() {
             if (!isRunning) return;
-            checkAndRolloverIfNeeded(true);
             expireStaleGaitBuffers(System.currentTimeMillis());
-            updateNotificationIfNeeded(false);
-            handler.postDelayed(this, 15000L);
+            scheduleBufferExpiryIfNeeded();
         }
     };
 
@@ -150,7 +171,39 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                     || Intent.ACTION_TIME_CHANGED.equals(action)
                     || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
                 checkAndRolloverIfNeeded(true);
-                updateNotificationIfNeeded(true);
+                scheduleMidnightRolloverAlarm();
+                updateNotificationIfNeeded(true, null);
+                notifyListener();
+            }
+        }
+    };
+
+    private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+                resetGaitRuntime();
+                updateNotificationIfNeeded(true, Boolean.TRUE);
+                notifyListener();
+            } else if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
+                // Discard any unplugging/pickup movement right at disconnect
+                resetGaitRuntime();
+                updateNotificationIfNeeded(true, Boolean.FALSE);
+                notifyListener();
+            }
+        }
+    };
+
+    private final BroadcastReceiver midnightReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            if (ACTION_MIDNIGHT_ROLLOVER.equals(intent.getAction())) {
+                checkAndRolloverIfNeeded(true);
+                scheduleMidnightRolloverAlarm();
+                updateNotificationIfNeeded(true, null);
                 notifyListener();
             }
         }
@@ -487,6 +540,9 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             }
         }
         registerDateReceiver();
+        registerPowerReceiver();
+        registerMidnightReceiver();
+        scheduleMidnightRolloverAlarm();
     }
 
     private void registerDateReceiver() {
@@ -502,6 +558,110 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         }
     }
 
+    private void registerPowerReceiver() {
+        if (powerReceiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
+            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            ContextCompat.registerReceiver(this, powerReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+            powerReceiverRegistered = true;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerMidnightReceiver() {
+        if (midnightReceiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter(ACTION_MIDNIGHT_ROLLOVER);
+            ContextCompat.registerReceiver(this, midnightReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+            midnightReceiverRegistered = true;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private PendingIntent getMidnightPendingIntent() {
+        if (midnightPendingIntent != null) return midnightPendingIntent;
+        Intent intent = new Intent(ACTION_MIDNIGHT_ROLLOVER);
+        intent.setPackage(getPackageName());
+        midnightPendingIntent = PendingIntent.getBroadcast(
+                this,
+                MIDNIGHT_ALARM_CODE,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        return midnightPendingIntent;
+    }
+
+    private void scheduleMidnightRolloverAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Calendar cal = Calendar.getInstance();
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 5);
+            cal.set(Calendar.MILLISECOND, 0);
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.getTimeInMillis(), getMidnightPendingIntent());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void cancelMidnightRolloverAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null && midnightPendingIntent != null) {
+                am.cancel(midnightPendingIntent);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void resetGaitRuntime() {
+        pendingStepsBuffer = 0;
+        walkingBoutConfirmed = false;
+        pendingStartMs = 0L;
+        pendingStartNs = 0L;
+        pendingLastMs = 0L;
+        detectorLastCandidateMs = 0L;
+        detectorIntervalCount = 0;
+        detectorShakeStrikes = 0;
+        recentBurstHead = 0;
+        recentBurstCount = 0;
+        handler.removeCallbacks(expiryRunnable);
+    }
+
+    private void scheduleBufferExpiryIfNeeded() {
+        handler.removeCallbacks(expiryRunnable);
+        if (!isRunning) return;
+        if (pendingStepsBuffer > 0) {
+            handler.postDelayed(expiryRunnable, PENDING_IDLE_TIMEOUT_MS + 200L);
+        } else if (walkingBoutConfirmed) {
+            handler.postDelayed(expiryRunnable, BOUT_TIMEOUT_MS + 200L);
+        }
+    }
+
+    private void recordRecentBurst(long nowMs, int delta) {
+        recentBurstMs[recentBurstHead] = nowMs;
+        recentBurstDelta[recentBurstHead] = delta;
+        recentBurstHead = (recentBurstHead + 1) % RECENT_BURST_CAP;
+        if (recentBurstCount < RECENT_BURST_CAP) recentBurstCount += 1;
+    }
+
+    private int sumStepsInShakeWindow(long nowMs) {
+        int sum = 0;
+        for (int i = 0; i < recentBurstCount; i++) {
+            int idx = (recentBurstHead - 1 - i + RECENT_BURST_CAP) % RECENT_BURST_CAP;
+            if ((nowMs - recentBurstMs[idx]) <= SHAKE_WINDOW_MS) {
+                sum += recentBurstDelta[idx];
+            } else {
+                break;
+            }
+        }
+        return sum;
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_START;
@@ -509,12 +669,10 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (ACTION_RESET_TODAY.equals(action)) {
             resetTodayInPrefs(this);
             lastSensorEventMs = 0L;
+            lastSensorEventNs = 0L;
             lastConfirmedStepMs = 0L;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            detectorLastCandidateMs = 0L;
-            detectorIntervalCount = 0;
-            updateNotificationIfNeeded(true);
+            resetGaitRuntime();
+            updateNotificationIfNeeded(true, null);
             notifyListener();
             return START_STICKY;
         }
@@ -522,15 +680,14 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (ACTION_REFRESH.equals(action)) {
             checkAndRolloverIfNeeded(true);
             if (!isRunning) {
-                boolean startedFg = startForegroundSafe(buildLiveNotification());
+                boolean startedFg = startForegroundSafe(buildLiveNotification(null));
                 if (startedFg) {
                     isRunning = true;
                     registerSensor();
-                    handler.removeCallbacks(tickRunnable);
-                    handler.postDelayed(tickRunnable, 15000L);
+                    scheduleMidnightRolloverAlarm();
                 }
             } else {
-                updateNotificationIfNeeded(true);
+                updateNotificationIfNeeded(true, null);
             }
             notifyListener();
             return START_STICKY;
@@ -539,7 +696,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         // Always-on START (or system restart via START_STICKY with null intent)
         prefs.edit().putBoolean(KEY_ENABLED, true).apply();
         checkAndRolloverIfNeeded(true);
-        boolean startedFg = startForegroundSafe(buildLiveNotification());
+        boolean startedFg = startForegroundSafe(buildLiveNotification(null));
         if (!startedFg) {
             isRunning = false;
             stopSelf();
@@ -550,8 +707,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         isRunning = true;
         registerSensor();
         registerActivityTransitions();
-        handler.removeCallbacks(tickRunnable);
-        handler.postDelayed(tickRunnable, 15000L);
+        scheduleMidnightRolloverAlarm();
         notifyListener();
         return START_STICKY;
     }
@@ -585,8 +741,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                     DetectedActivity.IN_VEHICLE,
                     DetectedActivity.ON_BICYCLE,
                     DetectedActivity.WALKING,
-                    DetectedActivity.RUNNING,
-                    DetectedActivity.STILL
+                    DetectedActivity.RUNNING
             };
             for (int act : activities) {
                 transitions.add(new ActivityTransition.Builder()
@@ -641,7 +796,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private void registerSensor() {
         if (sensorManager == null || stepSensor == null) return;
         sensorManager.unregisterListener(this);
-        sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL);
+        sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000);
     }
 
     private void unregisterSensor() {
@@ -655,11 +810,8 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         int prevDaily = prefs.getInt(KEY_DAILY_STEPS, 0);
         performStaticRolloverCheck(this, prefs);
         if (prevDaily > 0 && prefs.getInt(KEY_DAILY_STEPS, 0) == 0) {
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
             lastConfirmedStepMs = 0L;
-            detectorLastCandidateMs = 0L;
-            detectorIntervalCount = 0;
+            resetGaitRuntime();
         }
     }
 
@@ -687,12 +839,17 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             recordRejected(pendingStepsBuffer);
             pendingStepsBuffer = 0;
             pendingStartMs = 0L;
+            pendingStartNs = 0L;
             pendingLastMs = 0L;
             detectorIntervalCount = 0;
+            detectorShakeStrikes = 0;
             changed = true;
         }
         if (walkingBoutConfirmed && lastConfirmedStepMs > 0L && (nowMs - lastConfirmedStepMs) > BOUT_TIMEOUT_MS) {
             walkingBoutConfirmed = false;
+            recentBurstHead = 0;
+            recentBurstCount = 0;
+            detectorShakeStrikes = 0;
             changed = true;
         }
         if (changed) notifyListener();
@@ -729,21 +886,22 @@ public class PedometerForegroundService extends Service implements SensorEventLi
 
         checkAndRolloverIfNeeded(true);
         long nowMs = System.currentTimeMillis();
+        long eventTsNs = event.timestamp;
         expireStaleGaitBuffers(nowMs);
 
         if (usingCounterSensor) {
-            handleStepCounterEvent(Math.round(event.values[0]), nowMs);
+            handleStepCounterEvent(Math.round(event.values[0]), nowMs, eventTsNs);
         } else {
-            handleStepDetectorEvent(event.values[0], nowMs);
+            handleStepDetectorEvent(event.values[0], nowMs, eventTsNs);
         }
+        scheduleBufferExpiryIfNeeded();
     }
 
-    private void handleStepCounterEvent(long raw, long nowMs) {
+    private void handleStepCounterEvent(long raw, long nowMs, long eventTsNs) {
         if (raw < 0L) return;
 
         boolean hasBaseline = prefs.getBoolean(KEY_HAS_BASELINE, false);
         long lastRaw = prefs.getLong(KEY_LAST_RAW, raw);
-        long baseline = prefs.getLong(KEY_BASELINE_RAW, raw);
 
         if (!hasBaseline) {
             // Anchor baseline on first reading so prior steps since boot are never counted
@@ -751,9 +909,11 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                     .putLong(KEY_BASELINE_RAW, raw)
                     .putLong(KEY_LAST_RAW, raw)
                     .putLong(KEY_LAST_RAW_TS, nowMs)
+                    .putLong(KEY_LAST_RAW_EVENT_NS, eventTsNs)
                     .putBoolean(KEY_HAS_BASELINE, true)
                     .apply();
             lastSensorEventMs = nowMs;
+            lastSensorEventNs = eventTsNs;
             return;
         }
 
@@ -764,44 +924,62 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                     .putLong(KEY_BASELINE_RAW, raw - currentDaily)
                     .putLong(KEY_LAST_RAW, raw)
                     .putLong(KEY_LAST_RAW_TS, nowMs)
+                    .putLong(KEY_LAST_RAW_EVENT_NS, eventTsNs)
                     .apply();
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            walkingBoutConfirmed = false;
+            resetGaitRuntime();
             lastSensorEventMs = nowMs;
+            lastSensorEventNs = eventTsNs;
             return;
         }
 
         long deltaLong = raw - lastRaw;
         if (deltaLong <= 0L) {
             lastSensorEventMs = nowMs;
-            prefs.edit().putLong(KEY_LAST_RAW_TS, nowMs).apply();
+            if (eventTsNs > 0L) lastSensorEventNs = eventTsNs;
+            prefs.edit()
+                    .putLong(KEY_LAST_RAW_TS, nowMs)
+                    .putLong(KEY_LAST_RAW_EVENT_NS, eventTsNs)
+                    .apply();
             return;
         }
 
-        long persistedPrevTs = prefs.getLong(KEY_LAST_RAW_TS, 0L);
-        long prevTs = lastSensorEventMs > 0L ? lastSensorEventMs : persistedPrevTs;
-        long gapMs = prevTs > 0L ? Math.max(500L, nowMs - prevTs) : 60000L;
-        double gapSec = gapMs / 1000.0;
+        // Compute gap using monotonic hardware sensor nanoseconds (accurate across Doze & clock changes)
+        long persistedEventNs = prefs.getLong(KEY_LAST_RAW_EVENT_NS, 0L);
+        long prevEventNs = lastSensorEventNs > 0L ? lastSensorEventNs : persistedEventNs;
+        double gapSec;
+        if (eventTsNs > 0L && prevEventNs > 0L && eventTsNs > prevEventNs) {
+            gapSec = Math.max(0.25, (eventTsNs - prevEventNs) / 1_000_000_000.0);
+        } else {
+            long persistedPrevTs = prefs.getLong(KEY_LAST_RAW_TS, 0L);
+            long prevTs = lastSensorEventMs > 0L ? lastSensorEventMs : persistedPrevTs;
+            long gapMs = prevTs > 0L ? Math.max(250L, nowMs - prevTs) : 60000L;
+            gapSec = gapMs / 1000.0;
+        }
         lastSensorEventMs = nowMs;
+        if (eventTsNs > 0L) lastSensorEventNs = eventTsNs;
 
-        // Always advance lastRaw & timestamp so rejected vibration/handling/transit bursts are permanently ignored
+        // Always advance lastRaw & timestamps so rejected charging/vibration/shake/transit bursts are permanently ignored
         prefs.edit()
                 .putLong(KEY_LAST_RAW, raw)
                 .putLong(KEY_LAST_RAW_TS, nowMs)
+                .putLong(KEY_LAST_RAW_EVENT_NS, eventTsNs)
                 .apply();
+
+        // Strictly block step counting while device is charging (AC / USB / wireless / dock)
+        if (isDevicePluggedIn()) {
+            recordRejected((int) Math.min(deltaLong, 9999L));
+            prefs.edit().putLong(KEY_BASELINE_RAW, raw - prefs.getInt(KEY_DAILY_STEPS, 0)).apply();
+            resetGaitRuntime();
+            updateNotificationIfNeeded(false, Boolean.TRUE);
+            notifyListener();
+            return;
+        }
 
         // Block step counting while Google Play Services detects vehicle or bicycle transit
         if (prefs.getBoolean(KEY_IN_TRANSIT, false)) {
-            if (deltaLong > 0L) {
-                recordRejected((int) Math.min(deltaLong, 9999L));
-            }
+            recordRejected((int) Math.min(deltaLong, 9999L));
             prefs.edit().putLong(KEY_BASELINE_RAW, raw - prefs.getInt(KEY_DAILY_STEPS, 0)).apply();
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            walkingBoutConfirmed = false;
+            resetGaitRuntime();
             notifyListener();
             return;
         }
@@ -810,105 +988,117 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (deltaLong > MAX_WAKE_BATCH_STEPS) {
             recordRejected((int) Math.min(deltaLong, 9999L));
             prefs.edit().putLong(KEY_BASELINE_RAW, raw - prefs.getInt(KEY_DAILY_STEPS, 0)).apply();
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            walkingBoutConfirmed = false;
+            resetGaitRuntime();
             notifyListener();
             return;
         }
 
         int delta = (int) deltaLong;
 
-        // Case A: Real-time or short screen-off window (<= 20s) -> strict cadence & anti-vibration check
+        // Case A: Real-time or short screen-off window (<= 20s) -> strict cadence & anti-shake check
         if (gapSec <= REALTIME_WINDOW_SEC) {
-            double rate = delta / Math.max(1.0, gapSec);
+            double rate = delta / Math.max(0.5, gapSec);
 
-            // Reject abnormally fast bursts (> 198 spm) caused by shaking, rattling, or vehicle vibrations
+            // Reject abnormally fast bursts (> 180 spm) caused by hand shaking, rattling, or vehicle vibrations
             if (rate > MAX_WALK_RATE_SPS && delta >= 3) {
                 recordRejected(delta);
-                pendingStepsBuffer = 0;
-                pendingStartMs = 0L;
-                pendingLastMs = 0L;
-                walkingBoutConfirmed = false;
+                resetGaitRuntime();
                 notifyListener();
                 return;
             }
 
             if (walkingBoutConfirmed) {
-                // Already in verified walking bout: accept steady strides
+                // Rolling anti-shake check even during a confirmed walking bout
+                if (sumStepsInShakeWindow(nowMs) + delta > MAX_STEPS_IN_SHAKE_WINDOW) {
+                    recordRejected(delta);
+                    resetGaitRuntime();
+                    notifyListener();
+                    return;
+                }
+                recordRecentBurst(nowMs, delta);
                 commitValidatedSteps(delta, nowMs);
             } else {
                 // Gate unconfirmed isolated movements (picking up phone, bumps, sitting down)
                 if (pendingStepsBuffer == 0) {
                     pendingStartMs = nowMs;
+                    pendingStartNs = eventTsNs;
                 }
                 pendingLastMs = nowMs;
                 pendingStepsBuffer += delta;
 
-                double windowSec = Math.max(0.0, (nowMs - pendingStartMs) / 1000.0);
+                double windowSec;
+                if (eventTsNs > 0L && pendingStartNs > 0L && eventTsNs >= pendingStartNs) {
+                    windowSec = (eventTsNs - pendingStartNs) / 1_000_000_000.0;
+                } else {
+                    windowSec = Math.max(0.0, (nowMs - pendingStartMs) / 1000.0);
+                }
 
                 if (pendingStepsBuffer >= MIN_CONFIRM_STEPS && windowSec >= MIN_CONFIRM_WINDOW_SEC) {
                     double burstRate = pendingStepsBuffer / windowSec;
                     if (burstRate >= MIN_WALK_RATE_SPS && burstRate <= MAX_WALK_RATE_SPS) {
                         walkingBoutConfirmed = true;
+                        recordRecentBurst(nowMs, pendingStepsBuffer);
                         commitValidatedSteps(pendingStepsBuffer, nowMs);
                     } else {
-                        // Irregular/too-slow or too-fast burst -> reject as handling/vibration noise
+                        // Irregular / too-slow / too-fast burst -> reject as handling or shake
                         recordRejected(pendingStepsBuffer);
                     }
                     pendingStepsBuffer = 0;
                     pendingStartMs = 0L;
+                    pendingStartNs = 0L;
                     pendingLastMs = 0L;
                 } else if (pendingStepsBuffer >= MIN_CONFIRM_STEPS && windowSec < MIN_CONFIRM_WINDOW_SEC) {
-                    // Sudden multi-step spike in under 3s (sensor flush / shake / pickup) -> reject immediately
+                    // Sudden multi-step spike in under 2.5s (sensor flush / shake / pickup) -> reject immediately
                     recordRejected(pendingStepsBuffer);
                     pendingStepsBuffer = 0;
                     pendingStartMs = 0L;
+                    pendingStartNs = 0L;
                     pendingLastMs = 0L;
                 }
             }
         } else {
-            // Case B: Long Doze / idle wake-up (> 20s without step events, screen on or off)
-            // Require a higher wake batch when plugged in (wall cable/dock/battery pack) to reject pickup bursts,
-            // while real-time sustained walks (e.g. moving with a battery pack) still confirm immediately via Case A.
-            int minWakeBatch = isDevicePluggedIn() ? MIN_CHARGING_BURST_STEPS : MIN_WAKE_BATCH_STEPS;
-            long maxPlausible = Math.round(gapSec * 3.0);
-            if (delta < minWakeBatch) {
-                // Small wake-up drift (e.g. charging/unplugging/picking up phone from table) -> NOT walking
+            // Case B: Screen-off / Doze batch (> 20s between hardware sensor events)
+            // Uses hardware monotonic gapSec and supports full real walks up to 4,000 steps per flush
+            long maxPlausible = Math.round(gapSec * MAX_WAKE_RATE_SPS);
+            if (delta < MIN_WAKE_BATCH_STEPS) {
+                // Small wake-up drift (picking up phone from table) -> NOT walking
                 recordRejected(delta);
-                pendingStepsBuffer = 0;
-                pendingStartMs = 0L;
-                pendingLastMs = 0L;
-                walkingBoutConfirmed = false;
+                resetGaitRuntime();
             } else if (delta <= maxPlausible) {
                 // Sustained hardware-verified walking batch during screen-off
                 walkingBoutConfirmed = true;
+                recordRecentBurst(nowMs, delta);
                 commitValidatedSteps(delta, nowMs);
             } else {
+                // Physically impossible average speed during gap -> vibration / shake / corrupt flush
                 recordRejected(delta);
-                pendingStartMs = 0L;
-                pendingLastMs = 0L;
-                walkingBoutConfirmed = false;
+                resetGaitRuntime();
             }
         }
 
-        // Keep baseline strictly aligned with validated daily total + unconfirmed buffer
+        // Keep baseline strictly aligned with validated daily total
         int validatedDaily = prefs.getInt(KEY_DAILY_STEPS, 0);
         prefs.edit().putLong(KEY_BASELINE_RAW, raw - validatedDaily).apply();
 
-        updateNotificationIfNeeded(false);
+        updateNotificationIfNeeded(false, Boolean.FALSE);
         notifyListener();
     }
 
-    private void handleStepDetectorEvent(float value, long nowMs) {
+    private void handleStepDetectorEvent(float value, long nowMs, long eventTsNs) {
         if (value < 1.0f) return;
+
+        // Strictly block step counting while charging
+        if (isDevicePluggedIn()) {
+            recordRejected(1);
+            resetGaitRuntime();
+            updateNotificationIfNeeded(false, Boolean.TRUE);
+            notifyListener();
+            return;
+        }
+
         if (prefs.getBoolean(KEY_IN_TRANSIT, false)) {
             recordRejected(1);
-            pendingStepsBuffer = 0;
-            pendingStartMs = 0L;
-            pendingLastMs = 0L;
-            walkingBoutConfirmed = false;
+            resetGaitRuntime();
             notifyListener();
             return;
         }
@@ -916,19 +1106,29 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (detectorLastCandidateMs == 0L) {
             detectorLastCandidateMs = nowMs;
             pendingStartMs = nowMs;
+            pendingStartNs = eventTsNs;
             pendingLastMs = nowMs;
             pendingStepsBuffer = 1;
             detectorIntervalCount = 0;
+            detectorShakeStrikes = 0;
             notifyListener();
             return;
         }
 
         long interval = nowMs - detectorLastCandidateMs;
         if (interval < DETECTOR_MIN_INTERVAL_MS) {
-            // Double-bounce / vibration spike -> ignore
+            // Double-bounce / rapid shake spike -> reject; repeated spikes break confirmed bout
             recordRejected(1);
+            if (walkingBoutConfirmed) {
+                detectorShakeStrikes += 1;
+                if (detectorShakeStrikes >= DETECTOR_MAX_SHAKE_STRIKES) {
+                    resetGaitRuntime();
+                    notifyListener();
+                }
+            }
             return;
         }
+        detectorShakeStrikes = 0;
 
         if (interval > DETECTOR_MAX_INTERVAL_MS) {
             if (!walkingBoutConfirmed && pendingStepsBuffer > 0) {
@@ -937,6 +1137,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             walkingBoutConfirmed = false;
             detectorLastCandidateMs = nowMs;
             pendingStartMs = nowMs;
+            pendingStartNs = eventTsNs;
             pendingLastMs = nowMs;
             pendingStepsBuffer = 1;
             detectorIntervalCount = 0;
@@ -947,7 +1148,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         detectorLastCandidateMs = nowMs;
         pendingLastMs = nowMs;
 
-        // Require consistent walking cadence across recent strides
+        // Require consistent walking cadence across recent strides (anti-shake)
         if (detectorIntervalCount >= 2) {
             double sum = 0.0;
             for (int i = 0; i < detectorIntervalCount; i++) sum += detectorIntervals[i];
@@ -959,6 +1160,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                 walkingBoutConfirmed = false;
                 pendingStepsBuffer = 1;
                 pendingStartMs = nowMs;
+                pendingStartNs = eventTsNs;
                 pendingLastMs = nowMs;
                 detectorIntervalCount = 0;
                 notifyListener();
@@ -976,17 +1178,24 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (!walkingBoutConfirmed) {
             pendingStepsBuffer += 1;
             if (pendingStepsBuffer >= MIN_CONFIRM_STEPS) {
-                walkingBoutConfirmed = true;
-                commitValidatedSteps(pendingStepsBuffer, nowMs);
+                double windowSec = Math.max(0.0, (nowMs - pendingStartMs) / 1000.0);
+                double burstRate = windowSec > 0.0 ? pendingStepsBuffer / windowSec : 99.0;
+                if (windowSec >= MIN_CONFIRM_WINDOW_SEC && burstRate >= MIN_WALK_RATE_SPS && burstRate <= MAX_WALK_RATE_SPS) {
+                    walkingBoutConfirmed = true;
+                    commitValidatedSteps(pendingStepsBuffer, nowMs);
+                } else {
+                    recordRejected(pendingStepsBuffer);
+                }
                 pendingStepsBuffer = 0;
                 pendingStartMs = 0L;
+                pendingStartNs = 0L;
                 pendingLastMs = 0L;
             }
         } else {
             commitValidatedSteps(1, nowMs);
         }
 
-        updateNotificationIfNeeded(false);
+        updateNotificationIfNeeded(false, Boolean.FALSE);
         notifyListener();
     }
 
@@ -995,13 +1204,15 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         // Hardware step sensors do not require runtime recalibration
     }
 
-    private void updateNotificationIfNeeded(boolean force) {
+    private void updateNotificationIfNeeded(boolean force, @Nullable Boolean overrideCharging) {
         long now = System.currentTimeMillis();
         int steps = prefs.getInt(KEY_DAILY_STEPS, 0);
         boolean inTransit = prefs.getBoolean(KEY_IN_TRANSIT, false);
+        boolean charging = overrideCharging != null ? overrideCharging : isDevicePluggedIn();
 
         if (!force
                 && inTransit == lastNotificationTransit
+                && charging == lastNotificationCharging
                 && Math.abs(steps - lastNotificationSteps) < 5
                 && (now - lastNotificationUpdateMs) < 25000L) {
             return;
@@ -1011,19 +1222,21 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         if (nm == null) return;
         ensureChannels(this, nm);
 
-        nm.notify(NOTIFICATION_ID, buildLiveNotification());
+        nm.notify(NOTIFICATION_ID, buildLiveNotification(overrideCharging));
         lastNotificationUpdateMs = now;
         lastNotificationSteps = steps;
         lastNotificationTransit = inTransit;
+        lastNotificationCharging = charging;
     }
 
-    private Notification buildLiveNotification() {
+    private Notification buildLiveNotification(@Nullable Boolean overrideCharging) {
         int steps = prefs.getInt(KEY_DAILY_STEPS, 0);
         int goal = Math.max(500, prefs.getInt(KEY_DAILY_GOAL, 10000));
         float heightCm = prefs.getFloat(KEY_HEIGHT_CM, 175f);
         float weightKg = prefs.getFloat(KEY_WEIGHT_KG, 75f);
         float customStride = prefs.getFloat(KEY_STRIDE_M, 0f);
         boolean inTransit = prefs.getBoolean(KEY_IN_TRANSIT, false);
+        boolean charging = overrideCharging != null ? overrideCharging : isDevicePluggedIn();
         String transitType = prefs.getString(KEY_TRANSIT_TYPE, "none");
 
         double strideM = (customStride >= 0.40f && customStride <= 1.40f)
@@ -1043,13 +1256,19 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         );
 
         String formattedSteps = String.format(Locale.FRANCE, "%,d", steps);
-        String transitLabel = "bicycle".equals(transitType) ? "Vélo détecté" : "Véhicule détecté";
-        String title = inTransit
-                ? formattedSteps + " pas (" + transitLabel + ")"
-                : formattedSteps + " pas";
-        String body = inTransit
-                ? "Comptage bloqué pendant le trajet · " + calories + " kcal"
-                : calories + " kcal (" + pct + "% de l’objectif)";
+        String title;
+        String body;
+        if (charging) {
+            title = formattedSteps + " pas (En charge)";
+            body = "Comptage bloqué pendant la charge · " + calories + " kcal";
+        } else if (inTransit) {
+            String transitLabel = "bicycle".equals(transitType) ? "Vélo détecté" : "Véhicule détecté";
+            title = formattedSteps + " pas (" + transitLabel + ")";
+            body = "Comptage bloqué pendant le trajet · " + calories + " kcal";
+        } else {
+            title = formattedSteps + " pas";
+            body = calories + " kcal (" + pct + "% de l’objectif)";
+        }
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(resolveSmallIcon(this))
@@ -1069,7 +1288,8 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     @Override
     public void onDestroy() {
         isRunning = false;
-        handler.removeCallbacks(tickRunnable);
+        handler.removeCallbacks(expiryRunnable);
+        cancelMidnightRolloverAlarm();
         unregisterSensor();
         unregisterActivityTransitions();
         if (dateReceiverRegistered) {
@@ -1078,6 +1298,20 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             } catch (Exception ignored) {
             }
             dateReceiverRegistered = false;
+        }
+        if (powerReceiverRegistered) {
+            try {
+                unregisterReceiver(powerReceiver);
+            } catch (Exception ignored) {
+            }
+            powerReceiverRegistered = false;
+        }
+        if (midnightReceiverRegistered) {
+            try {
+                unregisterReceiver(midnightReceiver);
+            } catch (Exception ignored) {
+            }
+            midnightReceiverRegistered = false;
         }
         notifyListener();
         super.onDestroy();

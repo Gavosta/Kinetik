@@ -1,5 +1,25 @@
-import type { Exercise, MuscleGroup, WorkoutSession } from '../../types';
+import type { CardioSession, Exercise, MuscleGroup, WorkoutSession } from '../../types';
 import { calcEpley1RM } from '../../lib/utils';
+
+export const PEDOMETER_WORKOUT_MIN_STEPS = 10_000;
+
+/** Returns true for cardio sessions automatically mirrored from the pedometer. */
+export function isPedometerCardioSession(c: CardioSession): boolean {
+  return (
+    c.id.startsWith('cardio_auto_') ||
+    Boolean(c.notes && /^Podomètre\s+(automatique|intégré)\b/i.test(c.notes.trim()))
+  );
+}
+
+/** Extracts step count from a mirrored pedometer cardio session note if available. */
+export function parsePedometerCardioSteps(c: CardioSession): number {
+  if (!c.notes) return 0;
+  const match = c.notes.match(/([\d\s\u00a0\u202f.,]+)\s*pas\b/i);
+  if (!match) return 0;
+  const digits = match[1].replace(/[^\d]/g, '');
+  const n = Number.parseInt(digits, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 export function startOfDayLocal(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());

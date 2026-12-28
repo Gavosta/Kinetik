@@ -67,16 +67,16 @@ interface PersistedPedometerState {
 const STORAGE_KEY = 'kinetik_live_pedometer_v1';
 const NOTIFICATION_TAG = 'kinetik-pedometer';
 
-// Strict biomechanical gait constants (prevents car vibrations, desk taps, phone handling, and phantom 40k/day counts)
-const MIN_STEP_INTERVAL_MS = 320; // max ~187 spm
+// Strict biomechanical gait constants (prevents car vibrations, shaking, desk taps, phone handling, and phantom counts)
+const MIN_STEP_INTERVAL_MS = 340; // max ~176 spm (anti-shake)
 const MAX_STEP_INTERVAL_MS = 1650; // min ~36 spm
-const GAIT_CONFIRM_STEPS = 8; // require 8 rhythmically consistent strides before counting
-const CADENCE_VARIANCE_RATIO = 0.35; // consecutive intervals must stay within ±35% of mean
+const GAIT_CONFIRM_STEPS = 6; // catches genuine short walks while rejecting 1–5 bumps/pickups
+const CADENCE_VARIANCE_RATIO = 0.32; // consecutive intervals must stay within ±32% of mean
 const SHOCK_LIMIT_MS2 = 7.5; // violent bumps / drops / phone pickups invalidate gait buffer
 const NOISE_FLOOR_MS2 = 0.42; // stronger stationary micro-jitter floor
 const MAX_ROTATION_DEG_S = 220; // high angular speed indicates flipping/picking up/handling phone
 const RAPID_BUZZ_INTERVAL_MS = 240; // repeated sub-240ms peaks indicate motor/road vibration
-const MAX_STEPS_PER_MINUTE = 195; // hard sanity cap against abnormal signal spikes
+const MAX_STEPS_PER_MINUTE = 180; // hard sanity anti-shake cap
 
 const THRESHOLDS: Record<PedometerSensitivity, number> = {
   low: 2.15,

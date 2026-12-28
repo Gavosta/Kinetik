@@ -39,8 +39,7 @@ public class ActivityTransitionReceiver extends BroadcastReceiver {
                     PedometerForegroundService.setTransitState(context, false, "none");
                 }
             } else if ((type == DetectedActivity.WALKING
-                    || type == DetectedActivity.RUNNING
-                    || type == DetectedActivity.STILL)
+                    || type == DetectedActivity.RUNNING)
                     && transition == ActivityTransition.ACTIVITY_TRANSITION_ENTER) {
                 PedometerForegroundService.setTransitState(context, false, "none");
             }
