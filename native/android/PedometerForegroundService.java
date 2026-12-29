@@ -143,6 +143,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastNotificationUpdateMs = 0L;
     private int lastNotificationSteps = -1;
+    private int lastNotificationGoal = -1;
     private boolean lastNotificationTransit = false;
     private boolean lastNotificationCharging = false;
     private boolean dateReceiverRegistered = false;
@@ -1207,10 +1208,12 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private void updateNotificationIfNeeded(boolean force, @Nullable Boolean overrideCharging) {
         long now = System.currentTimeMillis();
         int steps = prefs.getInt(KEY_DAILY_STEPS, 0);
+        int goal = Math.max(500, prefs.getInt(KEY_DAILY_GOAL, 10000));
         boolean inTransit = prefs.getBoolean(KEY_IN_TRANSIT, false);
         boolean charging = overrideCharging != null ? overrideCharging : isDevicePluggedIn();
 
         if (!force
+                && goal == lastNotificationGoal
                 && inTransit == lastNotificationTransit
                 && charging == lastNotificationCharging
                 && Math.abs(steps - lastNotificationSteps) < 5
@@ -1225,6 +1228,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         nm.notify(NOTIFICATION_ID, buildLiveNotification(overrideCharging));
         lastNotificationUpdateMs = now;
         lastNotificationSteps = steps;
+        lastNotificationGoal = goal;
         lastNotificationTransit = inTransit;
         lastNotificationCharging = charging;
     }
@@ -1256,17 +1260,18 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         );
 
         String formattedSteps = String.format(Locale.FRANCE, "%,d", steps);
+        String formattedGoal = String.format(Locale.FRANCE, "%,d", goal);
         String title;
         String body;
         if (charging) {
-            title = formattedSteps + " pas (En charge)";
+            title = formattedSteps + " / " + formattedGoal + " pas (En charge)";
             body = "Comptage bloqué pendant la charge · " + calories + " kcal";
         } else if (inTransit) {
             String transitLabel = "bicycle".equals(transitType) ? "Vélo détecté" : "Véhicule détecté";
-            title = formattedSteps + " pas (" + transitLabel + ")";
+            title = formattedSteps + " / " + formattedGoal + " pas (" + transitLabel + ")";
             body = "Comptage bloqué pendant le trajet · " + calories + " kcal";
         } else {
-            title = formattedSteps + " pas";
+            title = formattedSteps + " / " + formattedGoal + " pas";
             body = calories + " kcal (" + pct + "% de l’objectif)";
         }
 

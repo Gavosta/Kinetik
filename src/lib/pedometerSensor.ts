@@ -219,6 +219,7 @@ let noSignalTimeoutId: number | null = null;
 let wakeLock: WakeLockSentinel | null = null;
 let lastNotificationTs = 0;
 let lastNotificationSteps = -1;
+let lastNotificationGoal = -1;
 let lastNotificationStatus: PedometerSensorStatus | null = null;
 
 let metricsEstimator: ((steps: number) => { distanceKm: number; calories: number }) | null = null;
@@ -364,20 +365,22 @@ function syncPersistentNotification(force = false): void {
   }
   const now = Date.now();
   const statusChanged = status !== lastNotificationStatus;
+  const goalChanged = dailyGoal !== lastNotificationGoal;
   const stepsDelta = Math.abs(steps - lastNotificationSteps);
-  if (!force && !statusChanged && stepsDelta < 20 && now - lastNotificationTs < 25000) {
+  if (!force && !statusChanged && !goalChanged && stepsDelta < 20 && now - lastNotificationTs < 25000) {
     return;
   }
   lastNotificationTs = now;
   lastNotificationSteps = steps;
   lastNotificationStatus = status;
+  lastNotificationGoal = dailyGoal;
 
   const est = metricsEstimator
     ? metricsEstimator(steps)
     : { distanceKm: Number(((steps * 0.74) / 1000).toFixed(2)), calories: Math.round(steps * 0.04) };
   const pct = Math.min(100, Math.round((steps / Math.max(1, dailyGoal)) * 100));
 
-  const title = `${steps.toLocaleString('fr-FR')} pas`;
+  const title = `${steps.toLocaleString('fr-FR')} / ${dailyGoal.toLocaleString('fr-FR')} pas`;
 
   const body = `${est.calories} kcal (${pct}% de l’objectif)`;
 
@@ -1118,9 +1121,10 @@ export function resetLivePedometer(): void {
 }
 
 export function setLivePedometerGoal(goal: number): void {
-  if (!Number.isFinite(goal) || goal < 500) return;
+  if (!Number.isFinite(goal) || goal < 500 || goal > 100000) return;
   dailyGoal = Math.round(goal);
   persistCurrent();
+  emit();
   if (nativeModeActive && nativePlugin) {
     void nativePlugin
       .updateConfig({
@@ -1134,7 +1138,6 @@ export function setLivePedometerGoal(goal: number): void {
     return;
   }
   syncPersistentNotification(true);
-  emit();
 }
 
 export function setLivePedometerSensitivity(next: PedometerSensitivity): void {

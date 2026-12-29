@@ -657,21 +657,41 @@ export function PedometerSection({
 
                 {editingGoal ? (
                   <form onSubmit={handleSaveGoal} className="inline-flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min="500"
-                      max="100000"
-                      step="500"
-                      value={goalInput}
-                      onChange={(e) => setGoalInput(e.target.value)}
-                      className="w-24 h-9 px-2.5 rounded-lg border border-[#E5E9F0] text-xs font-mono tabular-nums"
-                    />
-                    <button
-                      type="submit"
-                      className="h-9 px-2.5 rounded-lg bg-[#111827] text-white text-xs font-medium cursor-pointer"
-                    >
-                      OK
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[5000, 7500, 10000, 12000, 15000].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setLivePedometerGoal(preset);
+                            setGoalInput(String(preset));
+                            setEditingGoal(false);
+                          }}
+                          className={`h-8 px-2 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                            live.dailyGoal === preset
+                              ? 'bg-[#111827] text-white'
+                              : 'bg-white border border-[#E5E9F0] text-[#374151] hover:bg-[#F3F4F6]'
+                          }`}
+                        >
+                          {preset.toLocaleString('fr-FR')}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min="500"
+                        max="100000"
+                        step="500"
+                        value={goalInput}
+                        onChange={(e) => setGoalInput(e.target.value)}
+                        className="w-24 h-8 px-2.5 rounded-lg border border-[#E5E9F0] text-xs font-mono tabular-nums"
+                      />
+                      <button
+                        type="submit"
+                        className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-xs font-medium cursor-pointer"
+                      >
+                        OK
+                      </button>
+                    </div>
                   </form>
                 ) : (
                   <button

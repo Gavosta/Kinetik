@@ -45,7 +45,11 @@ import type {
   WorkoutSession,
   WorkoutTemplate,
 } from '../types';
-import { computeWeeklySummary, dateKeyLocal } from './dashboard/dashboardStats';
+import {
+  computeWeeklySummary,
+  dateKeyLocal,
+  isPedometerCardioSession,
+} from './dashboard/dashboardStats';
 import type { BluetoothStatus } from '../lib/bluetoothScale';
 import { WeeklySummaryCard } from './dashboard/WeeklySummaryCard';
 import { MonthlyCalendarCard } from './dashboard/MonthlyCalendarCard';
@@ -75,6 +79,7 @@ import {
 } from '../lib/utils';
 import {
   getLivePedometerSnapshot,
+  setLivePedometerGoal,
   subscribeLivePedometer,
   type LivePedometerSnapshot,
 } from '../lib/pedometerSensor';
@@ -191,10 +196,22 @@ export function DashboardView({
   const [livePedo, setLivePedo] = useState<LivePedometerSnapshot>(() =>
     getLivePedometerSnapshot()
   );
+  const [editingStepGoal, setEditingStepGoal] = useState(false);
+  const [stepGoalDraft, setStepGoalDraft] = useState(() =>
+    String(getLivePedometerSnapshot().dailyGoal || 10000)
+  );
 
   useEffect(() => {
     return subscribeLivePedometer(setLivePedo);
   }, []);
+
+  const handleSaveStepGoal = (val: number) => {
+    if (Number.isFinite(val) && val >= 500 && val <= 100000) {
+      setLivePedometerGoal(val);
+      setStepGoalDraft(String(Math.round(val)));
+    }
+    setEditingStepGoal(false);
+  };
 
   const livePedoMetrics = useMemo(
     () =>
@@ -319,6 +336,19 @@ export function DashboardView({
     return { days, totalSteps, totalCalories, hasAnyData };
   }, [pedometer, livePedo.steps, livePedoMetrics.calories, livePedoMetrics.distanceKm]);
 
+  const realCardio = useMemo(
+    () => cardio.filter((c) => !isPedometerCardioSession(c)),
+    [cardio]
+  );
+
+  const livePedoMin = useMemo(
+    () =>
+      livePedo.steps > 0 && livePedo.elapsedSec > 0
+        ? Math.max(1, Math.round(livePedo.elapsedSec / 60))
+        : 0,
+    [livePedo.steps, livePedo.elapsedSec]
+  );
+
   const weekly = useMemo(() => {
     const cutoff = Date.now() - 7 * 86400000;
     const dCutoff = new Date();
@@ -329,16 +359,17 @@ export function DashboardView({
       '0'
     )}-${String(dCutoff.getDate()).padStart(2, '0')}`;
     const wk = workouts.filter((w) => new Date(w.endedAt).getTime() >= cutoff);
-    const cd = cardio.filter((c) => new Date(c.date).getTime() >= cutoff);
+    const cd = realCardio.filter((c) => new Date(c.date).getTime() >= cutoff);
     const pd = pedometer.filter((p) => p.date >= cutoffYmd);
     return {
       workoutCount: wk.length,
       volumeKg: wk.reduce((acc, w) => acc + w.totalVolumeKg, 0),
       cardioMin:
         Math.round(cd.reduce((acc, c) => acc + c.durationSec, 0) / 60) +
-        pd.reduce((acc, p) => acc + p.durationMin, 0),
+        pd.reduce((acc, p) => acc + p.durationMin, 0) +
+        livePedoMin,
     };
-  }, [workouts, cardio, pedometer]);
+  }, [workouts, realCardio, pedometer, livePedoMin]);
 
   const recentFeed = useMemo(() => {
     const items: Array<{ id: string; title: string; meta: string; date: string; kind: 'muscu' | 'cardio' }> = [
@@ -349,7 +380,7 @@ export function DashboardView({
         date: w.endedAt,
         kind: 'muscu' as const,
       })),
-      ...cardio.map((c) => ({
+      ...realCardio.map((c) => ({
         id: c.id,
         title: c.activity,
         meta: `Cardio · ${formatDurationWords(c.durationSec)}${c.distanceKm ? ` · ${c.distanceKm} km` : ''}`,
@@ -358,7 +389,7 @@ export function DashboardView({
       })),
     ];
     return items.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
-  }, [workouts, cardio, profile.unit]);
+  }, [workouts, realCardio, profile.unit]);
 
   const hiddenWidgets = useMemo(
     () => DASHBOARD_WIDGETS.filter((w) => !layout.visibleIds.includes(w.id)),
@@ -991,8 +1022,20 @@ export function DashboardView({
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-[#4B5563] font-medium">
+                <span className="text-[#4B5563] font-medium inline-flex items-center gap-1.5">
                   Objectif du jour
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStepGoalDraft(String(stepGoal));
+                        setEditingStepGoal((v) => !v);
+                      }}
+                      className="text-[11px] text-[#0EA5E9] hover:text-[#0284C7] font-medium cursor-pointer"
+                    >
+                      {editingStepGoal ? 'Fermer' : 'Modifier'}
+                    </button>
+                  )}
                 </span>
                 <span
                   className={`font-mono tabular-nums font-semibold ${
@@ -1010,6 +1053,50 @@ export function DashboardView({
                   style={{ width: `${goalPct}%` }}
                 />
               </div>
+              {editingStepGoal && !isEditing && (
+                <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-2.5 space-y-2 mt-1">
+                  <div className="flex flex-wrap gap-1">
+                    {[5000, 7500, 10000, 12000, 15000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => handleSaveStepGoal(preset)}
+                        className={`h-7 px-2 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          stepGoal === preset
+                            ? 'bg-[#111827] text-white'
+                            : 'bg-white border border-[#E5E9F0] text-[#374151] hover:bg-[#F3F4F6]'
+                        }`}
+                      >
+                        {preset.toLocaleString('fr-FR')}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSaveStepGoal(parseInt(stepGoalDraft, 10));
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="number"
+                      min="500"
+                      max="100000"
+                      step="500"
+                      value={stepGoalDraft}
+                      onChange={(e) => setStepGoalDraft(e.target.value)}
+                      aria-label="Objectif de pas par jour"
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white text-xs font-mono tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-medium cursor-pointer shrink-0"
+                    >
+                      OK
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
 
             {pedometer7d.hasAnyData && (
