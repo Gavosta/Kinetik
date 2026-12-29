@@ -37,6 +37,7 @@ export interface GoogleDriveSyncPanelProps {
     pedometer?: number;
     weights: number;
     glucose?: number;
+    measurements?: number;
     photos?: number;
     bookmarks: number;
     customExercises: number;
@@ -144,6 +145,7 @@ export function GoogleDriveSyncPanel({
                   {localSummary.cardio} cardio · {localSummary.pedometer ?? 0} podomètre ·{' '}
                   {localSummary.weights} pesée{localSummary.weights > 1 ? 's' : ''} ·{' '}
                   {localSummary.glucose ?? 0} glycémie{(localSummary.glucose ?? 0) > 1 ? 's' : ''} ·{' '}
+                  {localSummary.measurements ?? 0} mensuration{(localSummary.measurements ?? 0) > 1 ? 's' : ''} ·{' '}
                   {localSummary.photos ?? 0} photo{(localSummary.photos ?? 0) > 1 ? 's' : ''}
                 </p>
               </div>

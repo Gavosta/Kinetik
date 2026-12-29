@@ -185,6 +185,22 @@ export interface GlucoseEntry {
   note?: string;
 }
 
+export interface BodyMeasurementEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  waistCm?: number;
+  chestCm?: number;
+  hipsCm?: number;
+  shouldersCm?: number;
+  leftArmCm?: number;
+  rightArmCm?: number;
+  leftThighCm?: number;
+  rightThighCm?: number;
+  calfCm?: number;
+  neckCm?: number;
+  note?: string;
+}
+
 export type PhotoAngle = 'face' | 'dos' | 'profil-gauche' | 'profil-droit' | 'contraction';
 
 export interface PhotoFolder {

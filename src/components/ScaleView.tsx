@@ -19,9 +19,16 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { GlucoseEntry, GlucoseUnit, UserProfile, WeightEntry } from '../types';
+import type {
+  BodyMeasurementEntry,
+  GlucoseEntry,
+  GlucoseUnit,
+  UserProfile,
+  WeightEntry,
+} from '../types';
 import type { GlucoseReading } from '../lib/bluetoothGlucose';
 import { GlucoseSection } from './GlucoseSection';
+import { MeasurementsSection } from './MeasurementsSection';
 import {
   type BluetoothConnectionHandle,
   type BluetoothStatus,
@@ -62,6 +69,7 @@ import {
 interface ScaleViewProps {
   weights: WeightEntry[];
   glucose: GlucoseEntry[];
+  measurements: BodyMeasurementEntry[];
   profile: UserProfile;
   onAddWeight: (entry: WeightEntry) => void;
   onBulkAddWeights: (entries: WeightEntry[]) => void;
@@ -71,6 +79,9 @@ interface ScaleViewProps {
   onBulkAddGlucose: (entries: GlucoseEntry[]) => void;
   onDeleteGlucose: (id: string) => void;
   onDeleteGlucoseBulk: (ids: string[]) => void;
+  onAddMeasurement: (entry: BodyMeasurementEntry) => void;
+  onUpdateMeasurement: (entry: BodyMeasurementEntry) => void;
+  onDeleteMeasurement: (id: string) => void;
   onUpdateProfile: (profile: UserProfile) => void;
   glucoseBtProps: {
     btStatus: BluetoothStatus;
@@ -102,6 +113,7 @@ const SOURCE_LABEL: Record<WeightEntry['source'], string> = {
 export function ScaleView({
   weights,
   glucose,
+  measurements,
   profile,
   onAddWeight,
   onBulkAddWeights,
@@ -111,10 +123,13 @@ export function ScaleView({
   onBulkAddGlucose,
   onDeleteGlucose,
   onDeleteGlucoseBulk,
+  onAddMeasurement,
+  onUpdateMeasurement,
+  onDeleteMeasurement,
   onUpdateProfile,
   glucoseBtProps,
 }: ScaleViewProps) {
-  const [healthTab, setHealthTab] = useState<'scale' | 'glucose'>('scale');
+  const [healthTab, setHealthTab] = useState<'scale' | 'glucose' | 'measurements'>('scale');
   const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
   const [btStatus, setBtStatus] = useState<BluetoothStatus>(() => {
     const supported = isBluetoothSupported();
@@ -622,6 +637,17 @@ export function ScaleView({
             >
               Glycémie
             </button>
+            <button
+              type="button"
+              onClick={() => setHealthTab('measurements')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                healthTab === 'measurements'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Mensurations
+            </button>
           </div>
 
           {healthTab === 'scale' && (
@@ -651,6 +677,14 @@ export function ScaleView({
           onDeleteEntries={onDeleteGlucoseBulk}
           isNativePlatform={isNativeBluetoothPlatform()}
           {...glucoseBtProps}
+        />
+      ) : healthTab === 'measurements' ? (
+        <MeasurementsSection
+          entries={measurements}
+          lengthUnit={lengthUnit}
+          onAddEntry={onAddMeasurement}
+          onUpdateEntry={onUpdateMeasurement}
+          onDeleteEntry={onDeleteMeasurement}
         />
       ) : (
         <>

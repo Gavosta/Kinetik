@@ -1,4 +1,5 @@
 import type {
+  BodyMeasurementEntry,
   CardioSession,
   Exercise,
   GlucoseEntry,
@@ -29,6 +30,7 @@ export interface CachedAppSnapshot {
   pedometer: PedometerEntry[];
   weights: WeightEntry[];
   glucose: GlucoseEntry[];
+  measurements?: BodyMeasurementEntry[];
   photos: ProgressPhoto[];
   photoFolders?: PhotoFolder[];
   templates: WorkoutTemplate[];
@@ -43,6 +45,7 @@ export interface CacheMeta {
     pedometer: number;
     weights: number;
     glucose: number;
+    measurements?: number;
     photos: number;
     photoFolders?: number;
     customExercises: number;
@@ -85,6 +88,7 @@ export async function saveCacheSnapshot(
       pedometer: snapshot.pedometer.length,
       weights: snapshot.weights.length,
       glucose: snapshot.glucose.length,
+      measurements: snapshot.measurements?.length ?? 0,
       photos: snapshot.photos.length,
       photoFolders: snapshot.photoFolders?.length ?? 0,
       customExercises: snapshot.exercises.filter((e) => e.isCustom).length,

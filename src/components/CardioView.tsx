@@ -31,7 +31,12 @@ import {
   X,
 } from 'lucide-react';
 import type { CardioActivity, CardioSession, PedometerEntry } from '../types';
-import { PedometerSection } from './PedometerSection';
+import { PedometerSection, estimatePedometerMetrics } from './PedometerSection';
+import {
+  getLivePedometerSnapshot,
+  subscribeLivePedometer,
+  type LivePedometerSnapshot,
+} from '../lib/pedometerSensor';
 import {
   type CardioBluetoothStatus,
   type EnduranceZoneNumber,
@@ -526,6 +531,30 @@ export function CardioView({
     [sessions]
   );
 
+  const [livePedo, setLivePedo] = useState<LivePedometerSnapshot>(() =>
+    getLivePedometerSnapshot()
+  );
+
+  useEffect(() => {
+    return subscribeLivePedometer(setLivePedo);
+  }, []);
+
+  const livePedoMetrics = useMemo(
+    () =>
+      estimatePedometerMetrics(
+        livePedo.steps,
+        heightCm,
+        latestWeightKg,
+        livePedo.customStrideM
+      ),
+    [livePedo.steps, heightCm, latestWeightKg, livePedo.customStrideM]
+  );
+
+  const livePedoMin = useMemo(
+    () => (livePedo.elapsedSec > 0 ? Math.max(1, Math.round(livePedo.elapsedSec / 60)) : 0),
+    [livePedo.elapsedSec]
+  );
+
   const weeklyStats = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -535,14 +564,15 @@ export function CardioView({
 
     const recentCardio = realCardioSessions.filter((s) => new Date(s.date).getTime() >= cutoffTs);
     const recentPedo = pedometer.filter((p) => p.date >= cutoffYmd);
+    const hasLivePedo = livePedo.steps > 0;
 
     const cardioMin = Math.round(recentCardio.reduce((acc, s) => acc + s.durationSec, 0) / 60);
-    const pedoMin = recentPedo.reduce((acc, p) => acc + p.durationMin, 0);
+    const pedoMin = recentPedo.reduce((acc, p) => acc + p.durationMin, 0) + (hasLivePedo ? livePedoMin : 0);
     const cardioDist = recentCardio.reduce((acc, s) => acc + (s.distanceKm || 0), 0);
-    const pedoDist = recentPedo.reduce((acc, p) => acc + p.distanceKm, 0);
+    const pedoDist = recentPedo.reduce((acc, p) => acc + p.distanceKm, 0) + (hasLivePedo ? livePedoMetrics.distanceKm : 0);
     const cardioCal = recentCardio.reduce((acc, s) => acc + (s.calories || 0), 0);
-    const pedoCal = recentPedo.reduce((acc, p) => acc + p.calories, 0);
-    const pedoSteps = recentPedo.reduce((acc, p) => acc + p.steps, 0);
+    const pedoCal = recentPedo.reduce((acc, p) => acc + p.calories, 0) + (hasLivePedo ? livePedoMetrics.calories : 0);
+    const pedoSteps = recentPedo.reduce((acc, p) => acc + p.steps, 0) + (hasLivePedo ? livePedo.steps : 0);
 
     return {
       count: recentCardio.length,
@@ -555,26 +585,31 @@ export function CardioView({
       pedoCal,
       pedoSteps,
     };
-  }, [realCardioSessions, pedometer]);
+  }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin, livePedoMetrics.distanceKm, livePedoMetrics.calories]);
 
   const dailyTotals = useMemo(() => {
     const todayYmd = toLocalYmd(new Date());
     const todayCardio = realCardioSessions.filter((s) => toLocalYmd(new Date(s.date)) === todayYmd);
     const todayPedo = pedometer.filter((p) => p.date === todayYmd);
+    const hasLivePedo = livePedo.steps > 0;
 
     const totalMin =
       Math.round(todayCardio.reduce((acc, s) => acc + s.durationSec, 0) / 60) +
-      todayPedo.reduce((acc, p) => acc + p.durationMin, 0);
+      todayPedo.reduce((acc, p) => acc + p.durationMin, 0) +
+      (hasLivePedo ? livePedoMin : 0);
     const totalDist = Number(
       (
         todayCardio.reduce((acc, s) => acc + (s.distanceKm || 0), 0) +
-        todayPedo.reduce((acc, p) => acc + p.distanceKm, 0)
+        todayPedo.reduce((acc, p) => acc + p.distanceKm, 0) +
+        (hasLivePedo ? livePedoMetrics.distanceKm : 0)
       ).toFixed(2)
     );
     const totalCal =
       todayCardio.reduce((acc, s) => acc + (s.calories || 0), 0) +
-      todayPedo.reduce((acc, p) => acc + p.calories, 0);
-    const totalSteps = todayPedo.reduce((acc, p) => acc + p.steps, 0);
+      todayPedo.reduce((acc, p) => acc + p.calories, 0) +
+      (hasLivePedo ? livePedoMetrics.calories : 0);
+    const totalSteps =
+      todayPedo.reduce((acc, p) => acc + p.steps, 0) + (hasLivePedo ? livePedo.steps : 0);
 
     return {
       todayYmd,
@@ -582,9 +617,9 @@ export function CardioView({
       totalDist,
       totalCal,
       totalSteps,
-      hasData: todayCardio.length > 0 || todayPedo.length > 0,
+      hasData: todayCardio.length > 0 || todayPedo.length > 0 || hasLivePedo,
     };
-  }, [realCardioSessions, pedometer]);
+  }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin, livePedoMetrics.distanceKm, livePedoMetrics.calories]);
 
   const chartData = useMemo(() => {
     const days: Array<{ label: string; key: string; minutes: number }> = [];
@@ -609,8 +644,12 @@ export function CardioView({
       const bucket = map.get(p.date);
       if (bucket) bucket.minutes += p.durationMin;
     }
+    if (livePedo.steps > 0 && livePedoMin > 0) {
+      const todayBucket = map.get(toLocalYmd(new Date()));
+      if (todayBucket) todayBucket.minutes += livePedoMin;
+    }
     return days;
-  }, [realCardioSessions, pedometer]);
+  }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin]);
 
   const saveCurrentSession = (fromLivePanel = false) => {
     const durationSec =

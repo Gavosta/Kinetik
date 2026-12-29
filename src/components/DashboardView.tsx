@@ -947,6 +947,10 @@ export function DashboardView({
 
       case 'pedometer-7d': {
         const listDesc = [...pedometer7d.days].reverse();
+        const todaySteps = pedometer7d.days[pedometer7d.days.length - 1]?.steps ?? 0;
+        const stepGoal = livePedo.dailyGoal > 0 ? livePedo.dailyGoal : 10_000;
+        const goalPct = Math.min(100, Math.round((todaySteps / stepGoal) * 100));
+        const goalReached = todaySteps >= stepGoal;
         return (
           <div className="h-full bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between">
@@ -982,6 +986,29 @@ export function DashboardView({
                   {pedometer7d.totalCalories.toLocaleString('fr-FR')}
                   <span className="text-xs font-normal text-[#6B7280] ml-1">kcal</span>
                 </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#4B5563] font-medium">
+                  Objectif du jour
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-semibold ${
+                    goalReached ? 'text-[#16A34A]' : 'text-[#111827]'
+                  }`}
+                >
+                  {todaySteps.toLocaleString('fr-FR')} / {stepGoal.toLocaleString('fr-FR')} pas ({goalPct}%)
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#F1F4F8] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    goalReached ? 'bg-[#16A34A]' : 'bg-[#111827]'
+                  }`}
+                  style={{ width: `${goalPct}%` }}
+                />
               </div>
             </div>
 

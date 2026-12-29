@@ -25,16 +25,40 @@ function polarPoint(angleRad: number, radius: number): { x: number; y: number } 
   };
 }
 
+type RadarPeriod = 'all' | '30d' | '7d';
+
+const PERIOD_OPTIONS: Array<{ id: RadarPeriod; label: string; subtitle: string; days?: number }> = [
+  { id: 'all', label: 'Tout', subtitle: 'au total' },
+  { id: '30d', label: '30 j', subtitle: 'sur 30 jours', days: 30 },
+  { id: '7d', label: '7 j', subtitle: 'sur 7 jours', days: 7 },
+];
+
+function formatSetsCount(n: number): string {
+  return Number.isInteger(n)
+    ? String(n)
+    : n.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 export function MuscleRadarCard({
   workouts,
   exercises,
   unit,
 }: MuscleRadarCardProps) {
   const [focusOpen, setFocusOpen] = useState(false);
+  const [period, setPeriod] = useState<RadarPeriod>('all');
+
+  const activePeriod = PERIOD_OPTIONS.find((p) => p.id === period) ?? PERIOD_OPTIONS[0];
 
   const { radarStats, allStats, maxSets, totalSets } = useMemo(
-    () => computeMonthlyMuscleSets(workouts, exercises),
-    [workouts, exercises]
+    () =>
+      computeMonthlyMuscleSets(
+        workouts,
+        exercises,
+        undefined,
+        undefined,
+        activePeriod.days ? { days: activePeriod.days } : undefined
+      ),
+    [workouts, exercises, activePeriod.days]
   );
 
   const count = radarStats.length;
@@ -60,13 +84,37 @@ export function MuscleRadarCard({
   return (
     <>
       <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-[#111827]">
-            Équilibre musculaire
-          </h2>
-          <p className="text-sm text-[#6B7280] mt-0.5">
-            Repère les zones qui ont besoin de plus d’attention
-          </p>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-xl font-bold tracking-tight text-[#111827]">
+              Équilibre musculaire
+            </h2>
+            <p className="text-sm text-[#6B7280] mt-0.5">
+              Repère les zones qui ont besoin de plus d’attention
+            </p>
+          </div>
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] rounded-lg shrink-0"
+            role="tablist"
+            aria-label="Période du radar musculaire"
+          >
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={period === opt.id}
+                onClick={() => setPeriod(opt.id)}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  period === opt.id
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="my-2 flex-1 flex items-center justify-center">
@@ -144,7 +192,7 @@ export function MuscleRadarCard({
               return (
                 <g key={stat.id}>
                   <title>
-                    {stat.label} : {stat.sets} série{stat.sets > 1 ? 's' : ''}
+                    {stat.label} : {formatSetsCount(stat.sets)} série{stat.sets > 1 ? 's' : ''}
                   </title>
                   <image
                     href={stat.iconSrc}
@@ -187,7 +235,8 @@ export function MuscleRadarCard({
                   Zones à privilégier
                 </h3>
                 <p className="text-xs text-[#6B7280] tabular-nums">
-                  {totalSets} série{totalSets > 1 ? 's' : ''} effective{totalSets > 1 ? 's' : ''} au total
+                  {formatSetsCount(totalSets)} série{totalSets > 1 ? 's' : ''} effective
+                  {totalSets > 1 ? 's' : ''} {activePeriod.subtitle} (secondaires à 0,5)
                 </p>
               </div>
               <button
@@ -219,7 +268,7 @@ export function MuscleRadarCard({
                           {stat.label}
                         </span>
                         <span className="text-[#6B7280] tabular-nums shrink-0">
-                          {stat.sets} série{stat.sets > 1 ? 's' : ''}
+                          {formatSetsCount(stat.sets)} série{stat.sets > 1 ? 's' : ''}
                           {stat.volumeKg > 0 ? ` · ${volDisplay.toLocaleString('fr-FR')} ${unit}` : ''}
                         </span>
                       </div>

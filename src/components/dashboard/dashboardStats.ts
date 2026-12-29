@@ -261,35 +261,129 @@ export interface MuscleMonthStat {
   volumeKg: number;
 }
 
+function normalizeToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+export function mapSecondaryMuscleToGroup(raw: string): MuscleGroup | null {
+  const t = normalizeToken(raw);
+  if (!t || t === 'bras' || t.includes('cardiovasculaire') || t.includes('recuperation')) {
+    return null;
+  }
+  if (t.includes('pector')) return 'pectoraux';
+  if (t.includes('deltoid') || t.includes('epaule') || t.includes('coiffe des rotateurs')) {
+    return 'epaules';
+  }
+  if (t.includes('tricep')) return 'triceps';
+  if (t.includes('avant-bras') || t.includes('brachiorad')) return 'avant-bras';
+  if (t.includes('bicep') || t === 'brachial') return 'biceps';
+  if (
+    t.includes('abdo') ||
+    t.includes('gainage') ||
+    t.includes('oblique') ||
+    t.includes('sangle') ||
+    t.includes('grand droit') ||
+    t.includes('transverse')
+  ) {
+    return 'abdos';
+  }
+  if (
+    t.includes('quadri') ||
+    t.includes('droit femoral') ||
+    t.includes('vaste lateral') ||
+    t.includes('vaste medial')
+  ) {
+    return 'quadriceps';
+  }
+  if (t.includes('ischio')) return 'ischio-jambiers';
+  if (
+    t.includes('fessier') ||
+    t.includes('hanche') ||
+    t.includes('adducteur') ||
+    t.includes('abducteur')
+  ) {
+    return 'hanches';
+  }
+  if (t.includes('mollet') || t.includes('cheville')) return 'mollets';
+  if (
+    t.includes('dos') ||
+    t.includes('dorsal') ||
+    t.includes('grand rond') ||
+    t.includes('trapez') ||
+    t.includes('lombair') ||
+    t.includes('lombes') ||
+    t.includes('rhomboid') ||
+    t.includes('thoracique')
+  ) {
+    return 'dos';
+  }
+  if (t.includes('cou') || t.includes('cervic')) return 'cou';
+  return null;
+}
+
 export function computeMonthlyMuscleSets(
   workouts: WorkoutSession[],
   exercises: Exercise[],
   year?: number,
-  month?: number
+  month?: number,
+  options?: { days?: number }
 ): { radarStats: MuscleMonthStat[]; allStats: MuscleMonthStat[]; maxSets: number; totalSets: number } {
   const exById = new Map(exercises.map((e) => [e.id, e]));
   const setsMap = new Map<MuscleGroup, number>();
   const volMap = new Map<MuscleGroup, number>();
 
+  let cutoffMs: number | null = null;
+  if (options?.days && options.days > 0) {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (options.days - 1));
+    cutoffMs = start.getTime();
+  }
+
   for (const w of workouts) {
+    const dt = new Date(w.endedAt);
+    if (cutoffMs !== null && dt.getTime() < cutoffMs) continue;
     if (year !== undefined && month !== undefined) {
-      const dt = new Date(w.endedAt);
       if (dt.getFullYear() !== year || dt.getMonth() !== month) continue;
     }
     for (const log of w.exercises) {
       const ex = exById.get(log.exerciseId);
       if (!ex) continue;
+
+      // Deduplicate mapped secondary muscle groups and exclude primary muscle
+      const secondaryGroups = new Set<MuscleGroup>();
+      if (Array.isArray(ex.secondaryMuscles)) {
+        for (const raw of ex.secondaryMuscles) {
+          const mapped = mapSecondaryMuscleToGroup(raw);
+          if (mapped && mapped !== ex.muscleGroup) {
+            secondaryGroups.add(mapped);
+          }
+        }
+      }
+
       for (const s of log.sets) {
         if (!s.completed || s.type === 'warmup') continue;
+        const setVol = s.weightKg * s.reps;
         setsMap.set(ex.muscleGroup, (setsMap.get(ex.muscleGroup) ?? 0) + 1);
-        volMap.set(ex.muscleGroup, (volMap.get(ex.muscleGroup) ?? 0) + s.weightKg * s.reps);
+        volMap.set(ex.muscleGroup, (volMap.get(ex.muscleGroup) ?? 0) + setVol);
+
+        for (const secGroup of secondaryGroups) {
+          setsMap.set(secGroup, (setsMap.get(secGroup) ?? 0) + 0.5);
+          volMap.set(secGroup, (volMap.get(secGroup) ?? 0) + setVol * 0.5);
+        }
       }
     }
   }
 
+  const roundHalf = (n: number) => Math.round(n * 10) / 10;
+
   const radarStats: MuscleMonthStat[] = RADAR_MUSCLE_AXES.map((axis) => ({
     ...axis,
-    sets: setsMap.get(axis.id) ?? 0,
+    sets: roundHalf(setsMap.get(axis.id) ?? 0),
     volumeKg: volMap.get(axis.id) ?? 0,
   }));
 
@@ -297,13 +391,13 @@ export function computeMonthlyMuscleSets(
     id: 'cou',
     label: 'Cou',
     iconSrc: '/assets/muscles/cou.png',
-    sets: setsMap.get('cou') ?? 0,
+    sets: roundHalf(setsMap.get('cou') ?? 0),
     volumeKg: volMap.get('cou') ?? 0,
   };
 
   const allStats = [...radarStats, couStat];
   const maxSets = Math.max(0, ...radarStats.map((s) => s.sets));
-  const totalSets = allStats.reduce((acc, s) => acc + s.sets, 0);
+  const totalSets = roundHalf(allStats.reduce((acc, s) => acc + s.sets, 0));
 
   return { radarStats, allStats, maxSets, totalSets };
 }

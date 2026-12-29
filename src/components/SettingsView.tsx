@@ -441,6 +441,7 @@ export function SettingsView({
                 {cacheMeta.counts.cardio} cardio · {cacheMeta.counts.pedometer} podomètre ·{' '}
                 {cacheMeta.counts.weights} pesée{cacheMeta.counts.weights > 1 ? 's' : ''} ·{' '}
                 {cacheMeta.counts.glucose} glycémie{cacheMeta.counts.glucose > 1 ? 's' : ''} ·{' '}
+                {cacheMeta.counts.measurements ?? 0} mensuration{(cacheMeta.counts.measurements ?? 0) > 1 ? 's' : ''} ·{' '}
                 {cacheMeta.counts.photos} photo{cacheMeta.counts.photos > 1 ? 's' : ''}
               </p>
             )}

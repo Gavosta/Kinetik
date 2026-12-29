@@ -11,6 +11,7 @@ import {
 import type { User } from 'firebase/auth';
 import type {
   AppTab,
+  BodyMeasurementEntry,
   CardioSession,
   Exercise,
   GlucoseEntry,
@@ -29,6 +30,7 @@ import {
   loadCardio,
   loadExercises,
   loadGlucose,
+  loadMeasurements,
   loadPedometer,
   loadPhotoFolders,
   loadPhotos,
@@ -41,6 +43,7 @@ import {
   saveCardio,
   saveExercises,
   saveGlucose,
+  saveMeasurements,
   savePedometer,
   savePhotoFolders,
   savePhotos,
@@ -202,6 +205,9 @@ export default function App() {
   const [pedometer, setPedometer] = useState<PedometerEntry[]>(() => loadPedometer());
   const [weights, setWeights] = useState<WeightEntry[]>(() => loadWeights());
   const [glucose, setGlucose] = useState<GlucoseEntry[]>(() => loadGlucose());
+  const [measurements, setMeasurements] = useState<BodyMeasurementEntry[]>(() =>
+    loadMeasurements()
+  );
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
   const [photoFolders, setPhotoFolders] = useState<PhotoFolder[]>(() => loadPhotoFolders());
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => loadTemplates());
@@ -285,6 +291,7 @@ export default function App() {
   useEffect(() => savePedometer(pedometer), [pedometer]);
   useEffect(() => saveWeights(weights), [weights]);
   useEffect(() => saveGlucose(glucose), [glucose]);
+  useEffect(() => saveMeasurements(measurements), [measurements]);
   useEffect(() => savePhotos(photos), [photos]);
   useEffect(() => savePhotoFolders(photoFolders), [photoFolders]);
   useEffect(() => saveTemplates(templates), [templates]);
@@ -312,6 +319,7 @@ export default function App() {
         pedometer.length === 0 &&
         weights.length === 0 &&
         glucose.length === 0 &&
+        measurements.length === 0 &&
         photos.length === 0 &&
         templates.length === 0;
       const cacheHasData =
@@ -320,6 +328,7 @@ export default function App() {
         snap.pedometer.length > 0 ||
         snap.weights.length > 0 ||
         snap.glucose.length > 0 ||
+        (snap.measurements?.length ?? 0) > 0 ||
         snap.photos.length > 0 ||
         snap.templates.length > 0;
       if (localEmpty && cacheHasData) {
@@ -332,6 +341,9 @@ export default function App() {
         setPedometer(snap.pedometer);
         setWeights(snap.weights);
         setGlucose(snap.glucose);
+        if (Array.isArray(snap.measurements)) {
+          setMeasurements(snap.measurements);
+        }
         setPhotos(snap.photos);
         if (Array.isArray(snap.photoFolders)) {
           setPhotoFolders(snap.photoFolders);
@@ -367,6 +379,7 @@ export default function App() {
         pedometer,
         weights,
         glucose,
+        measurements,
         photos,
         photoFolders,
         templates,
@@ -376,7 +389,7 @@ export default function App() {
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
 
   const handleRefreshCache = useCallback(() => {
     void saveCacheSnapshot({
@@ -388,6 +401,7 @@ export default function App() {
       pedometer,
       weights,
       glucose,
+      measurements,
       photos,
       photoFolders,
       templates,
@@ -398,7 +412,7 @@ export default function App() {
         notify('Cache local mis à jour.');
       }
     });
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
 
   useEffect(() => {
     let active = true;
@@ -747,6 +761,21 @@ export default function App() {
     const idSet = new Set(ids);
     setWeights((prev) => prev.filter((w) => !idSet.has(w.id)));
     notify(`${ids.length} pesée${ids.length > 1 ? 's' : ''} supprimée${ids.length > 1 ? 's' : ''}.`);
+  };
+
+  const handleAddMeasurement = (entry: BodyMeasurementEntry) => {
+    setMeasurements((prev) => [entry, ...prev]);
+    notify('Mensurations enregistrées.');
+  };
+
+  const handleUpdateMeasurement = (entry: BodyMeasurementEntry) => {
+    setMeasurements((prev) => prev.map((m) => (m.id === entry.id ? entry : m)));
+    notify('Mensurations mises à jour.');
+  };
+
+  const handleDeleteMeasurement = (id: string) => {
+    setMeasurements((prev) => prev.filter((m) => m.id !== id));
+    notify('Relevé de mensurations supprimé.');
   };
 
   const handleAddGlucose = (entry: GlucoseEntry) => {
@@ -1267,6 +1296,7 @@ export default function App() {
           pedometer,
           weights,
           glucose,
+          measurements,
           photos,
           photoFolders,
           exercises,
@@ -1288,6 +1318,7 @@ export default function App() {
           pedometer,
           weights,
           glucose,
+          measurements,
           photos,
           photoFolders,
           templates,
@@ -1357,6 +1388,7 @@ export default function App() {
       pedometer,
       weights,
       glucose,
+      measurements,
       photos,
       photoFolders,
       exercises,
@@ -1416,6 +1448,7 @@ export default function App() {
         pedometer,
         weights,
         glucose,
+        measurements,
         photos,
         photoFolders,
         templates,
@@ -1461,6 +1494,9 @@ export default function App() {
       const nextPedometer = Array.isArray(payload.pedometer) ? payload.pedometer : pedometer;
       const nextWeights = Array.isArray(payload.weights) ? payload.weights : [];
       const nextGlucose = Array.isArray(payload.glucose) ? payload.glucose : glucose;
+      const nextMeasurements = Array.isArray(payload.measurements)
+        ? payload.measurements
+        : measurements;
       const nextPhotos = Array.isArray(payload.photos) ? payload.photos : [];
       const nextPhotoFolders = Array.isArray(payload.photoFolders)
         ? payload.photoFolders
@@ -1480,6 +1516,9 @@ export default function App() {
       setWeights(nextWeights);
       if (Array.isArray(payload.glucose)) {
         setGlucose(nextGlucose);
+      }
+      if (Array.isArray(payload.measurements)) {
+        setMeasurements(nextMeasurements);
       }
       setPhotos(nextPhotos);
       if (Array.isArray(payload.photoFolders)) {
@@ -1516,6 +1555,7 @@ export default function App() {
         pedometer: nextPedometer,
         weights: nextWeights,
         glucose: nextGlucose,
+        measurements: nextMeasurements,
         photos: nextPhotos,
         photoFolders: nextPhotoFolders,
         templates: nextTemplates,
@@ -1592,7 +1632,7 @@ export default function App() {
     }, 1800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
 
   // Flush queued local-cache changes as soon as Wi-Fi / mobile data returns & Drive is ready
   useEffect(() => {
@@ -1781,6 +1821,7 @@ export default function App() {
               <ScaleView
                 weights={weights}
                 glucose={glucose}
+                measurements={measurements}
                 profile={profile}
                 onAddWeight={handleAddWeight}
                 onBulkAddWeights={handleBulkAddWeights}
@@ -1790,6 +1831,9 @@ export default function App() {
                 onBulkAddGlucose={handleBulkAddGlucose}
                 onDeleteGlucose={handleDeleteGlucose}
                 onDeleteGlucoseBulk={handleDeleteGlucoseBulk}
+                onAddMeasurement={handleAddMeasurement}
+                onUpdateMeasurement={handleUpdateMeasurement}
+                onDeleteMeasurement={handleDeleteMeasurement}
                 onUpdateProfile={setProfile}
                 glucoseBtProps={{
                   btStatus: glucoseBtStatus,
@@ -1874,6 +1918,7 @@ export default function App() {
                     pedometer: pedometer.length,
                     weights: weights.length,
                     glucose: glucose.length,
+                    measurements: measurements.length,
                     photos: photos.length,
                     bookmarks: bookmarks.length,
                     customExercises: exercises.filter((e) => e.isCustom).length,
