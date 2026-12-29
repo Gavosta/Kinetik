@@ -73,6 +73,12 @@ import {
   formatWeight,
   kgToUnit,
 } from '../lib/utils';
+import {
+  getLivePedometerSnapshot,
+  subscribeLivePedometer,
+  type LivePedometerSnapshot,
+} from '../lib/pedometerSensor';
+import { estimatePedometerMetrics } from './PedometerSection';
 
 interface DashboardViewProps {
   profile: UserProfile;
@@ -182,6 +188,25 @@ export function DashboardView({
     return [...weights].sort((a, b) => b.date.localeCompare(a.date))[0];
   }, [weights]);
 
+  const [livePedo, setLivePedo] = useState<LivePedometerSnapshot>(() =>
+    getLivePedometerSnapshot()
+  );
+
+  useEffect(() => {
+    return subscribeLivePedometer(setLivePedo);
+  }, []);
+
+  const livePedoMetrics = useMemo(
+    () =>
+      estimatePedometerMetrics(
+        livePedo.steps,
+        profile.heightCm,
+        latestWeight?.weightKg,
+        livePedo.customStrideM
+      ),
+    [livePedo.steps, profile.heightCm, latestWeight?.weightKg, livePedo.customStrideM]
+  );
+
   const weightChartData = useMemo(() => {
     return [...weights]
       .sort((a, b) => a.date.localeCompare(b.date))
@@ -251,6 +276,19 @@ export function DashboardView({
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const todayYmd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(today.getDate()).padStart(2, '0')}`;
+
+    if (livePedo.steps > 0) {
+      const prev = byDate.get(todayYmd) || { steps: 0, calories: 0, distanceKm: 0 };
+      byDate.set(todayYmd, {
+        steps: prev.steps + livePedo.steps,
+        calories: prev.calories + livePedoMetrics.calories,
+        distanceKm: prev.distanceKm + livePedoMetrics.distanceKm,
+      });
+    }
 
     for (let offset = 6; offset >= 0; offset--) {
       const d = new Date(today);
@@ -279,7 +317,7 @@ export function DashboardView({
     const totalCalories = days.reduce((acc, d) => acc + d.calories, 0);
     const hasAnyData = totalSteps > 0 || totalCalories > 0;
     return { days, totalSteps, totalCalories, hasAnyData };
-  }, [pedometer]);
+  }, [pedometer, livePedo.steps, livePedoMetrics.calories, livePedoMetrics.distanceKm]);
 
   const weekly = useMemo(() => {
     const cutoff = Date.now() - 7 * 86400000;

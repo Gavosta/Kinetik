@@ -141,10 +141,11 @@ export function formatHHMMAmPm(hhmm: string, format?: '24h' | '12h'): string {
 }
 
 export function formatPace(durationSec: number, distanceKm: number): string {
-  if (!distanceKm || distanceKm <= 0) return '—';
-  const secPerKm = durationSec / distanceKm;
+  if (!distanceKm || distanceKm <= 0 || !durationSec || durationSec <= 0) return '—';
+  const secPerKm = Math.round(durationSec / distanceKm);
+  if (!Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
   const mins = Math.floor(secPerKm / 60);
-  const secs = Math.round(secPerKm % 60);
+  const secs = secPerKm % 60;
   return `${mins}:${String(secs).padStart(2, '0')} /km`;
 }
 

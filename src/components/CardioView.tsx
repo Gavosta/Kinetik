@@ -58,6 +58,7 @@ import {
   formatTimeAmPm,
   generateId,
 } from '../lib/utils';
+import { isPedometerCardioSession } from './dashboard/dashboardStats';
 import {
   type CardioAlarmPrefs,
   BUILTIN_ALARM_SOUNDS,
@@ -520,6 +521,11 @@ export function CardioView({
       d.getDate()
     ).padStart(2, '0')}`;
 
+  const realCardioSessions = useMemo(
+    () => sessions.filter((s) => !isPedometerCardioSession(s)),
+    [sessions]
+  );
+
   const weeklyStats = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -527,7 +533,7 @@ export function CardioView({
     const cutoffTs = start.getTime();
     const cutoffYmd = toLocalYmd(start);
 
-    const recentCardio = sessions.filter((s) => new Date(s.date).getTime() >= cutoffTs);
+    const recentCardio = realCardioSessions.filter((s) => new Date(s.date).getTime() >= cutoffTs);
     const recentPedo = pedometer.filter((p) => p.date >= cutoffYmd);
 
     const cardioMin = Math.round(recentCardio.reduce((acc, s) => acc + s.durationSec, 0) / 60);
@@ -549,11 +555,11 @@ export function CardioView({
       pedoCal,
       pedoSteps,
     };
-  }, [sessions, pedometer]);
+  }, [realCardioSessions, pedometer]);
 
   const dailyTotals = useMemo(() => {
     const todayYmd = toLocalYmd(new Date());
-    const todayCardio = sessions.filter((s) => toLocalYmd(new Date(s.date)) === todayYmd);
+    const todayCardio = realCardioSessions.filter((s) => toLocalYmd(new Date(s.date)) === todayYmd);
     const todayPedo = pedometer.filter((p) => p.date === todayYmd);
 
     const totalMin =
@@ -578,7 +584,7 @@ export function CardioView({
       totalSteps,
       hasData: todayCardio.length > 0 || todayPedo.length > 0,
     };
-  }, [sessions, pedometer]);
+  }, [realCardioSessions, pedometer]);
 
   const chartData = useMemo(() => {
     const days: Array<{ label: string; key: string; minutes: number }> = [];
@@ -594,7 +600,7 @@ export function CardioView({
       });
     }
     const map = new Map(days.map((d) => [d.key, d]));
-    for (const s of sessions) {
+    for (const s of realCardioSessions) {
       const key = toLocalYmd(new Date(s.date));
       const bucket = map.get(key);
       if (bucket) bucket.minutes += Math.round(s.durationSec / 60);
@@ -604,7 +610,7 @@ export function CardioView({
       if (bucket) bucket.minutes += p.durationMin;
     }
     return days;
-  }, [sessions, pedometer]);
+  }, [realCardioSessions, pedometer]);
 
   const saveCurrentSession = (fromLivePanel = false) => {
     const durationSec =
@@ -2251,14 +2257,16 @@ export function CardioView({
 
           <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5">
             <h2 className="text-base font-semibold text-[#111827] mb-3">Historique cardio</h2>
-            {sessions.length === 0 ? (
+            {realCardioSessions.length === 0 ? (
               <p className="text-sm text-[#6B7280] py-6 text-center">
                 Aucune séance enregistrée pour le moment.
               </p>
             ) : (
               <div className="divide-y divide-[#F1F4F8]">
-                {sessions.map((s) => {
+                {realCardioSessions.map((s) => {
                   const zoneMeta = getZoneFromLabelOrNumber(s.enduranceZone);
+                  const showPace =
+                    Boolean(s.distanceKm && s.distanceKm >= 0.1 && s.durationSec / s.distanceKm < 1800);
                   return (
                     <div key={s.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -2284,7 +2292,7 @@ export function CardioView({
                           {' · '}
                           {formatDurationWords(s.durationSec)}
                           {s.distanceKm ? ` · ${s.distanceKm.toLocaleString('fr-FR')} km` : ''}
-                          {s.distanceKm ? ` · ${formatPace(s.durationSec, s.distanceKm)}` : ''}
+                          {showPace && s.distanceKm ? ` · ${formatPace(s.durationSec, s.distanceKm)}` : ''}
                           {s.calories ? ` · ${s.calories} kcal` : ''}
                           {s.avgHeartRate ? ` · ${s.avgHeartRate} bpm` : ''}
                           {s.avgSpeedKmh ? ` · ${s.avgSpeedKmh} km/h` : ''}
