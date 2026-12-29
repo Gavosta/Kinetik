@@ -1120,6 +1120,15 @@ export function resetLivePedometer(): void {
   emit();
 }
 
+export function clearLivePedometerTransit(): void {
+  inTransit = false;
+  transitType = 'none';
+  if (nativeModeActive && nativePlugin) {
+    void nativePlugin.clearTransit().then(applyNativeState).catch(() => undefined);
+  }
+  emit();
+}
+
 export function setLivePedometerGoal(goal: number): void {
   if (!Number.isFinite(goal) || goal < 500 || goal > 100000) return;
   dailyGoal = Math.round(goal);

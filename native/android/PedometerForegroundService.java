@@ -23,6 +23,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -65,6 +66,11 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     public static final String ACTION_RESET_TODAY = "com.kinetik.app.PEDO_RESET_TODAY";
     public static final String ACTION_REFRESH = "com.kinetik.app.PEDO_REFRESH";
     public static final String ACTION_MIDNIGHT_ROLLOVER = "com.kinetik.app.PEDO_MIDNIGHT_ROLLOVER";
+    public static final String ACTION_CLEAR_TRANSIT = "com.kinetik.app.PEDO_CLEAR_TRANSIT";
+    public static final String ACTION_VERIFY_TRANSIT = "com.kinetik.app.PEDO_VERIFY_TRANSIT";
+    public static final String EXTRA_TRANSIT_TYPE = "transit_type";
+    public static final String EXTRA_EVENT_ELAPSED_NS = "event_elapsed_ns";
+    public static final String EXTRA_EVENT_WALL_MS = "event_wall_ms";
 
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_DATE_YMD = "date_ymd";
@@ -82,11 +88,26 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private static final String KEY_STRIDE_M = "stride_m";
     private static final String KEY_IN_TRANSIT = "in_transit";
     private static final String KEY_TRANSIT_TYPE = "transit_type";
+    private static final String KEY_TRANSIT_SINCE_MS = "transit_since_ms";
+    private static final String KEY_TRANSIT_LAST_EVENT_MS = "transit_last_event_ms";
+    private static final String KEY_TRANSIT_LAST_EVENT_NS = "transit_last_event_ns";
+    private static final String KEY_TRANSIT_DISMISSED_UNTIL_MS = "transit_dismissed_until_ms";
     private static final String KEY_PENDING_ROLLOVERS = "pending_rollovers";
     private static final String KEY_LAST_ROLLED_DATE = "last_rolled_date";
     private static final String KEY_REJECTED_COUNT = "rejected_count";
     private static final int TRANSITION_PENDING_INTENT_CODE = 4210;
     private static final int MIDNIGHT_ALARM_CODE = 4211;
+    private static final int CLEAR_TRANSIT_PENDING_INTENT_CODE = 103;
+
+    // Anti-false-positive & anti-stuck transit detection constants
+    private static final long TRANSIT_MAX_AGE_MS = 2L * 60L * 60L * 1000L;         // auto-clear after 2h without refresh
+    private static final long TRANSIT_MAX_EVENT_DELAY_MS = 2L * 60L * 1000L;       // ignore delayed ENTER events > 2 min old
+    private static final long TRANSIT_DISMISS_COOLDOWN_MS = 30L * 60L * 1000L;     // suppress re-trigger for 30 min after dismiss
+    private static final long TRANSIT_VERIFY_DURATION_MS = 3200L;                  // 3.2s one-shot accelerometer motion check
+    private static final int TRANSIT_VERIFY_MIN_SAMPLES = 5;
+    private static final int TRANSIT_VERIFY_MAX_SAMPLES = 16;
+    private static final double TRANSIT_VERIFY_STILL_STDDEV = 0.055;               // m/s^2 resting phone on bed/table
+    private static final double TRANSIT_VERIFY_STILL_RANGE = 0.25;                 // m/s^2 peak-to-peak resting phone
 
     // Balanced hardware accuracy + strict anti-shake / anti-handling constants
     private static final int MIN_CONFIRM_STEPS = 6;            // catches genuine short walks while rejecting 1–5 bumps/pickups
@@ -114,12 +135,26 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     private static volatile String activeSensorType = "none";
     private static volatile int pendingStepsBuffer = 0;
     private static volatile boolean walkingBoutConfirmed = false;
+    private static volatile int transitCancelGen = 0;
     private static WeakReference<StepListener> listenerRef = new WeakReference<>(null);
 
     private SensorManager sensorManager;
     private Sensor stepSensor;
+    private Sensor accelSensor;
     private boolean usingCounterSensor = false;
     private SharedPreferences prefs;
+
+    // One-shot transit motion verification state (runs only when IN_VEHICLE / ON_BICYCLE ENTER arrives)
+    private boolean transitVerifyActive = false;
+    private String pendingTransitType = "none";
+    private long pendingTransitEventNs = 0L;
+    private long pendingTransitWallMs = 0L;
+    private int pendingTransitGen = 0;
+    private int transitSampleCount = 0;
+    private double transitMagSum = 0.0;
+    private double transitMagSqSum = 0.0;
+    private double transitMagMin = Double.MAX_VALUE;
+    private double transitMagMax = Double.MIN_VALUE;
 
     // Runtime gait-validation buffer (uses hardware event.timestamp ns when available)
     private long lastSensorEventMs = 0L;
@@ -160,6 +195,42 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             if (!isRunning) return;
             expireStaleGaitBuffers(System.currentTimeMillis());
             scheduleBufferExpiryIfNeeded();
+        }
+    };
+
+    private final Runnable transitVerifyTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            finishTransitVerification();
+        }
+    };
+
+    private final SensorEventListener transitAccelListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (!transitVerifyActive || event == null || event.values == null || event.values.length < 3) {
+                return;
+            }
+            if (pendingTransitGen != transitCancelGen) {
+                cancelTransitVerification();
+                return;
+            }
+            double x = event.values[0];
+            double y = event.values[1];
+            double z = event.values[2];
+            double mag = Math.sqrt(x * x + y * y + z * z);
+            transitSampleCount += 1;
+            transitMagSum += mag;
+            transitMagSqSum += mag * mag;
+            if (mag < transitMagMin) transitMagMin = mag;
+            if (mag > transitMagMax) transitMagMax = mag;
+            if (transitSampleCount >= TRANSIT_VERIFY_MAX_SAMPLES) {
+                finishTransitVerification();
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
         }
     };
 
@@ -268,19 +339,161 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         ed.apply();
     }
 
+    private static boolean clearTransitIfStale(Context context, SharedPreferences p) {
+        boolean inTransit = p.getBoolean(KEY_IN_TRANSIT, false);
+        long nowMs = System.currentTimeMillis();
+        long nowElapsedNs = SystemClock.elapsedRealtimeNanos();
+        long lastEventNs = p.getLong(KEY_TRANSIT_LAST_EVENT_NS, 0L);
+
+        // Phone rebooted since the last transition event -> reset monotonic marker and stale lock
+        if (lastEventNs > 0L && nowElapsedNs < lastEventNs) {
+            transitCancelGen += 1;
+            p.edit()
+                    .putLong(KEY_TRANSIT_LAST_EVENT_NS, 0L)
+                    .putBoolean(KEY_IN_TRANSIT, false)
+                    .putString(KEY_TRANSIT_TYPE, "none")
+                    .putLong(KEY_TRANSIT_SINCE_MS, 0L)
+                    .putLong(KEY_TRANSIT_LAST_EVENT_MS, 0L)
+                    .apply();
+            return inTransit;
+        }
+
+        if (!inTransit) return false;
+
+        long sinceMs = p.getLong(KEY_TRANSIT_SINCE_MS, 0L);
+        long lastEventMs = p.getLong(KEY_TRANSIT_LAST_EVENT_MS, sinceMs);
+        boolean noTimestamp = sinceMs <= 0L;
+        boolean clockBackwards = lastEventMs > nowMs + 60_000L;
+        boolean expired = !noTimestamp && (nowMs - lastEventMs) > TRANSIT_MAX_AGE_MS;
+        if (noTimestamp || clockBackwards || expired) {
+            transitCancelGen += 1;
+            p.edit()
+                    .putBoolean(KEY_IN_TRANSIT, false)
+                    .putString(KEY_TRANSIT_TYPE, "none")
+                    .putLong(KEY_TRANSIT_SINCE_MS, 0L)
+                    .putLong(KEY_TRANSIT_LAST_EVENT_MS, 0L)
+                    .apply();
+            return true;
+        }
+        return false;
+    }
+
+    public static void handleTransitEnter(Context context, String transitType, long eventElapsedNs) {
+        SharedPreferences p = getPrefs(context);
+        long nowMs = System.currentTimeMillis();
+        long nowElapsedNs = SystemClock.elapsedRealtimeNanos();
+        clearTransitIfStale(context, p);
+
+        // Respect manual dismissal cooldown so a false positive doesn't immediately re-lock
+        long dismissedUntil = p.getLong(KEY_TRANSIT_DISMISSED_UNTIL_MS, 0L);
+        if (dismissedUntil > nowMs) {
+            return;
+        }
+
+        // Ignore stale delayed ENTER transitions (e.g. flushed hours later after Doze)
+        if (eventElapsedNs > 0L && nowElapsedNs >= eventElapsedNs) {
+            long ageMs = (nowElapsedNs - eventElapsedNs) / 1_000_000L;
+            if (ageMs > TRANSIT_MAX_EVENT_DELAY_MS) {
+                return;
+            }
+        }
+
+        // Ignore out-of-order transitions older than the last processed event
+        long lastEventNs = p.getLong(KEY_TRANSIT_LAST_EVENT_NS, 0L);
+        if (eventElapsedNs > 0L && lastEventNs > 0L && eventElapsedNs <= lastEventNs) {
+            return;
+        }
+
+        String nextType = "bicycle".equals(transitType) ? "bicycle" : "vehicle";
+        long markerNs = eventElapsedNs > 0L ? eventElapsedNs : nowElapsedNs;
+
+        if (p.getBoolean(KEY_IN_TRANSIT, false)) {
+            p.edit()
+                    .putString(KEY_TRANSIT_TYPE, nextType)
+                    .putLong(KEY_TRANSIT_LAST_EVENT_MS, nowMs)
+                    .putLong(KEY_TRANSIT_LAST_EVENT_NS, markerNs)
+                    .apply();
+            return;
+        }
+
+        p.edit().putLong(KEY_TRANSIT_LAST_EVENT_NS, markerNs).apply();
+
+        // Ask the foreground service to verify real vehicle motion before blocking the counter
+        try {
+            Intent verifyIntent = new Intent(context, PedometerForegroundService.class);
+            verifyIntent.setAction(ACTION_VERIFY_TRANSIT);
+            verifyIntent.putExtra(EXTRA_TRANSIT_TYPE, nextType);
+            verifyIntent.putExtra(EXTRA_EVENT_ELAPSED_NS, markerNs);
+            verifyIntent.putExtra(EXTRA_EVENT_WALL_MS, nowMs);
+            ContextCompat.startForegroundService(context, verifyIntent);
+        } catch (Exception ignored) {
+            // Fail safe: do not lock the user into a false vehicle alert when background start is blocked
+        }
+    }
+
+    public static void clearTransitState(Context context, long eventElapsedNs, boolean manualDismiss) {
+        SharedPreferences p = getPrefs(context);
+        long nowMs = System.currentTimeMillis();
+        long nowElapsedNs = SystemClock.elapsedRealtimeNanos();
+        clearTransitIfStale(context, p);
+
+        if (!manualDismiss && eventElapsedNs > 0L) {
+            long lastEventNs = p.getLong(KEY_TRANSIT_LAST_EVENT_NS, 0L);
+            if (lastEventNs > 0L && eventElapsedNs < lastEventNs) {
+                return;
+            }
+        }
+
+        transitCancelGen += 1;
+        boolean prev = p.getBoolean(KEY_IN_TRANSIT, false);
+        SharedPreferences.Editor ed = p.edit()
+                .putBoolean(KEY_IN_TRANSIT, false)
+                .putString(KEY_TRANSIT_TYPE, "none")
+                .putLong(KEY_TRANSIT_SINCE_MS, 0L)
+                .putLong(KEY_TRANSIT_LAST_EVENT_MS, 0L);
+        if (eventElapsedNs > 0L) {
+            ed.putLong(KEY_TRANSIT_LAST_EVENT_NS, eventElapsedNs);
+        } else if (manualDismiss) {
+            ed.putLong(KEY_TRANSIT_LAST_EVENT_NS, nowElapsedNs);
+        }
+        if (manualDismiss) {
+            ed.putLong(KEY_TRANSIT_DISMISSED_UNTIL_MS, nowMs + TRANSIT_DISMISS_COOLDOWN_MS);
+        }
+        ed.apply();
+
+        if (prev || manualDismiss) {
+            try {
+                Intent refreshIntent = new Intent(context, PedometerForegroundService.class);
+                refreshIntent.setAction(ACTION_REFRESH);
+                ContextCompat.startForegroundService(context, refreshIntent);
+            } catch (Exception ignored) {
+            }
+            notifyListener();
+        }
+    }
+
     public static void setTransitState(Context context, boolean inTransit, String transitType) {
+        if (!inTransit) {
+            clearTransitState(context, 0L, false);
+            return;
+        }
         SharedPreferences p = getPrefs(context);
         boolean prev = p.getBoolean(KEY_IN_TRANSIT, false);
+        long nowMs = System.currentTimeMillis();
+        long nowElapsedNs = SystemClock.elapsedRealtimeNanos();
         String nextType = (transitType != null && !transitType.isEmpty()) ? transitType : "none";
-        p.edit()
-                .putBoolean(KEY_IN_TRANSIT, inTransit)
-                .putString(KEY_TRANSIT_TYPE, inTransit ? nextType : "none")
-                .apply();
-        if (inTransit) {
-            pendingStepsBuffer = 0;
-            walkingBoutConfirmed = false;
+        SharedPreferences.Editor ed = p.edit()
+                .putBoolean(KEY_IN_TRANSIT, true)
+                .putString(KEY_TRANSIT_TYPE, nextType)
+                .putLong(KEY_TRANSIT_LAST_EVENT_MS, nowMs)
+                .putLong(KEY_TRANSIT_LAST_EVENT_NS, nowElapsedNs);
+        if (!prev || p.getLong(KEY_TRANSIT_SINCE_MS, 0L) <= 0L) {
+            ed.putLong(KEY_TRANSIT_SINCE_MS, nowMs);
         }
-        if (prev != inTransit) {
+        ed.apply();
+        pendingStepsBuffer = 0;
+        walkingBoutConfirmed = false;
+        if (!prev) {
             try {
                 Intent refreshIntent = new Intent(context, PedometerForegroundService.class);
                 refreshIntent.setAction(ACTION_REFRESH);
@@ -310,13 +523,18 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                 .putInt(KEY_DAILY_STEPS, 0)
                 .putInt(KEY_ACTIVE_SEC, 0)
                 .putInt(KEY_REJECTED_COUNT, 0)
-                .putLong(KEY_LAST_STEP_TS, 0L);
+                .putLong(KEY_LAST_STEP_TS, 0L)
+                .putBoolean(KEY_IN_TRANSIT, false)
+                .putString(KEY_TRANSIT_TYPE, "none")
+                .putLong(KEY_TRANSIT_SINCE_MS, 0L)
+                .putLong(KEY_TRANSIT_LAST_EVENT_MS, 0L);
         if (lastRaw >= 0L) {
             ed.putLong(KEY_BASELINE_RAW, lastRaw).putBoolean(KEY_HAS_BASELINE, true);
         } else {
             ed.putBoolean(KEY_HAS_BASELINE, false);
         }
         ed.apply();
+        transitCancelGen += 1;
         pendingStepsBuffer = 0;
         walkingBoutConfirmed = false;
     }
@@ -348,6 +566,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     public static JSONObject buildStateSnapshot(Context context) {
         SharedPreferences p = getPrefs(context);
         performStaticRolloverCheck(context, p);
+        clearTransitIfStale(context, p);
 
         JSONObject obj = new JSONObject();
         try {
@@ -406,7 +625,11 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                 .putInt(KEY_DAILY_STEPS, 0)
                 .putInt(KEY_ACTIVE_SEC, 0)
                 .putInt(KEY_REJECTED_COUNT, 0)
-                .putLong(KEY_LAST_STEP_TS, 0L);
+                .putLong(KEY_LAST_STEP_TS, 0L)
+                .putBoolean(KEY_IN_TRANSIT, false)
+                .putString(KEY_TRANSIT_TYPE, "none")
+                .putLong(KEY_TRANSIT_SINCE_MS, 0L)
+                .putLong(KEY_TRANSIT_LAST_EVENT_MS, 0L);
 
         if (lastRaw >= 0L) {
             ed.putLong(KEY_BASELINE_RAW, lastRaw).putBoolean(KEY_HAS_BASELINE, true);
@@ -414,6 +637,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             ed.putBoolean(KEY_HAS_BASELINE, false);
         }
 
+        transitCancelGen += 1;
         pendingStepsBuffer = 0;
         walkingBoutConfirmed = false;
 
@@ -530,6 +754,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         prefs = getPrefs(this);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         if (sensorManager != null) {
+            accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
             if (stepSensor != null) {
                 usingCounterSensor = true;
@@ -667,7 +892,44 @@ public class PedometerForegroundService extends Service implements SensorEventLi
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_START;
 
+        if (ACTION_CLEAR_TRANSIT.equals(action)) {
+            cancelTransitVerification();
+            clearTransitState(this, 0L, true);
+            checkAndRolloverIfNeeded(true);
+            if (!isRunning) {
+                boolean startedFg = startForegroundSafe(buildLiveNotification(null));
+                if (startedFg) {
+                    isRunning = true;
+                    registerSensor();
+                    registerActivityTransitions();
+                    scheduleMidnightRolloverAlarm();
+                }
+            } else {
+                updateNotificationIfNeeded(true, null);
+            }
+            notifyListener();
+            return START_STICKY;
+        }
+
+        if (ACTION_VERIFY_TRANSIT.equals(action)) {
+            if (!isRunning) {
+                boolean startedFg = startForegroundSafe(buildLiveNotification(null));
+                if (startedFg) {
+                    isRunning = true;
+                    registerSensor();
+                    registerActivityTransitions();
+                    scheduleMidnightRolloverAlarm();
+                }
+            }
+            String transitType = intent != null ? intent.getStringExtra(EXTRA_TRANSIT_TYPE) : "vehicle";
+            long eventElapsedNs = intent != null ? intent.getLongExtra(EXTRA_EVENT_ELAPSED_NS, 0L) : 0L;
+            long eventWallMs = intent != null ? intent.getLongExtra(EXTRA_EVENT_WALL_MS, System.currentTimeMillis()) : System.currentTimeMillis();
+            startTransitVerification(transitType, eventElapsedNs, eventWallMs);
+            return START_STICKY;
+        }
+
         if (ACTION_RESET_TODAY.equals(action)) {
+            cancelTransitVerification();
             resetTodayInPrefs(this);
             lastSensorEventMs = 0L;
             lastSensorEventNs = 0L;
@@ -680,14 +942,17 @@ public class PedometerForegroundService extends Service implements SensorEventLi
 
         if (ACTION_REFRESH.equals(action)) {
             checkAndRolloverIfNeeded(true);
+            clearTransitIfStale(this, prefs);
             if (!isRunning) {
                 boolean startedFg = startForegroundSafe(buildLiveNotification(null));
                 if (startedFg) {
                     isRunning = true;
                     registerSensor();
+                    registerActivityTransitions();
                     scheduleMidnightRolloverAlarm();
                 }
             } else {
+                registerActivityTransitions();
                 updateNotificationIfNeeded(true, null);
             }
             notifyListener();
@@ -697,6 +962,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         // Always-on START (or system restart via START_STICKY with null intent)
         prefs.edit().putBoolean(KEY_ENABLED, true).apply();
         checkAndRolloverIfNeeded(true);
+        clearTransitIfStale(this, prefs);
         boolean startedFg = startForegroundSafe(buildLiveNotification(null));
         if (!startedFg) {
             isRunning = false;
@@ -709,8 +975,104 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         registerSensor();
         registerActivityTransitions();
         scheduleMidnightRolloverAlarm();
+        updateNotificationIfNeeded(true, null);
         notifyListener();
         return START_STICKY;
+    }
+
+    private void startTransitVerification(String transitType, long eventElapsedNs, long eventWallMs) {
+        if (prefs.getLong(KEY_TRANSIT_DISMISSED_UNTIL_MS, 0L) > System.currentTimeMillis()) {
+            return;
+        }
+        if (prefs.getBoolean(KEY_IN_TRANSIT, false)) {
+            return;
+        }
+        if (eventElapsedNs > 0L && prefs.getLong(KEY_TRANSIT_LAST_EVENT_NS, 0L) > eventElapsedNs) {
+            return;
+        }
+        cancelTransitVerification();
+        if (sensorManager == null || accelSensor == null) {
+            // Cannot verify motion without accelerometer -> fail safe instead of locking user out
+            return;
+        }
+        transitVerifyActive = true;
+        pendingTransitType = "bicycle".equals(transitType) ? "bicycle" : "vehicle";
+        pendingTransitEventNs = eventElapsedNs;
+        pendingTransitWallMs = eventWallMs;
+        pendingTransitGen = transitCancelGen;
+        transitSampleCount = 0;
+        transitMagSum = 0.0;
+        transitMagSqSum = 0.0;
+        transitMagMin = Double.MAX_VALUE;
+        transitMagMax = Double.MIN_VALUE;
+
+        try {
+            sensorManager.registerListener(transitAccelListener, accelSensor, SensorManager.SENSOR_DELAY_NORMAL);
+            handler.postDelayed(transitVerifyTimeoutRunnable, TRANSIT_VERIFY_DURATION_MS);
+        } catch (Exception ignored) {
+            cancelTransitVerification();
+        }
+    }
+
+    private void cancelTransitVerification() {
+        handler.removeCallbacks(transitVerifyTimeoutRunnable);
+        if (transitVerifyActive && sensorManager != null) {
+            try {
+                sensorManager.unregisterListener(transitAccelListener);
+            } catch (Exception ignored) {
+            }
+        }
+        transitVerifyActive = false;
+        transitSampleCount = 0;
+    }
+
+    private void finishTransitVerification() {
+        if (!transitVerifyActive) return;
+        int gen = pendingTransitGen;
+        String nextType = pendingTransitType;
+        long eventNs = pendingTransitEventNs;
+        long wallMs = pendingTransitWallMs;
+        int n = transitSampleCount;
+        double sum = transitMagSum;
+        double sqSum = transitMagSqSum;
+        double minMag = transitMagMin;
+        double maxMag = transitMagMax;
+
+        cancelTransitVerification();
+
+        // Cancelled by STILL / WALKING / RUNNING / EXIT / manual dismiss during the 3.2s check
+        if (gen != transitCancelGen) return;
+        if (eventNs > 0L && prefs.getLong(KEY_TRANSIT_LAST_EVENT_NS, 0L) > eventNs) return;
+        if (prefs.getLong(KEY_TRANSIT_DISMISSED_UNTIL_MS, 0L) > System.currentTimeMillis()) return;
+        if (n < TRANSIT_VERIFY_MIN_SAMPLES) {
+            // Not enough samples delivered in 3.2s (deep stillness / Doze) -> treat as stationary false positive
+            return;
+        }
+
+        double mean = sum / n;
+        double variance = Math.max(0.0, (sqSum / n) - (mean * mean));
+        double stdDev = Math.sqrt(variance);
+        double range = maxMag - minMag;
+
+        // Resting phone on a bed, mattress, or nightstand shows flat gravity magnitude with minimal jitter
+        if (stdDev < TRANSIT_VERIFY_STILL_STDDEV && range < TRANSIT_VERIFY_STILL_RANGE) {
+            return;
+        }
+
+        // Motion confirmed -> enable transit lock with timestamp so it can auto-expire & be dismissed
+        long nowMs = System.currentTimeMillis();
+        long nowElapsedNs = SystemClock.elapsedRealtimeNanos();
+        prefs.edit()
+                .putBoolean(KEY_IN_TRANSIT, true)
+                .putString(KEY_TRANSIT_TYPE, nextType)
+                .putLong(KEY_TRANSIT_SINCE_MS, wallMs > 0L ? wallMs : nowMs)
+                .putLong(KEY_TRANSIT_LAST_EVENT_MS, nowMs)
+                .putLong(KEY_TRANSIT_LAST_EVENT_NS, eventNs > 0L ? eventNs : nowElapsedNs)
+                .apply();
+        pendingStepsBuffer = 0;
+        walkingBoutConfirmed = false;
+        updateNotificationIfNeeded(true, null);
+        notifyListener();
     }
 
     private PendingIntent getTransitionPendingIntent() {
@@ -742,7 +1104,8 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                     DetectedActivity.IN_VEHICLE,
                     DetectedActivity.ON_BICYCLE,
                     DetectedActivity.WALKING,
-                    DetectedActivity.RUNNING
+                    DetectedActivity.RUNNING,
+                    DetectedActivity.STILL
             };
             for (int act : activities) {
                 transitions.add(new ActivityTransition.Builder()
@@ -976,7 +1339,8 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             return;
         }
 
-        // Block step counting while Google Play Services detects vehicle or bicycle transit
+        // Block step counting while Google Play Services detects active vehicle or bicycle transit
+        clearTransitIfStale(this, prefs);
         if (prefs.getBoolean(KEY_IN_TRANSIT, false)) {
             recordRejected((int) Math.min(deltaLong, 9999L));
             prefs.edit().putLong(KEY_BASELINE_RAW, raw - prefs.getInt(KEY_DAILY_STEPS, 0)).apply();
@@ -1097,6 +1461,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             return;
         }
 
+        clearTransitIfStale(this, prefs);
         if (prefs.getBoolean(KEY_IN_TRANSIT, false)) {
             recordRejected(1);
             resetGaitRuntime();
@@ -1209,6 +1574,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         long now = System.currentTimeMillis();
         int steps = prefs.getInt(KEY_DAILY_STEPS, 0);
         int goal = Math.max(500, prefs.getInt(KEY_DAILY_GOAL, 10000));
+        clearTransitIfStale(this, prefs);
         boolean inTransit = prefs.getBoolean(KEY_IN_TRANSIT, false);
         boolean charging = overrideCharging != null ? overrideCharging : isDevicePluggedIn();
 
@@ -1239,6 +1605,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         float heightCm = prefs.getFloat(KEY_HEIGHT_CM, 175f);
         float weightKg = prefs.getFloat(KEY_WEIGHT_KG, 75f);
         float customStride = prefs.getFloat(KEY_STRIDE_M, 0f);
+        clearTransitIfStale(this, prefs);
         boolean inTransit = prefs.getBoolean(KEY_IN_TRANSIT, false);
         boolean charging = overrideCharging != null ? overrideCharging : isDevicePluggedIn();
         String transitType = prefs.getString(KEY_TRANSIT_TYPE, "none");
@@ -1275,7 +1642,7 @@ public class PedometerForegroundService extends Service implements SensorEventLi
             body = calories + " kcal (" + pct + "% de l’objectif)";
         }
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(resolveSmallIcon(this))
                 .setContentTitle(title)
                 .setContentText(body)
@@ -1286,13 +1653,27 @@ public class PedometerForegroundService extends Service implements SensorEventLi
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setProgress(goal, Math.min(steps, goal), false)
-                .setContentIntent(contentPi)
-                .build();
+                .setContentIntent(contentPi);
+
+        if (inTransit && !charging) {
+            Intent clearIntent = new Intent(this, PedometerForegroundService.class);
+            clearIntent.setAction(ACTION_CLEAR_TRANSIT);
+            PendingIntent clearPi = PendingIntent.getService(
+                    this,
+                    CLEAR_TRANSIT_PENDING_INTENT_CODE,
+                    clearIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+            );
+            builder.addAction(0, "Pas en trajet", clearPi);
+        }
+
+        return builder.build();
     }
 
     @Override
     public void onDestroy() {
         isRunning = false;
+        cancelTransitVerification();
         handler.removeCallbacks(expiryRunnable);
         cancelMidnightRolloverAlarm();
         unregisterSensor();

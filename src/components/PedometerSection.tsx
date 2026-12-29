@@ -29,6 +29,7 @@ import {
   unitToMeters,
 } from '../lib/utils';
 import {
+  clearLivePedometerTransit,
   getLivePedometerSnapshot,
   requestBatteryOptimizationExemption,
   resetLivePedometer,
@@ -420,10 +421,16 @@ export function PedometerSection({
                   </span>
                 )}
                 {live.inTransit && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">
+                  <button
+                    type="button"
+                    onClick={() => clearLivePedometerTransit()}
+                    title="Débloquer si vous n’êtes pas en trajet"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA] hover:bg-[#FFEDD5] cursor-pointer transition-colors"
+                  >
                     <Car className="w-3 h-3" />
                     {live.transitType === 'bicycle' ? 'Vélo · bloqué' : 'Véhicule · bloqué'}
-                  </span>
+                    <X className="w-3 h-3 ml-0.5" />
+                  </button>
                 )}
                 {(live.status === 'unsupported' || live.status === 'no-signal' || live.status === 'permission-denied') && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[#4B5563] border border-[#E5E9F0]">

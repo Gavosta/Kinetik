@@ -41,6 +41,7 @@ export interface KinetikPedometerPlugin {
   requestPermissions(): Promise<NativePedometerState>;
   start(config?: NativePedometerConfig): Promise<NativePedometerState>;
   resetToday(): Promise<NativePedometerState>;
+  clearTransit(): Promise<NativePedometerState>;
   updateConfig(config: NativePedometerConfig): Promise<NativePedometerState>;
   requestIgnoreBatteryOptimizations(): Promise<NativePedometerState>;
   ackRollovers(payload: { dates: string[] }): Promise<NativePedometerState>;

@@ -243,6 +243,16 @@ public class PedometerPlugin extends Plugin implements PedometerForegroundServic
     }
 
     @PluginMethod
+    public void clearTransit(PluginCall call) {
+        Context ctx = getContext();
+        PedometerForegroundService.clearTransitState(ctx, 0L, true);
+        if (PedometerForegroundService.isServiceRunning()) {
+            launchForegroundService(ctx, PedometerForegroundService.ACTION_CLEAR_TRANSIT);
+        }
+        call.resolve(buildJsState(ctx));
+    }
+
+    @PluginMethod
     public void ackRollovers(PluginCall call) {
         Context ctx = getContext();
         JSArray dates = call.getArray("dates");
