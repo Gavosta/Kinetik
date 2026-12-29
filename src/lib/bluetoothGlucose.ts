@@ -8,10 +8,12 @@ import {
 import {
   BleClient,
   type DiscoveredBleDevice,
+  enqueueExclusiveBleScanStart,
   ensureNativeBleReady,
   formatNativeBleError,
   isNativeBluetoothPlatform,
   normalizeBleUuid,
+  stopOwnedBleScan,
 } from './nativeBluetooth';
 import { formatTimeAmPm } from './utils';
 
@@ -1568,6 +1570,7 @@ async function watchNativeGlucoseMeter(
   const displayName = lastName || 'votre lecteur de glycémie';
   let stopped = false;
   let scanning = false;
+  let scanToken: number | null = null;
   let connecting = false;
   let activeHandle: GlucoseConnectionHandle | null = null;
   let restartTimer: number | null = null;
@@ -1581,13 +1584,11 @@ async function watchNativeGlucoseMeter(
   };
 
   const stopScan = async () => {
-    if (!scanning) return;
+    if (!scanning && scanToken === null) return;
     scanning = false;
-    try {
-      await BleClient.stopLEScan();
-    } catch {
-      // ignore if already stopped
-    }
+    const token = scanToken;
+    scanToken = null;
+    await stopOwnedBleScan(token);
   };
 
   const scheduleRestart = (delayMs = 2_500) => {
@@ -1635,24 +1636,30 @@ async function watchNativeGlucoseMeter(
 
     scanning = true;
     try {
-      await BleClient.requestLEScan(
-        {
-          allowDuplicates: true,
-          scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+      await enqueueExclusiveBleScanStart(
+        (token) => {
+          scanToken = token;
         },
-        (result) => {
-          if (stopped || connecting || activeHandle) return;
-          if (!matchesSavedGlucoseMeter(result, lastId, lastName)) return;
+        async (isStillOwner) => {
+          if (stopped || !isStillOwner() || connecting || activeHandle) return;
+          await BleClient.requestLEScan(
+            {
+              allowDuplicates: true,
+              scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+            },
+            (result) => {
+              if (stopped || !isStillOwner() || connecting || activeHandle) return;
+              if (!matchesSavedGlucoseMeter(result, lastId, lastName)) return;
 
-          const foundId = result.device?.deviceId;
-          if (!foundId) return;
-          const now = Date.now();
-          if ((cooldownUntil.get(foundId) ?? 0) > now) return;
+              const foundId = result.device?.deviceId;
+              if (!foundId) return;
+              const now = Date.now();
+              if ((cooldownUntil.get(foundId) ?? 0) > now) return;
 
-          const foundName = (result.device?.name || result.localName || lastName || 'Lecteur de glycémie').trim();
+              const foundName = (result.device?.name || result.localName || lastName || 'Lecteur de glycémie').trim();
 
-          connecting = true;
-          void stopScan().then(async () => {
+              connecting = true;
+              void stopScan().then(async () => {
             if (stopped) {
               connecting = false;
               return;
@@ -1714,9 +1721,12 @@ async function watchNativeGlucoseMeter(
             }
           });
         }
+          );
+        }
       );
     } catch {
       scanning = false;
+      scanToken = null;
       onStatus({
         supported: true,
         state: 'idle',

@@ -271,17 +271,23 @@ export default function App() {
     sanitizeStoredScale();
     return getLastGlucoseMeterName();
   });
+  const [healthTab, setHealthTab] = useState<'scale' | 'glucose' | 'measurements'>('scale');
+  const isOnBalanceTab = activeTab === 'scale' && healthTab === 'scale';
   const [glucoseAutoDetect, setGlucoseAutoDetect] = useState<boolean>(() =>
     getGlucoseAutoDetectEnabled()
   );
   const glucoseHandleRef = useRef<GlucoseConnectionHandle | null>(null);
   const glucoseDeviceNameRef = useRef<string>(getLastGlucoseMeterName() || 'Lecteur BLE');
   const glucoseAutoDetectRef = useRef<boolean>(glucoseAutoDetect);
+  const isOnBalanceTabRef = useRef<boolean>(isOnBalanceTab);
   const glucosePickerOpenRef = useRef<boolean>(false);
   const glucoseAutoStartBusyRef = useRef<boolean>(false);
   useEffect(() => {
     glucoseAutoDetectRef.current = glucoseAutoDetect;
   }, [glucoseAutoDetect]);
+  useEffect(() => {
+    isOnBalanceTabRef.current = isOnBalanceTab;
+  }, [isOnBalanceTab]);
 
   useEffect(() => saveProfile(profile), [profile]);
   useEffect(() => saveExercises(exercises), [exercises]);
@@ -895,7 +901,12 @@ export default function App() {
   }, []);
 
   const launchGlucoseAutoDetect = useCallback(async () => {
-    if (!glucoseAutoDetectRef.current || glucosePickerOpenRef.current || glucoseAutoStartBusyRef.current) {
+    if (
+      !glucoseAutoDetectRef.current ||
+      isOnBalanceTabRef.current ||
+      glucosePickerOpenRef.current ||
+      glucoseAutoStartBusyRef.current
+    ) {
       return;
     }
     if (glucoseHandleRef.current) return;
@@ -907,7 +918,7 @@ export default function App() {
         handleIncomingGlucoseStatus,
         handleGlucoseSyncComplete
       );
-      if (!glucoseAutoDetectRef.current || glucosePickerOpenRef.current) {
+      if (!glucoseAutoDetectRef.current || isOnBalanceTabRef.current || glucosePickerOpenRef.current) {
         handle?.disconnect();
         return;
       }
@@ -926,9 +937,9 @@ export default function App() {
     handleGlucoseSyncComplete,
   ]);
 
-  // Automatically watch & connect when a linked glucose meter turns ON
+  // Automatically watch & connect when a linked glucose meter turns ON (never while on Santé → Balance)
   useEffect(() => {
-    if (!glucoseAutoDetect) {
+    if (!glucoseAutoDetect || isOnBalanceTab) {
       glucoseHandleRef.current?.disconnect();
       glucoseHandleRef.current = null;
       return;
@@ -943,7 +954,12 @@ export default function App() {
       handleGlucoseSyncComplete
     )
       .then((handle) => {
-        if (cancelled || !glucoseAutoDetectRef.current || glucosePickerOpenRef.current) {
+        if (
+          cancelled ||
+          !glucoseAutoDetectRef.current ||
+          isOnBalanceTabRef.current ||
+          glucosePickerOpenRef.current
+        ) {
           handle?.disconnect();
           return;
         }
@@ -957,7 +973,12 @@ export default function App() {
 
     const handleForeground = () => {
       if (document.visibilityState === 'hidden') return;
-      if (!glucoseHandleRef.current && glucoseAutoDetectRef.current && !glucosePickerOpenRef.current) {
+      if (
+        !glucoseHandleRef.current &&
+        glucoseAutoDetectRef.current &&
+        !isOnBalanceTabRef.current &&
+        !glucosePickerOpenRef.current
+      ) {
         void launchGlucoseAutoDetect();
       }
     };
@@ -973,6 +994,7 @@ export default function App() {
     };
   }, [
     glucoseAutoDetect,
+    isOnBalanceTab,
     launchGlucoseAutoDetect,
     handleIncomingGlucoseReading,
     handleIncomingGlucoseContext,
@@ -988,7 +1010,7 @@ export default function App() {
 
   const handleResumeGlucoseAutoDetect = useCallback(() => {
     glucosePickerOpenRef.current = false;
-    if (glucoseAutoDetectRef.current && !glucoseHandleRef.current) {
+    if (glucoseAutoDetectRef.current && !isOnBalanceTabRef.current && !glucoseHandleRef.current) {
       void launchGlucoseAutoDetect();
     }
   }, [launchGlucoseAutoDetect]);
@@ -1022,7 +1044,11 @@ export default function App() {
         onSyncComplete: handleGlucoseSyncComplete,
         onDisconnected: () => {
           glucoseHandleRef.current = null;
-          if (glucoseAutoDetectRef.current && !glucosePickerOpenRef.current) {
+          if (
+            glucoseAutoDetectRef.current &&
+            !isOnBalanceTabRef.current &&
+            !glucosePickerOpenRef.current
+          ) {
             window.setTimeout(() => {
               void launchGlucoseAutoDetect();
             }, 1_500);
@@ -1835,6 +1861,8 @@ export default function App() {
                 onUpdateMeasurement={handleUpdateMeasurement}
                 onDeleteMeasurement={handleDeleteMeasurement}
                 onUpdateProfile={setProfile}
+                healthTab={healthTab}
+                onChangeHealthTab={setHealthTab}
                 glucoseBtProps={{
                   btStatus: glucoseBtStatus,
                   liveReading: glucoseLiveReading,

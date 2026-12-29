@@ -129,6 +129,53 @@ export async function ensureNativeBleReady(): Promise<void> {
   }
 }
 
+let bleScanChain: Promise<void> = Promise.resolve();
+let activeBleScanToken = 0;
+
+/**
+ * Serializes Android's single global LE scan across modules (Scale, Glucose, Picker)
+ * so a stale stopLEScan() from one module can never cancel a newer scan from another.
+ */
+export function enqueueExclusiveBleScanStart(
+  onToken: (token: number) => void,
+  startFn: (isStillOwner: () => boolean) => Promise<void>
+): Promise<void> {
+  const token = ++activeBleScanToken;
+  onToken(token);
+  const isStillOwner = () => token === activeBleScanToken;
+  const next = bleScanChain.then(async () => {
+    if (!isStillOwner()) return;
+    try {
+      await BleClient.stopLEScan();
+    } catch {
+      // ignore if no scan was active
+    }
+    if (!isStillOwner()) return;
+    // Brief settle window so Android's BLE stack releases the previous scanner cleanly
+    await new Promise((r) => window.setTimeout(r, 150));
+    if (!isStillOwner()) return;
+    await startFn(isStillOwner);
+  });
+  bleScanChain = next.catch(() => undefined);
+  return next;
+}
+
+export function stopOwnedBleScan(token: number | null): Promise<void> {
+  if (token === null || token !== activeBleScanToken) {
+    return Promise.resolve();
+  }
+  activeBleScanToken++;
+  const next = bleScanChain.then(async () => {
+    try {
+      await BleClient.stopLEScan();
+    } catch {
+      // ignore if already stopped
+    }
+  });
+  bleScanChain = next.catch(() => undefined);
+  return next;
+}
+
 export async function startNativeBleScan(
   options: {
     matchDevice: (result: ScanResult) => boolean;
@@ -139,45 +186,53 @@ export async function startNativeBleScan(
   await ensureNativeBleReady();
 
   let stopped = false;
+  let scanToken: number | null = null;
 
   const stop = async () => {
     if (stopped) return;
     stopped = true;
-    try {
-      await BleClient.stopLEScan();
-    } catch {
-      // ignore if already stopped
-    }
+    const token = scanToken;
+    scanToken = null;
+    await stopOwnedBleScan(token);
   };
 
   try {
-    await BleClient.requestLEScan(
-      {
-        allowDuplicates: false,
-        scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+    await enqueueExclusiveBleScanStart(
+      (token) => {
+        scanToken = token;
       },
-      (result) => {
-        if (stopped) return;
-        const deviceId = result.device?.deviceId;
-        if (!deviceId) return;
-        const rawName = (result.device?.name || result.localName || '').trim();
-        const uuids = (result.uuids || []).map((u) => u.toLowerCase());
-        const matched = options.matchDevice(result);
+      async (isStillOwner) => {
+        if (stopped || !isStillOwner()) return;
+        await BleClient.requestLEScan(
+          {
+            allowDuplicates: false,
+            scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+          },
+          (result) => {
+            if (stopped || !isStillOwner()) return;
+            const deviceId = result.device?.deviceId;
+            if (!deviceId) return;
+            const rawName = (result.device?.name || result.localName || '').trim();
+            const uuids = (result.uuids || []).map((u) => u.toLowerCase());
+            const matched = options.matchDevice(result);
 
-        // Skip completely unnamed devices that don't match any expected service
-        if (!rawName && !matched) return;
+            // Skip completely unnamed devices that don't match any expected service
+            if (!rawName && !matched) return;
 
-        options.onDevice({
-          deviceId,
-          name: rawName || `Appareil BLE (${deviceId.slice(-5)})`,
-          rssi: typeof result.rssi === 'number' ? result.rssi : undefined,
-          uuids,
-          matched,
-        });
+            options.onDevice({
+              deviceId,
+              name: rawName || `Appareil BLE (${deviceId.slice(-5)})`,
+              rssi: typeof result.rssi === 'number' ? result.rssi : undefined,
+              uuids,
+              matched,
+            });
+          }
+        );
       }
     );
   } catch (err) {
     stopped = true;
+    scanToken = null;
     options.onError(err);
   }
 

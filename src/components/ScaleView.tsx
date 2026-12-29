@@ -83,6 +83,8 @@ interface ScaleViewProps {
   onUpdateMeasurement: (entry: BodyMeasurementEntry) => void;
   onDeleteMeasurement: (id: string) => void;
   onUpdateProfile: (profile: UserProfile) => void;
+  healthTab?: 'scale' | 'glucose' | 'measurements';
+  onChangeHealthTab?: (tab: 'scale' | 'glucose' | 'measurements') => void;
   glucoseBtProps: {
     btStatus: BluetoothStatus;
     liveReading: GlucoseReading | null;
@@ -127,9 +129,16 @@ export function ScaleView({
   onUpdateMeasurement,
   onDeleteMeasurement,
   onUpdateProfile,
+  healthTab: controlledHealthTab,
+  onChangeHealthTab,
   glucoseBtProps,
 }: ScaleViewProps) {
-  const [healthTab, setHealthTab] = useState<'scale' | 'glucose' | 'measurements'>('scale');
+  const [localHealthTab, setLocalHealthTab] = useState<'scale' | 'glucose' | 'measurements'>('scale');
+  const healthTab = controlledHealthTab ?? localHealthTab;
+  const setHealthTab = (next: 'scale' | 'glucose' | 'measurements') => {
+    setLocalHealthTab(next);
+    onChangeHealthTab?.(next);
+  };
   const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
   const [btStatus, setBtStatus] = useState<BluetoothStatus>(() => {
     const supported = isBluetoothSupported();
@@ -151,13 +160,17 @@ export function ScaleView({
   const scaleSelectedFromPickerRef = useRef(false);
   const profileUnitRef = useRef(profile.unit);
   const onAddWeightRef = useRef(onAddWeight);
-  const pauseGlucoseRef = useRef(glucoseBtProps.onPauseAutoDetect);
-  const resumeGlucoseRef = useRef(glucoseBtProps.onResumeAutoDetect);
   const lastAutoSaveRef = useRef<{
     weightKg: number;
     savedAt: number;
     lastPacketAt: number;
   } | null>(null);
+  const pendingUnstableRef = useRef<{
+    reading: ScaleReading;
+    firstSeenAt: number;
+    lastSeenAt: number;
+  } | null>(null);
+  const stabilizeFallbackTimerRef = useRef<number | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -169,10 +182,6 @@ export function ScaleView({
   useEffect(() => {
     onAddWeightRef.current = onAddWeight;
   }, [onAddWeight]);
-  useEffect(() => {
-    pauseGlucoseRef.current = glucoseBtProps.onPauseAutoDetect;
-    resumeGlucoseRef.current = glucoseBtProps.onResumeAutoDetect;
-  }, [glucoseBtProps.onPauseAutoDetect, glucoseBtProps.onResumeAutoDetect]);
 
   const [range, setRange] = useState<RangeFilter>('30d');
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -200,6 +209,10 @@ export function ScaleView({
 
   useEffect(() => {
     return () => {
+      if (stabilizeFallbackTimerRef.current !== null) {
+        window.clearTimeout(stabilizeFallbackTimerRef.current);
+        stabilizeFallbackTimerRef.current = null;
+      }
       btHandleRef.current?.disconnect();
     };
   }, []);
@@ -229,24 +242,27 @@ export function ScaleView({
   const totalDelta = latest && first ? latest.weightKg - first.weightKg : 0;
   const targetDelta = latest ? latest.weightKg - profile.targetWeightKg : 0;
 
-  const handleScaleReading = useRef((reading: ScaleReading) => {
-    setLiveReading(reading);
-    setPairedScaleName(reading.deviceName);
+  const clearStabilizeFallbackTimer = useRef(() => {
+    if (stabilizeFallbackTimerRef.current !== null) {
+      window.clearTimeout(stabilizeFallbackTimerRef.current);
+      stabilizeFallbackTimerRef.current = null;
+    }
+  }).current;
+
+  const commitAutoSaveWeight = useRef((reading: ScaleReading) => {
     const now = Date.now();
     const prev = lastAutoSaveRef.current;
 
-    if (!reading.stabilized) {
-      if (prev) prev.lastPacketAt = now;
-      return;
-    }
-
     const isDifferentPerson =
       prev !== null && Math.abs(reading.weightKg - prev.weightKg) > 5;
-    const stillOnScale = prev !== null && now - prev.lastPacketAt < 15_000;
+    const stillOnScale = prev !== null && now - prev.lastPacketAt < 10_000;
     const sameRecentWeight =
       prev !== null &&
-      now - prev.savedAt < 60_000 &&
+      now - prev.savedAt < 25_000 &&
       Math.abs(reading.weightKg - prev.weightKg) <= 0.5;
+
+    clearStabilizeFallbackTimer();
+    pendingUnstableRef.current = null;
 
     if (prev && !isDifferentPerson && (stillOnScale || sameRecentWeight)) {
       prev.lastPacketAt = now;
@@ -272,6 +288,7 @@ export function ScaleView({
       deviceName: reading.deviceName,
     });
     const formatted = formatWeight(reading.weightKg, profileUnitRef.current);
+    setLiveReading((cur) => (cur ? { ...cur, stabilized: true } : cur));
     setBtStatus((prevStatus) => ({
       ...prevStatus,
       state: 'connected',
@@ -282,18 +299,71 @@ export function ScaleView({
     window.setTimeout(() => setImportNotice(null), 3500);
   }).current;
 
+  const handleScaleReading = useRef((reading: ScaleReading) => {
+    setLiveReading(reading);
+    setPairedScaleName(reading.deviceName);
+    const now = Date.now();
+
+    if (reading.stabilized) {
+      commitAutoSaveWeight(reading);
+      return;
+    }
+
+    // Track repeated/frozen unstable readings in case the scale omits or drops its final stabilized packet
+    if (lastAutoSaveRef.current) {
+      lastAutoSaveRef.current.lastPacketAt = now;
+    }
+    const pending = pendingUnstableRef.current;
+    if (pending && Math.abs(reading.weightKg - pending.reading.weightKg) <= 0.11) {
+      pending.lastSeenAt = now;
+      pending.reading = {
+        ...pending.reading,
+        weightKg: reading.weightKg,
+        bodyFatPct: reading.bodyFatPct ?? pending.reading.bodyFatPct,
+        muscleMassKg: reading.muscleMassKg ?? pending.reading.muscleMassKg,
+        waterPct: reading.waterPct ?? pending.reading.waterPct,
+        bmrKcal: reading.bmrKcal ?? pending.reading.bmrKcal,
+        boneMassKg: reading.boneMassKg ?? pending.reading.boneMassKg,
+        stabilized: reading.stabilized,
+        deviceName: reading.deviceName,
+        source: reading.source,
+      };
+      if (now - pending.firstSeenAt >= 2_000) {
+        commitAutoSaveWeight({ ...pending.reading, stabilized: true });
+      }
+      return;
+    }
+
+    pendingUnstableRef.current = {
+      reading,
+      firstSeenAt: now,
+      lastSeenAt: now,
+    };
+    clearStabilizeFallbackTimer();
+    stabilizeFallbackTimerRef.current = window.setTimeout(() => {
+      const current = pendingUnstableRef.current;
+      if (current && current.reading.weightKg >= 20 && Date.now() - current.firstSeenAt >= 2_200) {
+        commitAutoSaveWeight({ ...current.reading, stabilized: true });
+      }
+    }, 2_400);
+  }).current;
+
   const handleScaleStatus = useRef((status: BluetoothStatus) => {
     if (status.deviceName) {
       setPairedScaleName(getLastScaleName() || status.deviceName);
+    }
+    // If the scale disconnected / went to sleep right after sending a frozen weight, save it
+    if (status.state === 'idle' && pendingUnstableRef.current) {
+      const pending = pendingUnstableRef.current;
+      if (pending.reading.weightKg >= 20 && Date.now() - pending.lastSeenAt <= 10_000) {
+        commitAutoSaveWeight({ ...pending.reading, stabilized: true });
+      }
     }
     setBtStatus(status);
   }).current;
 
   const launchScaleAutoDetect = useRef(async () => {
     if (!scaleAutoDetectRef.current || scalePickerOpenRef.current || btHandleRef.current) return;
-    if (isNativeBluetoothPlatform() && (getLastScaleName() || null)) {
-      pauseGlucoseRef.current?.();
-    }
     const handle = await startScaleAutoDetect(handleScaleReading, handleScaleStatus);
     if (!scaleAutoDetectRef.current || scalePickerOpenRef.current) {
       handle?.disconnect();
@@ -315,10 +385,6 @@ export function ScaleView({
     }
 
     let cancelled = false;
-    const hasPaired = Boolean(getLastScaleName());
-    if (isNativeBluetoothPlatform() && hasPaired) {
-      pauseGlucoseRef.current?.();
-    }
 
     void startScaleAutoDetect(handleScaleReading, handleScaleStatus).then((handle) => {
       if (cancelled || !scaleAutoDetectRef.current || scalePickerOpenRef.current) {
@@ -334,9 +400,6 @@ export function ScaleView({
       cancelled = true;
       btHandleRef.current?.disconnect();
       btHandleRef.current = null;
-      if (isNativeBluetoothPlatform() && hasPaired) {
-        resumeGlucoseRef.current?.();
-      }
     };
   }, [healthTab, scaleAutoDetect, handleScaleReading, handleScaleStatus]);
 
@@ -353,9 +416,6 @@ export function ScaleView({
         state: 'error',
         message: `« ${device.name} » est un lecteur de glycémie, pas une balance. Connectez-le dans l’onglet Santé → Glycémie.`,
       });
-      if (!getLastScaleName()) {
-        resumeGlucoseRef.current?.();
-      }
       return;
     }
 
@@ -369,7 +429,7 @@ export function ScaleView({
           if (scaleAutoDetectRef.current && !scalePickerOpenRef.current) {
             window.setTimeout(() => {
               void launchScaleAutoDetect();
-            }, 1_500);
+            }, 1_200);
           } else {
             setBtStatus({
               supported: true,
@@ -384,8 +444,6 @@ export function ScaleView({
     btHandleRef.current = handle;
     if (handle) {
       setPairedScaleName(handle.deviceName);
-    } else if (!getLastScaleName()) {
-      resumeGlucoseRef.current?.();
     }
   };
 
@@ -394,8 +452,6 @@ export function ScaleView({
     setBlePickerOpen(false);
     if (!scaleSelectedFromPickerRef.current && scaleAutoDetectRef.current && getLastScaleName()) {
       void launchScaleAutoDetect();
-    } else if (!scaleSelectedFromPickerRef.current) {
-      resumeGlucoseRef.current?.();
     }
     scaleSelectedFromPickerRef.current = false;
   };
@@ -406,7 +462,6 @@ export function ScaleView({
     if (!next) {
       btHandleRef.current?.disconnect();
       btHandleRef.current = null;
-      resumeGlucoseRef.current?.();
     }
   };
 
@@ -421,7 +476,6 @@ export function ScaleView({
       state: 'idle',
       message: 'Balance dissociée. Vous pouvez appairer une nouvelle balance.',
     });
-    resumeGlucoseRef.current?.();
   };
 
   const handleConnect = async () => {
@@ -444,7 +498,6 @@ export function ScaleView({
       scalePickerOpenRef.current = true;
       btHandleRef.current?.disconnect();
       btHandleRef.current = null;
-      pauseGlucoseRef.current?.();
       setBlePickerOpen(true);
       return;
     }
@@ -460,6 +513,14 @@ export function ScaleView({
 
   const handleSaveLiveReading = () => {
     if (!liveReading) return;
+    clearStabilizeFallbackTimer();
+    pendingUnstableRef.current = null;
+    const now = Date.now();
+    lastAutoSaveRef.current = {
+      weightKg: liveReading.weightKg,
+      savedAt: now,
+      lastPacketAt: now,
+    };
     onAddWeight({
       id: generateId('wt'),
       date: new Date().toISOString(),

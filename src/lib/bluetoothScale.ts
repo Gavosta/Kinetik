@@ -6,12 +6,14 @@ import {
   BLE_WEIGHT_SCALE_SERVICE_UUID,
   BleClient,
   type DiscoveredBleDevice,
+  enqueueExclusiveBleScanStart,
   ensureNativeBleReady,
   formatNativeBleError,
   isDedicatedGlucoseMeterName,
   isGlucoseOnlyAdvertisedDevice,
   isNativeBluetoothPlatform,
   normalizeBleUuid,
+  stopOwnedBleScan,
 } from './nativeBluetooth';
 
 export interface ScaleReading {
@@ -700,7 +702,7 @@ async function attachToWebScaleDevice(
             connectTimeoutMs,
             'Délai de connexion dépassé'
           );
-          await sleep(350);
+          await sleep(150);
 
           if (!device.gatt.connected || !server.connected) {
             throw new Error('GATT Server is disconnected');
@@ -762,7 +764,13 @@ async function attachToWebScaleDevice(
         if (isIgnoredService(service.uuid)) continue;
         try {
           const chars = await service.getCharacteristics();
-          for (const char of chars) {
+          // Prioritize standard weight/body-composition characteristics first so final readings are never missed
+          const orderedChars = [...chars].sort((a, b) => {
+            const aPrio = a.uuid.toLowerCase().includes('2a9d') || a.uuid.toLowerCase().includes('2a9c') ? 0 : 1;
+            const bPrio = b.uuid.toLowerCase().includes('2a9d') || b.uuid.toLowerCase().includes('2a9c') ? 0 : 1;
+            return aPrio - bPrio;
+          });
+          for (const char of orderedChars) {
             const uuidLower = char.uuid.toLowerCase();
             if (isIgnoredChar(uuidLower)) continue;
 
@@ -1175,7 +1183,7 @@ export async function connectNativeBluetoothScale(
           { timeout: silentFail ? 6_000 : 10_000 }
         );
 
-        await sleep(350);
+        await sleep(150);
         services = await BleClient.getServices(deviceId);
         break;
       } catch (err) {
@@ -1226,7 +1234,13 @@ export async function connectNativeBluetoothScale(
 
     for (const service of services) {
       if (isIgnoredService(service.uuid)) continue;
-      for (const char of service.characteristics) {
+      // Prioritize standard weight/body-composition characteristics first so final readings are never missed
+      const orderedChars = [...service.characteristics].sort((a, b) => {
+        const aPrio = a.uuid.toLowerCase().includes('2a9d') || a.uuid.toLowerCase().includes('2a9c') ? 0 : 1;
+        const bPrio = b.uuid.toLowerCase().includes('2a9d') || b.uuid.toLowerCase().includes('2a9c') ? 0 : 1;
+        return aPrio - bPrio;
+      });
+      for (const char of orderedChars) {
         const uuidLower = char.uuid.toLowerCase();
         if (isIgnoredChar(uuidLower)) continue;
 
@@ -1355,9 +1369,11 @@ async function watchNativeScale(
   const displayName = lastName || 'votre balance';
   let stopped = false;
   let scanning = false;
+  let scanToken: number | null = null;
   let connecting = false;
   let activeHandle: BluetoothConnectionHandle | null = null;
   let restartTimer: number | null = null;
+  const cooldownUntil = new Map<string, number>();
 
   const clearRestartTimer = () => {
     if (restartTimer !== null) {
@@ -1367,13 +1383,11 @@ async function watchNativeScale(
   };
 
   const stopScan = async () => {
-    if (!scanning) return;
+    if (!scanning && scanToken === null) return;
     scanning = false;
-    try {
-      await BleClient.stopLEScan();
-    } catch {
-      // ignore if already stopped
-    }
+    const token = scanToken;
+    scanToken = null;
+    await stopOwnedBleScan(token);
   };
 
   const scheduleRestart = (delayMs = 2_000) => {
@@ -1419,79 +1433,99 @@ async function watchNativeScale(
 
     scanning = true;
     try {
-      await BleClient.requestLEScan(
-        {
-          allowDuplicates: false,
-          scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+      await enqueueExclusiveBleScanStart(
+        (token) => {
+          scanToken = token;
         },
-        (result) => {
-          if (stopped || connecting || activeHandle) return;
-          if (!matchesSavedScale(result, lastId, lastName)) return;
+        async (isStillOwner) => {
+          if (stopped || !isStillOwner() || connecting || activeHandle) return;
+          await BleClient.requestLEScan(
+            {
+              allowDuplicates: true,
+              scanMode: ScanMode.SCAN_MODE_LOW_LATENCY,
+            },
+            (result) => {
+              if (stopped || !isStillOwner() || connecting || activeHandle) return;
+              if (!matchesSavedScale(result, lastId, lastName)) return;
 
-          const foundId = result.device?.deviceId;
-          if (!foundId) return;
-          const foundName = (result.device?.name || result.localName || lastName || 'Balance Bluetooth').trim();
+              const foundId = result.device?.deviceId;
+              if (!foundId) return;
+              const now = Date.now();
+              if ((cooldownUntil.get(foundId) ?? 0) > now) return;
 
-          connecting = true;
-          void stopScan().then(async () => {
-            if (stopped) {
-              connecting = false;
-              return;
-            }
-            onStatus({
-              supported: true,
-              state: 'connected',
-              deviceName: foundName,
-              message: `Balance détectée : ${foundName} — connexion…`,
-            });
+              const foundName = (result.device?.name || result.localName || lastName || 'Balance Bluetooth').trim();
 
-            try {
-              const handle = await connectNativeBluetoothScale(
-                { deviceId: foundId, name: foundName, uuids: result.uuids || [], matched: true },
-                onReading,
-                onStatus,
-                {
-                  silentFail: true,
-                  onDisconnected: () => {
-                    activeHandle = null;
-                    if (stopped) return;
-                    onStatus({
-                      supported: true,
-                      state: 'idle',
-                      deviceName: foundName,
-                      message: `En écoute automatique · Montez sur « ${foundName} » pour ajouter votre poids.`,
-                    });
-                    scheduleRestart(1_800);
-                  },
+              connecting = true;
+              void stopScan().then(async () => {
+                if (stopped) {
+                  connecting = false;
+                  return;
                 }
-              );
+                // Brief settle window so Android's BLE stack releases the scanner before opening GATT
+                await sleep(250);
+                if (stopped) {
+                  connecting = false;
+                  return;
+                }
+                onStatus({
+                  supported: true,
+                  state: 'connected',
+                  deviceName: foundName,
+                  message: `Balance détectée : ${foundName} — connexion…`,
+                });
 
-              connecting = false;
-              if (stopped) {
-                handle?.disconnect();
-                return;
-              }
-              if (handle) {
-                activeHandle = handle;
-              } else {
-                scheduleRestart(2_200);
-              }
-            } catch {
-              connecting = false;
-              scheduleRestart(2_500);
+                try {
+                  const handle = await connectNativeBluetoothScale(
+                    { deviceId: foundId, name: foundName, uuids: result.uuids || [], matched: true },
+                    onReading,
+                    onStatus,
+                    {
+                      silentFail: true,
+                      onDisconnected: () => {
+                        activeHandle = null;
+                        if (stopped) return;
+                        onStatus({
+                          supported: true,
+                          state: 'idle',
+                          deviceName: foundName,
+                          message: `En écoute automatique · Montez sur « ${foundName} » pour ajouter votre poids.`,
+                        });
+                        scheduleRestart(1_200);
+                      },
+                    }
+                  );
+
+                  connecting = false;
+                  if (stopped) {
+                    handle?.disconnect();
+                    return;
+                  }
+                  if (handle) {
+                    activeHandle = handle;
+                  } else {
+                    cooldownUntil.set(foundId, Date.now() + 1_500);
+                    scheduleRestart(1_800);
+                  }
+                } catch {
+                  connecting = false;
+                  cooldownUntil.set(foundId, Date.now() + 1_500);
+                  scheduleRestart(2_000);
+                }
+              });
             }
-          });
+          );
         }
       );
     } catch {
       scanning = false;
+      scanToken = null;
       onStatus({
         supported: true,
         state: 'idle',
         deviceName: lastName || undefined,
         message: `Relance de l’écoute automatique pour « ${displayName} »…`,
       });
-      scheduleRestart(4_000);
+      scheduleRestart(2_500);
     }
   };
 
