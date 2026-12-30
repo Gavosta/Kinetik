@@ -450,6 +450,71 @@ export async function uploadSyncPayload(
   return (await res.json()) as DriveFileMeta;
 }
 
+const BACKUP_FILE_NAME = 'kinetik-backup-prev.json';
+
+/**
+ * Keeps a rolling previous snapshot on Google Drive before merging/overwriting remote data.
+ * Non-fatal: returns null if the backup copy cannot be written.
+ */
+export async function uploadSafetyBackup(
+  token: string,
+  payload: DriveSyncPayload
+): Promise<DriveFileMeta | null> {
+  try {
+    const folderId = await ensureRootFolderId(token);
+    const q = encodeURIComponent(
+      `name = '${BACKUP_FILE_NAME}' and '${folderId}' in parents and trashed = false`
+    );
+    const existingRes = await driveFetch(
+      `${DRIVE_API}/files?q=${q}&fields=files(id,name)&pageSize=1`,
+      token
+    );
+    const existingData = (await existingRes.json()) as { files?: Array<{ id: string }> };
+    const existingId = existingData.files?.[0]?.id;
+    const content = JSON.stringify(payload);
+
+    if (existingId) {
+      const res = await driveFetch(
+        `${DRIVE_UPLOAD_API}/files/${existingId}?uploadType=media&fields=id,name,modifiedTime,size`,
+        token,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: content,
+        }
+      );
+      return (await res.json()) as DriveFileMeta;
+    }
+
+    const boundary = `kinetik_bak_${Date.now()}`;
+    const metadata = {
+      name: BACKUP_FILE_NAME,
+      parents: [folderId],
+      mimeType: 'application/json',
+    };
+    const multipartBody =
+      `--${boundary}\r\n` +
+      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\n` +
+      'Content-Type: application/json\r\n\r\n' +
+      `${content}\r\n` +
+      `--${boundary}--`;
+    const res = await driveFetch(
+      `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,modifiedTime,size`,
+      token,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body: multipartBody,
+      }
+    );
+    return (await res.json()) as DriveFileMeta;
+  } catch {
+    return null;
+  }
+}
+
 export async function deleteSyncFile(token: string, fileId: string): Promise<void> {
   await driveFetch(`${DRIVE_API}/files/${fileId}`, token, {
     method: 'DELETE',

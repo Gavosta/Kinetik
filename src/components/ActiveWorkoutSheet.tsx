@@ -18,6 +18,7 @@ import {
   playRestCompleteChime,
   unitToKg,
 } from '../lib/utils';
+import { getExerciseProgressionInsight } from '../lib/progression';
 import { ExerciseImage } from './ExerciseImage';
 import { MuscleIcon } from './MuscleIcon';
 
@@ -30,6 +31,7 @@ interface ActiveWorkoutSheetProps {
   logs: WorkoutExerciseLog[];
   onChangeLogs: (logs: WorkoutExerciseLog[]) => void;
   exercises: Exercise[];
+  workouts?: WorkoutSession[];
   bookmarks?: string[];
   templates?: WorkoutTemplate[];
   unit: 'kg' | 'lbs';
@@ -38,6 +40,15 @@ interface ActiveWorkoutSheetProps {
   onLoadTemplate?: (template: WorkoutTemplate) => void;
   onSaveAsTemplate?: (name: string, logs: WorkoutExerciseLog[]) => void;
 }
+
+const SET_TYPE_CYCLE: SetType[] = ['working', 'warmup', 'superset', 'dropset', 'failure'];
+const SET_TYPE_META: Record<SetType, { badge: string; title: string; className: string }> = {
+  working: { badge: '', title: 'Série de travail', className: 'text-[#4B5563]' },
+  warmup: { badge: 'É', title: 'Échauffement (cliquer pour changer)', className: 'bg-[#FEF3C7] text-[#92400E]' },
+  superset: { badge: 'S', title: 'Superset (cliquer pour changer)', className: 'bg-[#DBEAFE] text-[#1E40AF]' },
+  dropset: { badge: 'D', title: 'Drop set (cliquer pour changer)', className: 'bg-[#F3E8FF] text-[#6B21A8]' },
+  failure: { badge: '!', title: 'Échec musculaire (cliquer pour changer)', className: 'bg-[#FEE2E2] text-[#991B1B]' },
+};
 
 const REST_PRESETS = [45, 60, 90, 120, 180];
 const REST_ENABLED_KEY = 'kinetik_rest_auto_enabled';
@@ -51,6 +62,7 @@ export function ActiveWorkoutSheet({
   logs,
   onChangeLogs,
   exercises,
+  workouts = [],
   bookmarks = [],
   templates = [],
   unit,
@@ -92,6 +104,24 @@ export function ActiveWorkoutSheet({
     if (restRemaining === null) return;
     if (restRemaining <= 0) {
       playRestCompleteChime();
+      try {
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([180, 90, 180]);
+        }
+        if (
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'hidden' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          new Notification('Kinetik — Temps de repos terminé', {
+            body: 'Prêt pour la série suivante !',
+            icon: '/pwa-192x192.png',
+          });
+        }
+      } catch {
+        // non-fatal alert API errors
+      }
       setRestRemaining(null);
       return;
     }
@@ -138,7 +168,34 @@ export function ActiveWorkoutSheet({
     );
     if (patch.completed === true && restEnabled) {
       setRestRemaining(restDuration);
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+          void Notification.requestPermission().catch(() => undefined);
+        }
+      } catch {
+        // ignore permission prompt errors
+      }
     }
+  };
+
+  const cycleSetType = (logId: string, setId: string, current: SetType) => {
+    const idx = SET_TYPE_CYCLE.indexOf(current);
+    const next = SET_TYPE_CYCLE[(idx + 1) % SET_TYPE_CYCLE.length];
+    updateSet(logId, setId, { type: next });
+  };
+
+  const applyProgressionSuggestion = (logId: string, weightKg: number, reps: number) => {
+    onChangeLogs(
+      logs.map((log) => {
+        if (log.id !== logId) return log;
+        return {
+          ...log,
+          sets: log.sets.map((s) =>
+            !s.completed && s.type !== 'warmup' ? { ...s, weightKg, reps } : s
+          ),
+        };
+      })
+    );
   };
 
   const addSet = (logId: string) => {
@@ -389,6 +446,7 @@ export function ActiveWorkoutSheet({
               const ex = exerciseMap.get(log.exerciseId);
               if (!ex) return null;
               const isSelecting = selectLogId === log.id;
+              const insight = getExerciseProgressionInsight(ex.id, workouts);
               return (
                 <div key={log.id} className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-4 space-y-3">
                   <div className="flex items-center gap-3">
@@ -431,6 +489,28 @@ export function ActiveWorkoutSheet({
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
+
+                  {insight && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] text-[11px]">
+                      <div className="text-[#4B5563] tabular-nums">
+                        <span className="font-semibold text-[#111827]">
+                          Objectif : {formatWeight(insight.suggestedWeightKg, unit)} × {insight.suggestedReps}
+                        </span>
+                        <span className="text-[#6B7280] ml-2">
+                          (1RM est. {formatWeight(insight.bestEstimated1RmKg, unit)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyProgressionSuggestion(log.id, insight.suggestedWeightKg, insight.suggestedReps)
+                        }
+                        className="px-2 py-1 rounded-lg bg-[#111827] text-white font-semibold hover:bg-[#1F2937] cursor-pointer"
+                      >
+                        Appliquer
+                      </button>
+                    </div>
+                  )}
 
                   {isSelecting && (
                     <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -492,9 +572,16 @@ export function ActiveWorkoutSheet({
                               <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
                             </button>
                           ) : (
-                            <span className="text-xs font-mono font-semibold text-[#4B5563] tabular-nums pl-1">
-                              {idx + 1}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => cycleSetType(log.id, s.id, s.type)}
+                              title={`${SET_TYPE_META[s.type]?.title ?? 'Type de série'} (cliquer pour changer : Normal → Échauffement → Superset → Drop set → Échec)`}
+                              className={`w-7 h-7 rounded-lg text-xs font-mono font-semibold tabular-nums flex items-center justify-center cursor-pointer transition-colors ${
+                                SET_TYPE_META[s.type]?.className ?? 'text-[#4B5563]'
+                              }`}
+                            >
+                              {SET_TYPE_META[s.type]?.badge || idx + 1}
+                            </button>
                           )}
                           <input
                             type="number"

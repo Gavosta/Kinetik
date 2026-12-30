@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -7,14 +7,25 @@ import {
   CloudUpload,
   Database,
   Download,
+  FileText,
+  HardDriveDownload,
+  HardDriveUpload,
   Loader2,
+  Moon,
   RefreshCw,
   Ruler,
   Scale,
   Smartphone,
+  Sun,
   Tag,
 } from 'lucide-react';
-import type { DistanceUnit, LengthUnit, TimeFormat, UserProfile } from '../types';
+import type {
+  DistanceUnit,
+  LengthUnit,
+  ThemePreference,
+  TimeFormat,
+  UserProfile,
+} from '../types';
 import type { CacheMeta } from '../lib/dataCache';
 import { formatDateShort, formatTimeAmPm } from '../lib/utils';
 import { GoogleDriveSyncPanel, type GoogleDriveSyncPanelProps } from './GoogleDriveSyncModal';
@@ -26,6 +37,10 @@ interface SettingsViewProps {
   onChangeDistanceUnit: (unit: DistanceUnit) => void;
   onChangeLengthUnit: (unit: LengthUnit) => void;
   onChangeTimeFormat: (format: TimeFormat) => void;
+  onChangeTheme?: (theme: ThemePreference) => void;
+  onExportLocalBackup?: () => void;
+  onImportLocalBackup?: (file: File) => Promise<void>;
+  onPrintHealthReport?: () => void;
   onOpenReleaseNotes: () => void;
   driveProps: GoogleDriveSyncPanelProps;
   cacheMeta: CacheMeta | null;
@@ -75,16 +90,23 @@ export function SettingsView({
   onChangeDistanceUnit,
   onChangeLengthUnit,
   onChangeTimeFormat,
+  onChangeTheme,
+  onExportLocalBackup,
+  onImportLocalBackup,
+  onPrintHealthReport,
   onOpenReleaseNotes,
   driveProps,
   cacheMeta,
   onRefreshCache,
 }: SettingsViewProps) {
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
+  const [importingBackup, setImportingBackup] = useState(false);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const isDriveConnected = Boolean(driveProps.user && driveProps.hasActiveToken);
   const distanceUnit: DistanceUnit = profile.distanceUnit ?? 'm';
   const lengthUnit: LengthUnit = profile.lengthUnit ?? 'cm';
   const timeFormat: TimeFormat = profile.timeFormat ?? '24h';
+  const theme: ThemePreference = profile.theme ?? 'light';
 
   const handleCheckUpdates = async () => {
     setUpdateState({ status: 'checking' });
@@ -175,6 +197,51 @@ export function SettingsView({
           Paramètres
         </h1>
       </div>
+
+      {/* Theme Card: Light / Dark / System */}
+      {onChangeTheme && (
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+              {theme === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#111827]">Apparence</h2>
+              <p className="text-sm text-[#6B7280] mt-0.5">
+                Choisissez le thème clair, sombre (confortable en salle) ou automatique selon l’appareil.
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Thème de l’application"
+            className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
+          >
+            {([
+              ['light', 'Clair'],
+              ['dark', 'Sombre'],
+              ['system', 'Système'],
+            ] as const).map(([value, label]) => {
+              const active = theme === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onChangeTheme(value)}
+                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#111827] text-white shadow-xs'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Units Card: kg / lbs */}
       <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -457,6 +524,76 @@ export function SettingsView({
           Mettre à jour le cache
         </button>
       </section>
+
+      {/* Local JSON Backup & Printable Health Report */}
+      {(onExportLocalBackup || onImportLocalBackup || onPrintHealthReport) && (
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#111827]">Sauvegarde locale & Rapport PDF</h2>
+              <p className="text-sm text-[#6B7280] mt-0.5">
+                Exportez ou restaurez toutes vos données au format JSON, ou imprimez un bilan santé des 30 derniers jours.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onExportLocalBackup && (
+              <button
+                type="button"
+                onClick={onExportLocalBackup}
+                className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <HardDriveDownload className="w-4 h-4" />
+                Exporter JSON
+              </button>
+            )}
+            {onImportLocalBackup && (
+              <>
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setImportingBackup(true);
+                    void onImportLocalBackup(file).finally(() => setImportingBackup(false));
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={importingBackup}
+                  onClick={() => backupInputRef.current?.click()}
+                  className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  {importingBackup ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <HardDriveUpload className="w-4 h-4 text-[#6B7280]" />
+                  )}
+                  Importer JSON
+                </button>
+              </>
+            )}
+            {onPrintHealthReport && (
+              <button
+                type="button"
+                onClick={onPrintHealthReport}
+                className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <FileText className="w-4 h-4 text-[#6B7280]" />
+                Rapport santé (PDF)
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Updates & Version Card */}
       <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-4">

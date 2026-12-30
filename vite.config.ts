@@ -147,6 +147,7 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (id.includes('src/data/exercises')) return 'data-exercises';
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
             if (id.includes('firebase')) return 'vendor-firebase';

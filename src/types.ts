@@ -46,7 +46,7 @@ export interface Exercise {
   lastPerformedAt?: string;
 }
 
-export type SetType = 'warmup' | 'working' | 'dropset' | 'failure';
+export type SetType = 'warmup' | 'working' | 'dropset' | 'superset' | 'failure';
 
 export interface WorkoutSet {
   id: string;
@@ -224,6 +224,7 @@ export interface ProgressPhoto {
 export type DistanceUnit = 'm' | 'ft';
 export type LengthUnit = 'cm' | 'in';
 export type TimeFormat = '24h' | '12h';
+export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface UserProfile {
   name: string;
@@ -234,6 +235,7 @@ export interface UserProfile {
   lengthUnit?: LengthUnit;
   glucoseUnit?: GlucoseUnit;
   timeFormat?: TimeFormat;
+  theme?: ThemePreference;
   weeklyWorkoutGoal: number;
   weeklyCardioMinGoal: number;
 }

@@ -13,9 +13,12 @@ import type {
   WorkoutTemplate,
 } from '../types';
 
+import { emitStorageError } from './storageEvents';
+
 const KEYS = {
   profile: 'kinetik_profile_v1',
   exercises: 'kinetik_exercises_v1',
+  exercisesDelta: 'kinetik_exercises_delta_v1',
   bookmarks: 'kinetik_bookmarks_v1',
   workouts: 'kinetik_workouts_v1',
   cardio: 'kinetik_cardio_v1',
@@ -66,11 +69,13 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJson<T>(key: string, value: T): void {
+function writeJson<T>(key: string, value: T): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // quota or private browsing
+    return true;
+  } catch (err) {
+    emitStorageError(key, err);
+    return false;
   }
 }
 
@@ -179,12 +184,101 @@ export function normalizeExercises(saved: Exercise[] | null | undefined): Exerci
   return Array.from(byId.values());
 }
 
+export interface ExercisesDelta {
+  version: 1;
+  customExercises: Exercise[];
+  imageOverrides: Record<string, string>;
+  lastPerformed: Record<string, string>;
+  removedBuiltInIds: string[];
+}
+
+const BUILTIN_BY_ID = new Map(INITIAL_EXERCISES.map((ex) => [ex.id, ex]));
+
+export function buildExercisesDelta(exercises: Exercise[]): ExercisesDelta {
+  const customExercises: Exercise[] = [];
+  const imageOverrides: Record<string, string> = {};
+  const lastPerformed: Record<string, string> = {};
+  const presentIds = new Set<string>();
+
+  for (const ex of exercises) {
+    presentIds.add(ex.id);
+    if (ex.lastPerformedAt) {
+      lastPerformed[ex.id] = ex.lastPerformedAt;
+    }
+    const builtIn = BUILTIN_BY_ID.get(ex.id);
+    if (!builtIn || ex.isCustom) {
+      customExercises.push(ex);
+    } else if (ex.imageUrl && ex.imageUrl !== builtIn.imageUrl) {
+      imageOverrides[ex.id] = ex.imageUrl;
+    }
+  }
+
+  const removedBuiltInIds: string[] = [];
+  for (const builtIn of INITIAL_EXERCISES) {
+    if (!presentIds.has(builtIn.id)) {
+      removedBuiltInIds.push(builtIn.id);
+    }
+  }
+
+  return {
+    version: 1,
+    customExercises,
+    imageOverrides,
+    lastPerformed,
+    removedBuiltInIds,
+  };
+}
+
+export function applyExercisesDelta(delta: Partial<ExercisesDelta> | null | undefined): Exercise[] {
+  if (!delta) return INITIAL_EXERCISES;
+  const removed = new Set(Array.isArray(delta.removedBuiltInIds) ? delta.removedBuiltInIds : []);
+  const imageOverrides =
+    delta.imageOverrides && typeof delta.imageOverrides === 'object' ? delta.imageOverrides : {};
+  const lastPerformed =
+    delta.lastPerformed && typeof delta.lastPerformed === 'object' ? delta.lastPerformed : {};
+  const customList = Array.isArray(delta.customExercises) ? delta.customExercises : [];
+
+  const builtIns = INITIAL_EXERCISES.filter((ex) => !removed.has(ex.id)).map((ex) => {
+    const img = imageOverrides[ex.id];
+    const perf = lastPerformed[ex.id];
+    if (!img && !perf) return ex;
+    return {
+      ...ex,
+      ...(img ? { imageUrl: img } : {}),
+      ...(perf ? { lastPerformedAt: perf } : {}),
+    };
+  });
+
+  const builtInIds = new Set(builtIns.map((e) => e.id));
+  const customs = customList
+    .filter((ex) => ex && !builtInIds.has(ex.id))
+    .map((ex) => (lastPerformed[ex.id] ? { ...ex, lastPerformedAt: lastPerformed[ex.id] } : ex));
+
+  return [...customs, ...builtIns];
+}
+
 export function loadExercises(): Exercise[] {
-  const saved = readJson<Exercise[] | null>(KEYS.exercises, null);
-  return normalizeExercises(saved);
+  const delta = readJson<Partial<ExercisesDelta> | null>(KEYS.exercisesDelta, null);
+  if (delta && delta.version === 1) {
+    return applyExercisesDelta(delta);
+  }
+  const legacySaved = readJson<Exercise[] | null>(KEYS.exercises, null);
+  const normalized = normalizeExercises(legacySaved);
+  if (legacySaved && Array.isArray(legacySaved)) {
+    const migrated = writeJson(KEYS.exercisesDelta, buildExercisesDelta(normalized));
+    if (migrated) {
+      try {
+        localStorage.removeItem(KEYS.exercises);
+        localStorage.removeItem(LEGACY_KEYS[KEYS.exercises]);
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  }
+  return normalized;
 }
 export function saveExercises(exercises: Exercise[]): void {
-  writeJson(KEYS.exercises, exercises);
+  writeJson(KEYS.exercisesDelta, buildExercisesDelta(exercises));
 }
 
 export function loadBookmarks(): string[] {

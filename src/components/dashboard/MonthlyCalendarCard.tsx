@@ -59,6 +59,7 @@ const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 const SET_TYPE_LABEL: Record<SetType, string> = {
   warmup: 'Échauff.',
   working: 'Série',
+  superset: 'Superset',
   dropset: 'Drop',
   failure: 'Échec',
 };

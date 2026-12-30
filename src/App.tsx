@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bluetooth,
   Camera,
   Dumbbell,
@@ -7,6 +8,7 @@ import {
   LayoutGrid,
   Plus,
   Settings,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -63,6 +65,11 @@ import {
 } from './components/dashboard/widgetConfig';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AutoUpdateHandler } from './components/AutoUpdateHandler';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { HealthReportPrint } from './components/HealthReportPrint';
+import { onStorageError, clearLastStorageError, type StorageErrorEvent } from './lib/storageEvents';
+import { buildLocalBackup, downloadLocalBackup, parseLocalBackup } from './lib/localBackup';
+import { mergeSyncPayloads } from './lib/mergeSync';
 
 const ExerciseLibrary = lazy(() =>
   import('./components/ExerciseLibrary').then((m) => ({ default: m.ExerciseLibrary }))
@@ -104,6 +111,7 @@ import {
   findSyncFile,
   restoreMediaFromDrive,
   syncMediaWithDrive,
+  uploadSafetyBackup,
   uploadSyncPayload,
   type DriveFileMeta,
   type DriveSyncPayload,
@@ -197,6 +205,24 @@ export default function App() {
   useEffect(() => {
     setTimeFormatPreference(profile.timeFormat ?? '24h');
   }, [profile.timeFormat]);
+  useEffect(() => {
+    const pref = profile.theme ?? 'light';
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = pref === 'dark' || (pref === 'system' && Boolean(media?.matches));
+      document.documentElement.classList.toggle('dark', isDark);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', isDark ? '#0B0F17' : '#FFFFFF');
+      }
+    };
+    apply();
+    if (pref === 'system' && media) {
+      media.addEventListener?.('change', apply);
+      return () => media.removeEventListener?.('change', apply);
+    }
+    return undefined;
+  }, [profile.theme]);
   const [exercises, setExercises] = useState<Exercise[]>(() => loadExercises());
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadBookmarks());
   const [workouts, setWorkouts] = useState<WorkoutSession[]>(() => loadWorkouts());
@@ -222,6 +248,8 @@ export default function App() {
 
   // Subtle toast feedback
   const [toast, setToast] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<StorageErrorEvent | null>(null);
+  useEffect(() => onStorageError((ev) => setStorageError(ev)), []);
 
   // Google Drive-only sync state (access token kept strictly in memory)
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
@@ -1334,7 +1362,38 @@ export default function App() {
           opts && 'remoteFileOverride' in opts
             ? opts.remoteFileOverride?.id ?? null
             : driveRemoteFile?.id ?? null;
-        const meta = await uploadSyncPayload(token, payload, targetFileId);
+
+        let payloadToUpload = payload;
+        let mergeNote = '';
+        if (!opts?.silent && targetFileId) {
+          try {
+            const remotePayload = await downloadSyncPayload(token, targetFileId);
+            if (remotePayload) {
+              // Save a rolling safety snapshot before merging/overwriting
+              void uploadSafetyBackup(token, remotePayload);
+              const { payload: merged, summary } = mergeSyncPayloads(payload, remotePayload);
+              if (summary.addedFromRemote > 0 || summary.updatedFromRemote > 0) {
+                payloadToUpload = merged;
+                skipAutoSyncRef.current = true;
+                setWorkouts(merged.workouts);
+                setCardio(merged.cardio);
+                setPedometer(merged.pedometer ?? []);
+                setWeights(merged.weights);
+                setGlucose(merged.glucose ?? []);
+                setMeasurements(merged.measurements ?? []);
+                setPhotos(merged.photos);
+                setPhotoFolders(merged.photoFolders ?? []);
+                setTemplates(merged.templates ?? []);
+                setBookmarks(merged.bookmarks);
+                mergeNote = ` · fusion intelligente (${summary.addedFromRemote} ajout${summary.addedFromRemote > 1 ? 's' : ''})`;
+              }
+            }
+          } catch {
+            // Proceed with local payload upload if remote cannot be read during merge check
+          }
+        }
+
+        const meta = await uploadSyncPayload(token, payloadToUpload, targetFileId);
         const cacheSnapMeta = await saveCacheSnapshot({
           profile,
           exercises,
@@ -1374,8 +1433,8 @@ export default function App() {
           const suffix = mediaParts.length > 0 ? ` (${mediaParts.join(', ')})` : '';
           notify(
             opts?.enableAutoSync
-              ? `Google Drive et cache local synchronisés${suffix}. Synchronisation automatique activée.`
-              : `Données synchronisées sur Google Drive et en cache local${suffix}.`
+              ? `Google Drive et cache local synchronisés${suffix}${mergeNote}. Synchronisation automatique activée.`
+              : `Données synchronisées sur Google Drive et en cache local${suffix}${mergeNote}.`
           );
         }
       } catch (err) {
@@ -1627,6 +1686,108 @@ export default function App() {
     }
   };
 
+  const handleExportLocalBackup = () => {
+    const backup = buildLocalBackup({
+      profile,
+      exercises,
+      bookmarks,
+      workouts,
+      cardio,
+      pedometer,
+      weights,
+      glucose,
+      measurements,
+      photos,
+      photoFolders,
+      templates,
+      dashboardLayout,
+    });
+    downloadLocalBackup(backup);
+    notify('Sauvegarde JSON téléchargée.');
+  };
+
+  const handleImportLocalBackup = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const parsed = parseLocalBackup(raw);
+      const localAsPayload: DriveSyncPayload = {
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        profile,
+        bookmarks,
+        workouts,
+        cardio,
+        pedometer,
+        weights,
+        glucose,
+        measurements,
+        photos,
+        photoFolders,
+        customExercises: exercises.filter((e) => e.isCustom),
+        customExerciseImages: {},
+        exerciseLastPerformed: {},
+        templates,
+        dashboardLayout,
+      };
+      const incomingAsPayload: DriveSyncPayload = {
+        schemaVersion: 1,
+        updatedAt: parsed.exportedAt,
+        profile: parsed.profile,
+        bookmarks: parsed.bookmarks,
+        workouts: parsed.workouts,
+        cardio: parsed.cardio,
+        pedometer: parsed.pedometer,
+        weights: parsed.weights,
+        glucose: parsed.glucose,
+        measurements: parsed.measurements,
+        photos: parsed.photos,
+        photoFolders: parsed.photoFolders,
+        customExercises: parsed.customExercises,
+        customExerciseImages: parsed.customExerciseImages,
+        exerciseLastPerformed: parsed.exerciseLastPerformed,
+        templates: parsed.templates,
+        dashboardLayout: parsed.dashboardLayout,
+      };
+      const { payload: merged, summary } = mergeSyncPayloads(localAsPayload, incomingAsPayload);
+      skipAutoSyncRef.current = true;
+      setProfile(merged.profile);
+      setBookmarks(merged.bookmarks);
+      setWorkouts(merged.workouts);
+      setCardio(merged.cardio);
+      setPedometer(merged.pedometer ?? []);
+      setWeights(merged.weights);
+      setGlucose(merged.glucose ?? []);
+      setMeasurements(merged.measurements ?? []);
+      setPhotos(merged.photos);
+      setPhotoFolders(merged.photoFolders ?? []);
+      setTemplates(merged.templates ?? []);
+      if (merged.dashboardLayout) {
+        const nextLayout = normalizeDashboardLayout(merged.dashboardLayout);
+        if (nextLayout) setDashboardLayout(nextLayout);
+      }
+      const lastPerf = merged.exerciseLastPerformed || {};
+      const customImages = merged.customExerciseImages || {};
+      const mergedBuiltIns = INITIAL_EXERCISES.map((ex) => {
+        let next = ex;
+        if (lastPerf[ex.id]) next = { ...next, lastPerformedAt: lastPerf[ex.id] };
+        if (customImages[ex.id]) next = { ...next, imageUrl: customImages[ex.id] };
+        return next;
+      });
+      const existingIds = new Set(mergedBuiltIns.map((e) => e.id));
+      const mergedCustom = (merged.customExercises || []).filter((e) => !existingIds.has(e.id));
+      setExercises([...mergedCustom, ...mergedBuiltIns]);
+      notify(
+        `Sauvegarde importée et fusionnée (${summary.addedFromRemote} ajouté${summary.addedFromRemote > 1 ? 's' : ''}).`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de l’import de la sauvegarde.');
+    }
+  };
+
+  const handlePrintHealthReport = () => {
+    window.print();
+  };
+
   // Track Wi-Fi / mobile connectivity changes
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -1757,7 +1918,30 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
+        {storageError && (
+          <div
+            role="alert"
+            className="mb-4 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC3B2A]" />
+              <span>{storageError.message}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Fermer l’alerte de stockage"
+              onClick={() => {
+                clearLastStorageError();
+                setStorageError(null);
+              }}
+              className="text-[#991B1B] hover:text-[#7F1D1D] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <div key={activeTab} className="animate-fade-in">
+          <ErrorBoundary scope="tab" resetKey={activeTab}>
           {activeTab === 'dashboard' && (
             <DashboardView
               profile={profile}
@@ -1924,6 +2108,17 @@ export default function App() {
                     `Format de l’heure défini sur ${timeFormat === '12h' ? '12h (AM/PM)' : '24h (AM/PM)'}.`
                   );
                 }}
+                onChangeTheme={(theme) => {
+                  setProfile((prev) => ({ ...prev, theme }));
+                  notify(
+                    `Thème défini sur ${
+                      theme === 'dark' ? 'sombre' : theme === 'system' ? 'système' : 'clair'
+                    }.`
+                  );
+                }}
+                onExportLocalBackup={handleExportLocalBackup}
+                onImportLocalBackup={handleImportLocalBackup}
+                onPrintHealthReport={handlePrintHealthReport}
                 onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
                 cacheMeta={cacheMeta}
                 onRefreshCache={handleRefreshCache}
@@ -1964,6 +2159,7 @@ export default function App() {
               />
             )}
           </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
 
@@ -2041,6 +2237,7 @@ export default function App() {
             logs={workoutLogs}
             onChangeLogs={setWorkoutLogs}
             exercises={exercises}
+            workouts={workouts}
             bookmarks={bookmarks}
             templates={templates}
             unit={profile.unit}
@@ -2062,6 +2259,15 @@ export default function App() {
 
       {/* Automatic PWA updates & offline status */}
       <AutoUpdateHandler />
+
+      {/* Printable PDF health & training summary report */}
+      <HealthReportPrint
+        profile={profile}
+        workouts={workouts}
+        cardio={cardio}
+        weights={weights}
+        glucose={glucose}
+      />
 
       {/* Transient toast notification */}
       {toast && (

@@ -128,3 +128,116 @@ body.modal-open {
   -webkit-user-select: none;
 }
 
+/* Dark theme (activated via html.dark from Settings) */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #0b0f17;
+  color: #f3f4f6;
+}
+
+html.dark .bg-\[\#F7F8FA\],
+html.dark .bg-\[\#F8FAFC\] {
+  background-color: #0f1522 !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/80 {
+  background-color: #161e2e !important;
+}
+
+html.dark .bg-\[\#F3F4F6\],
+html.dark .bg-\[\#F1F4FB\],
+html.dark .bg-\[\#E5E7EB\] {
+  background-color: #1f2937 !important;
+}
+
+html.dark .bg-\[\#F0FDF4\] {
+  background-color: rgba(21, 128, 61, 0.16) !important;
+}
+
+html.dark .bg-\[\#EFF6FF\] {
+  background-color: rgba(29, 78, 216, 0.18) !important;
+}
+
+html.dark .bg-\[\#FFFBEB\] {
+  background-color: rgba(180, 83, 9, 0.18) !important;
+}
+
+html.dark .bg-\[\#FEF2F2\] {
+  background-color: rgba(220, 59, 42, 0.16) !important;
+}
+
+html.dark .border-\[\#E5E9F0\],
+html.dark .border-\[\#E5E7EB\],
+html.dark .border-\[\#D1D5DB\],
+html.dark .border-\[\#CBD5E1\] {
+  border-color: #293548 !important;
+}
+
+html.dark .text-\[\#111827\] {
+  color: #f3f4f6 !important;
+}
+
+html.dark .text-\[\#4B5563\] {
+  color: #cbd5e1 !important;
+}
+
+html.dark .text-\[\#6B7280\],
+html.dark .text-\[\#9CA3AF\] {
+  color: #94a3b8 !important;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color: #f3f4f6;
+}
+
+html.dark header img[src="/kinetik-wordmark.png"] {
+  filter: invert(1) hue-rotate(180deg) brightness(1.08);
+}
+
+html.dark .bg-\[\#111827\] {
+  background-color: #e5e7eb !important;
+  color: #0b0f17 !important;
+}
+
+html.dark .hover\:bg-\[\#1F2937\]:hover {
+  background-color: #ffffff !important;
+}
+
+html.dark .bg-\[\#111827\].text-white {
+  color: #0b0f17 !important;
+}
+
+html.dark .bg-\[\#111827\] svg {
+  color: #0b0f17 !important;
+}
+
+/* Printable health report (PDF export via window.print) */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  header,
+  nav,
+  main,
+  [role="status"] {
+    display: none !important;
+  }
+  #kinetik-health-report {
+    display: block !important;
+    padding: 0 !important;
+  }
+}
+

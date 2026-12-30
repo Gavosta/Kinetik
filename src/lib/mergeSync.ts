@@ -1,0 +1,156 @@
+import type { DriveSyncPayload } from './googleDriveSync';
+
+export interface MergeSummary {
+  addedFromRemote: number;
+  addedFromLocal: number;
+  updatedFromRemote: number;
+  totalRecords: number;
+}
+
+function getRecordTimestamp(item: Record<string, unknown>): string {
+  for (const key of ['updatedAt', 'endedAt', 'createdAt', 'date', 'startedAt']) {
+    const val = item[key];
+    if (typeof val === 'string' && val.length > 0) return val;
+  }
+  return '';
+}
+
+function mergeArrayById<T extends { id: string }>(
+  local: T[],
+  remote: T[]
+): { merged: T[]; fromLocal: number; fromRemote: number; updatedRemote: number } {
+  const map = new Map<string, T>();
+  let fromRemote = 0;
+  let updatedRemote = 0;
+
+  for (const item of local) {
+    if (item && typeof item.id === 'string') {
+      map.set(item.id, item);
+    }
+  }
+
+  for (const item of remote) {
+    if (!item || typeof item.id !== 'string') continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      fromRemote += 1;
+      continue;
+    }
+    const localTs = getRecordTimestamp(existing as unknown as Record<string, unknown>);
+    const remoteTs = getRecordTimestamp(item as unknown as Record<string, unknown>);
+    if (remoteTs && (!localTs || remoteTs > localTs)) {
+      map.set(item.id, item);
+      updatedRemote += 1;
+    }
+  }
+
+  const remoteIds = new Set(remote.map((r) => r.id));
+  const fromLocal = local.filter((l) => !remoteIds.has(l.id)).length;
+
+  return {
+    merged: Array.from(map.values()),
+    fromLocal,
+    fromRemote,
+    updatedRemote,
+  };
+}
+
+function mergeLatestDateMap(
+  local: Record<string, string>,
+  remote: Record<string, string>
+): Record<string, string> {
+  const merged: Record<string, string> = { ...local };
+  for (const [key, val] of Object.entries(remote)) {
+    if (!val) continue;
+    if (!merged[key] || val > merged[key]) {
+      merged[key] = val;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Conflict-safe union merge between a local and remote Kinetik sync payload.
+ * Never silently drops workouts/cardio/health records created offline on another device.
+ */
+export function mergeSyncPayloads(
+  local: DriveSyncPayload,
+  remote: DriveSyncPayload
+): { payload: DriveSyncPayload; summary: MergeSummary } {
+  const remoteIsNewer =
+    Boolean(remote.updatedAt) && (!local.updatedAt || remote.updatedAt > local.updatedAt);
+
+  const workouts = mergeArrayById(local.workouts ?? [], remote.workouts ?? []);
+  const cardio = mergeArrayById(local.cardio ?? [], remote.cardio ?? []);
+  const pedometer = mergeArrayById(local.pedometer ?? [], remote.pedometer ?? []);
+  const weights = mergeArrayById(local.weights ?? [], remote.weights ?? []);
+  const glucose = mergeArrayById(local.glucose ?? [], remote.glucose ?? []);
+  const measurements = mergeArrayById(local.measurements ?? [], remote.measurements ?? []);
+  const photos = mergeArrayById(local.photos ?? [], remote.photos ?? []);
+  const photoFolders = mergeArrayById(local.photoFolders ?? [], remote.photoFolders ?? []);
+  const templates = mergeArrayById(local.templates ?? [], remote.templates ?? []);
+  const customExercises = mergeArrayById(local.customExercises ?? [], remote.customExercises ?? []);
+
+  const bookmarks = Array.from(new Set([...(local.bookmarks ?? []), ...(remote.bookmarks ?? [])]));
+
+  // Keep latest sort order (most recent first) for dated logs
+  workouts.merged.sort((a, b) => b.endedAt.localeCompare(a.endedAt));
+  cardio.merged.sort((a, b) => b.date.localeCompare(a.date));
+  pedometer.merged.sort((a, b) => b.date.localeCompare(a.date));
+  weights.merged.sort((a, b) => b.date.localeCompare(a.date));
+  glucose.merged.sort((a, b) => b.date.localeCompare(a.date));
+  measurements.merged.sort((a, b) => b.date.localeCompare(a.date));
+  photos.merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const payload: DriveSyncPayload = {
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString(),
+    profile: remoteIsNewer ? { ...local.profile, ...remote.profile } : { ...remote.profile, ...local.profile },
+    bookmarks,
+    workouts: workouts.merged,
+    cardio: cardio.merged,
+    pedometer: pedometer.merged,
+    weights: weights.merged,
+    glucose: glucose.merged,
+    measurements: measurements.merged,
+    photos: photos.merged,
+    photoFolders: photoFolders.merged,
+    customExercises: customExercises.merged,
+    customExerciseImages: {
+      ...(remoteIsNewer ? local.customExerciseImages : remote.customExerciseImages),
+      ...(remoteIsNewer ? remote.customExerciseImages : local.customExerciseImages),
+    },
+    photoFileMap: {
+      ...(remote.photoFileMap ?? {}),
+      ...(local.photoFileMap ?? {}),
+    },
+    exerciseLastPerformed: mergeLatestDateMap(
+      local.exerciseLastPerformed ?? {},
+      remote.exerciseLastPerformed ?? {}
+    ),
+    templates: templates.merged,
+    dashboardLayout: remoteIsNewer
+      ? (remote.dashboardLayout ?? local.dashboardLayout)
+      : (local.dashboardLayout ?? remote.dashboardLayout),
+  };
+
+  const parts = [workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, customExercises];
+
+  const summary: MergeSummary = {
+    addedFromRemote: parts.reduce((acc, p) => acc + p.fromRemote, 0),
+    addedFromLocal: parts.reduce((acc, p) => acc + p.fromLocal, 0),
+    updatedFromRemote: parts.reduce((acc, p) => acc + p.updatedRemote, 0),
+    totalRecords:
+      workouts.merged.length +
+      cardio.merged.length +
+      pedometer.merged.length +
+      weights.merged.length +
+      glucose.merged.length +
+      measurements.merged.length +
+      photos.merged.length +
+      templates.merged.length,
+  };
+
+  return { payload, summary };
+}
