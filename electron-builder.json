@@ -36,8 +36,7 @@
       }
     ],
     "icon": "public/pwa-512x512.png",
-    "artifactName": "Kinetik-Setup-v${version}.${ext}",
-    "publisherName": "Kinetik"
+    "artifactName": "Kinetik-Setup-v${version}.${ext}"
   },
   "nsis": {
     "oneClick": true,

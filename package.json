@@ -2,6 +2,8 @@
   "name": "react-example",
   "private": true,
   "version": "1.7.23",
+  "description": "Application d'entraînement musculaire, cardio et suivi santé avec synchronisation Google Drive.",
+  "author": "Gavosta",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
