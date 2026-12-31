@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
+  CartesianGrid,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -107,6 +109,12 @@ export function PersonalRecordsCard({
       oneRm: kgToUnit(pt.estimated1RM, unit),
     }));
   }, [selected, unit]);
+
+  const chartAvgWeight = useMemo(() => {
+    if (chartData.length < 2) return null;
+    const sum = chartData.reduce((acc, d) => acc + d.weight, 0);
+    return Number((sum / chartData.length).toFixed(1));
+  }, [chartData]);
 
   const recordedSets = useMemo(() => {
     if (!selectedExerciseId) return [];
@@ -442,32 +450,76 @@ export function PersonalRecordsCard({
               </div>
 
               {chartData.length >= 2 ? (
-                <div className="h-[190px] w-full">
+                <div className="h-[200px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                    <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -14, bottom: 0 }}>
                       <defs>
                         <linearGradient id="prGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.22} />
-                          <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0} />
+                          <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.26} />
+                          <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
-                      <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#6B7280' }} />
-                      <YAxis domain={['dataMin - 2', 'dataMax + 2']} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
+                      <XAxis
+                        dataKey="date"
+                        axisLine={false}
+                        tickLine={false}
+                        padding={{ left: 10, right: 10 }}
+                        minTickGap={22}
+                        interval="preserveStartEnd"
+                        tick={{ fontSize: 11, fill: '#6B7280' }}
+                      />
+                      <YAxis
+                        domain={['dataMin - 2', 'dataMax + 2']}
+                        axisLine={false}
+                        tickLine={false}
+                        width={42}
+                        tick={{ fontSize: 11, fill: '#9CA3AF' }}
+                      />
+                      {chartAvgWeight !== null && (
+                        <ReferenceLine
+                          y={chartAvgWeight}
+                          stroke="#64748B"
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.55}
+                          label={{
+                            value: `Moy. ${chartAvgWeight}`,
+                            position: 'insideTopRight',
+                            fontSize: 10,
+                            fill: '#64748B',
+                          }}
+                        />
+                      )}
                       <Tooltip
-                        contentStyle={{
-                          borderRadius: 12,
-                          border: '1px solid #E5E9F0',
-                          fontSize: 12,
+                        cursor={{ stroke: '#0EA5E9', strokeOpacity: 0.35, strokeWidth: 1.5 }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const pt = payload[0].payload as (typeof chartData)[number];
+                          return (
+                            <div className="rounded-xl border border-[#E5E9F0] bg-white px-3 py-2 shadow-md text-xs space-y-0.5">
+                              <p className="font-semibold text-[#111827] font-mono tabular-nums">
+                                {pt.weight} {unit} × {pt.reps} réps
+                              </p>
+                              <p className="text-[#6B7280] font-mono tabular-nums">
+                                1RM est. : {pt.oneRm} {unit}
+                              </p>
+                              <p className="text-[#9CA3AF]">{pt.date}</p>
+                            </div>
+                          );
                         }}
-                        formatter={(val: unknown) => [`${val} ${unit}`, 'Poids']}
                       />
                       <Area
                         type="monotone"
                         dataKey="weight"
                         stroke="#0EA5E9"
-                        strokeWidth={2.2}
+                        strokeWidth={2.4}
                         fill="url(#prGrad)"
-                        dot={{ r: 3, fill: '#0EA5E9', strokeWidth: 0 }}
+                        dot={
+                          chartData.length <= 28
+                            ? { r: chartData.length <= 12 ? 3.5 : 2.5, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.5 }
+                            : false
+                        }
+                        activeDot={{ r: 5.5, fill: '#0284C7', stroke: '#fff', strokeWidth: 2 }}
                       />
                     </AreaChart>
                   </ResponsiveContainer>

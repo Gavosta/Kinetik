@@ -170,7 +170,7 @@ export function GlucoseSection({
   }, [sortedAsc, range]);
 
   const chartData = useMemo(() => {
-    return filteredEntries.map((e) => {
+    const rows = filteredEntries.map((e) => {
       const value = displayGlucoseValue(e.valueMgDl, unit);
       const status = getGlucoseStatus(e.valueMgDl, e.mealContext);
       return {
@@ -182,6 +182,16 @@ export function GlucoseSection({
         dotColor: status.dotColor,
         contextLabel: e.mealContext ? CONTEXT_LABELS[e.mealContext] : undefined,
         sourceLabel: e.deviceName || SOURCE_LABELS[e.source],
+      };
+    });
+    const win = 5;
+    return rows.map((row, idx) => {
+      const start = Math.max(0, idx - win + 1);
+      const slice = rows.slice(start, idx + 1);
+      const avg = slice.reduce((acc, r) => acc + r.value, 0) / slice.length;
+      return {
+        ...row,
+        movingAvg: rows.length >= 4 ? Number(avg.toFixed(unit === 'mmol/L' ? 1 : 0)) : undefined,
       };
     });
   }, [filteredEntries, unit]);
@@ -649,34 +659,38 @@ export function GlucoseSection({
           ) : (
             <div className="h-[280px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 12, right: 14, left: -12, bottom: 0 }}>
+                <AreaChart data={chartData} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
                   <defs>
                     <linearGradient id="glucoseGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.18} />
-                      <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.0} />
+                      <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
+                      <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F4F8" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                   <ReferenceArea
                     y1={targetLow}
                     y2={refTargetIdeal}
                     fill="#16A34A"
-                    fillOpacity={0.07}
+                    fillOpacity={0.08}
                   />
                   <XAxis
                     dataKey="label"
                     axisLine={false}
                     tickLine={false}
+                    padding={{ left: 10, right: 10 }}
+                    minTickGap={22}
+                    interval="preserveStartEnd"
                     tick={{ fontSize: 10, fill: '#6B7280' }}
-                    minTickGap={28}
                   />
                   <YAxis
                     domain={yDomain}
                     axisLine={false}
                     tickLine={false}
+                    width={42}
                     tick={{ fontSize: 11, fill: '#9CA3AF' }}
                   />
                   <Tooltip
+                    cursor={{ stroke: '#DC3B2A', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as (typeof chartData)[number];
@@ -708,7 +722,7 @@ export function GlucoseSection({
                       value: `Bas ${targetLow}`,
                       position: 'insideBottomRight',
                       fontSize: 10,
-                      fill: '#991B1B',
+                      fill: '#DC2626',
                     }}
                   />
                   <ReferenceLine
@@ -720,14 +734,28 @@ export function GlucoseSection({
                       value: `Haut ${targetHigh}`,
                       position: 'insideTopRight',
                       fontSize: 10,
-                      fill: '#92400E',
+                      fill: '#D97706',
                     }}
                   />
+                  {chartData.length >= 4 && (
+                    <Area
+                      type="monotone"
+                      dataKey="movingAvg"
+                      stroke="#64748B"
+                      strokeWidth={1.6}
+                      strokeDasharray="4 4"
+                      strokeOpacity={0.65}
+                      fill="none"
+                      dot={false}
+                      activeDot={false}
+                      isAnimationActive={false}
+                    />
+                  )}
                   <Area
                     type="monotone"
                     dataKey="value"
                     stroke="#DC3B2A"
-                    strokeWidth={2.5}
+                    strokeWidth={2.4}
                     fillOpacity={1}
                     fill="url(#glucoseGrad)"
                     dot={(props) => {
@@ -737,15 +765,18 @@ export function GlucoseSection({
                         payload?: (typeof chartData)[number];
                       };
                       if (typeof cx !== 'number' || typeof cy !== 'number') return <g key={`empty-${cx}-${cy}`} />;
+                      if (chartData.length > 50) return <g key={`skip-${payload?.fullDate}-${cx}`} />;
+                      const r = chartData.length <= 16 ? 3.5 : chartData.length <= 32 ? 2.6 : 1.9;
                       return (
                         <circle
                           key={`dot-${payload?.fullDate}-${cx}`}
                           cx={cx}
                           cy={cy}
-                          r={3.5}
+                          r={r}
                           fill={payload?.dotColor || '#DC3B2A'}
                           stroke="#FFFFFF"
-                          strokeWidth={1.5}
+                          strokeWidth={r > 2 ? 1.5 : 1}
+                          className="glucose-dot"
                         />
                       );
                     }}

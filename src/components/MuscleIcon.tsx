@@ -22,7 +22,7 @@ export function MuscleIcon({ group, size = 44, className = '' }: MuscleIconProps
         width={size}
         height={size}
         referrerPolicy="no-referrer"
-        className={`object-contain select-none mix-blend-multiply ${className}`}
+        className={`muscle-icon-img object-contain select-none mix-blend-multiply ${className}`}
         style={{ width: size, height: size }}
       />
     );

@@ -3,6 +3,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -121,6 +122,12 @@ export function MeasurementsSection({
         value: Number(cmToUnit(e[selectedMetric] as number, lengthUnit).toFixed(1)),
       }));
   }, [entries, selectedMetric, range, lengthUnit]);
+
+  const chartAvg = useMemo(() => {
+    if (chartData.length < 2) return null;
+    const sum = chartData.reduce((acc, pt) => acc + pt.value, 0);
+    return Number((sum / chartData.length).toFixed(1));
+  }, [chartData]);
 
   const metricStats = useMemo(() => {
     const series = [...entries]
@@ -410,27 +417,46 @@ export function MeasurementsSection({
         {chartData.length >= 2 ? (
           <div className="h-[240px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
                 <defs>
                   <linearGradient id="measGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.22} />
-                    <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0} />
+                    <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.26} />
+                    <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#F1F4F8" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.22)" vertical={false} />
                 <XAxis
                   dataKey="label"
                   axisLine={false}
                   tickLine={false}
+                  padding={{ left: 10, right: 10 }}
+                  minTickGap={22}
+                  interval="preserveStartEnd"
                   tick={{ fontSize: 11, fill: '#6B7280' }}
                 />
                 <YAxis
-                  domain={['auto', 'auto']}
+                  domain={[(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 11, fill: '#6B7280' }}
+                  width={42}
+                  tick={{ fontSize: 11, fill: '#9CA3AF' }}
                 />
+                {chartAvg !== null && (
+                  <ReferenceLine
+                    y={chartAvg}
+                    stroke="#64748B"
+                    strokeDasharray="4 4"
+                    strokeOpacity={0.55}
+                    label={{
+                      value: `Moy. ${chartAvg} ${unitLabel}`,
+                      position: 'insideTopRight',
+                      fontSize: 10,
+                      fill: '#64748B',
+                    }}
+                  />
+                )}
                 <Tooltip
+                  cursor={{ stroke: '#0EA5E9', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                   content={({ active, payload }) => {
                     if (!active || !payload || payload.length === 0) return null;
                     const pt = payload[0].payload as (typeof chartData)[number];
@@ -448,10 +474,14 @@ export function MeasurementsSection({
                   type="monotone"
                   dataKey="value"
                   stroke="#0EA5E9"
-                  strokeWidth={2.2}
+                  strokeWidth={2.4}
                   fill="url(#measGrad)"
-                  dot={{ r: 3.5, fill: '#0EA5E9', strokeWidth: 0 }}
-                  activeDot={{ r: 5, fill: '#0284C7' }}
+                  dot={
+                    chartData.length <= 32
+                      ? { r: chartData.length <= 14 ? 3.5 : 2.5, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.5 }
+                      : false
+                  }
+                  activeDot={{ r: 5.5, fill: '#0284C7', stroke: '#fff', strokeWidth: 2 }}
                 />
               </AreaChart>
             </ResponsiveContainer>

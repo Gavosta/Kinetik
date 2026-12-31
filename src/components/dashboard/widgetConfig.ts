@@ -65,7 +65,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   {
     id: 'weight-trend',
     title: 'Courbe de poids récente',
-    description: 'Évolution de vos 14 dernières pesées.',
+    description: 'Évolution de vos 30 dernières pesées.',
     defaultSize: 'half',
     allowResize: true,
   },

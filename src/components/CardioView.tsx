@@ -3,6 +3,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -221,6 +222,7 @@ export function CardioView({
   onDeletePedometers,
 }: CardioViewProps) {
   const [cardioTab, setCardioTab] = useState<'cardio' | 'pedometer'>('cardio');
+  const [cardioChartDays, setCardioChartDays] = useState<7 | 14 | 30>(14);
   const [editingGoal, setEditingGoal] = useState(false);
   const [draftGoalMin, setDraftGoalMin] = useState(String(weeklyCardioMinGoal));
 
@@ -622,14 +624,19 @@ export function CardioView({
   }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin, livePedoMetrics.distanceKm, livePedoMetrics.calories]);
 
   const chartData = useMemo(() => {
-    const days: Array<{ label: string; key: string; minutes: number }> = [];
-    for (let i = 6; i >= 0; i--) {
+    const days: Array<{ label: string; fullDate: string; key: string; minutes: number }> = [];
+    for (let i = cardioChartDays - 1; i >= 0; i--) {
       const d = new Date();
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() - i);
       const key = toLocalYmd(d);
+      const label =
+        cardioChartDays === 7
+          ? d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')
+          : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }).replace('.', '');
       days.push({
-        label: d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', ''),
+        label,
+        fullDate: d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }),
         key,
         minutes: 0,
       });
@@ -649,7 +656,14 @@ export function CardioView({
       if (todayBucket) todayBucket.minutes += livePedoMin;
     }
     return days;
-  }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin]);
+  }, [realCardioSessions, pedometer, livePedo.steps, livePedoMin, cardioChartDays]);
+
+  const cardioChartAvg = useMemo(() => {
+    const active = chartData.filter((d) => d.minutes > 0);
+    if (active.length === 0) return null;
+    const sum = active.reduce((acc, d) => acc + d.minutes, 0);
+    return Math.round(sum / active.length);
+  }, [chartData]);
 
   const saveCurrentSession = (fromLivePanel = false) => {
     const durationSec =
@@ -2259,36 +2273,81 @@ export function CardioView({
         {/* Chart + History */}
         <div className="lg:col-span-7 space-y-5">
           <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5">
-            <div className="flex items-baseline justify-between mb-4">
-              <h2 className="text-base font-semibold text-[#111827]">Activité cardio (7 jours)</h2>
-              <span className="text-xs text-[#6B7280] font-mono tabular-nums">minutes / jour</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Activité cardio ({cardioChartDays} jours)
+                </h2>
+                <p className="text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
+                  minutes / jour{cardioChartAvg !== null ? ` · moy. actif ${cardioChartAvg} min` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-[#F3F4F6] rounded-lg">
+                {([7, 14, 30] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => setCardioChartDays(days)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                      cardioChartDays === days ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    {days}j
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="h-[220px] w-full">
+            <div className="h-[230px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 4, right: 6, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F4F8" />
+                <BarChart
+                  data={chartData}
+                  margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+                  barCategoryGap={cardioChartDays === 7 ? '22%' : cardioChartDays === 14 ? '18%' : '14%'}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                   <XAxis
                     dataKey="label"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fontSize: 12, fill: '#6B7280' }}
+                    minTickGap={cardioChartDays === 30 ? 18 : 10}
+                    interval={cardioChartDays === 7 ? 0 : 'preserveStartEnd'}
+                    tick={{ fontSize: 11, fill: '#6B7280' }}
                   />
                   <YAxis
                     axisLine={false}
                     tickLine={false}
+                    width={36}
                     tick={{ fontSize: 11, fill: '#9CA3AF' }}
                   />
+                  {cardioChartAvg !== null && (
+                    <ReferenceLine
+                      y={cardioChartAvg}
+                      stroke="#64748B"
+                      strokeDasharray="4 4"
+                      strokeOpacity={0.55}
+                    />
+                  )}
                   <Tooltip
-                    cursor={{ fill: '#F7F8FA' }}
-                    contentStyle={{
-                      borderRadius: 12,
-                      border: '1px solid #E5E9F0',
-                      fontSize: 12,
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof chartData)[number];
+                      return (
+                        <div className="rounded-xl border border-[#E5E9F0] bg-white px-3 py-2 shadow-md text-xs space-y-0.5">
+                          <p className="font-semibold text-[#111827] capitalize">{pt.fullDate}</p>
+                          <p className="font-mono tabular-nums text-[#DC3B2A] font-semibold">
+                            {pt.minutes} min
+                          </p>
+                        </div>
+                      );
                     }}
-                    formatter={(val: unknown) => [`${val} min`, 'Durée']}
                   />
-                  <Bar dataKey="minutes" fill="#DC3B2A" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                  <Bar
+                    dataKey="minutes"
+                    fill="#DC3B2A"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={cardioChartDays === 7 ? 52 : cardioChartDays === 14 ? 36 : 22}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>

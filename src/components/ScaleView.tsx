@@ -229,13 +229,23 @@ export function ScaleView({
     const now = Date.now();
     const days = range === '7d' ? 7 : range === '30d' ? 30 : range === '90d' ? 90 : Infinity;
     const cutoff = days === Infinity ? 0 : now - days * 86400000;
-    return sortedAsc
+    const rows = sortedAsc
       .filter((w) => new Date(w.date).getTime() >= cutoff)
       .map((w) => ({
         dateLabel: formatDateShort(w.date),
         weight: kgToUnit(w.weightKg, profile.unit),
         bodyFat: w.bodyFatPct,
       }));
+    const win = 5;
+    return rows.map((row, idx) => {
+      const start = Math.max(0, idx - win + 1);
+      const slice = rows.slice(start, idx + 1);
+      const avg = slice.reduce((acc, r) => acc + r.weight, 0) / slice.length;
+      return {
+        ...row,
+        movingAvg: rows.length >= 4 ? Number(avg.toFixed(1)) : undefined,
+      };
+    });
   }, [sortedAsc, range, profile.unit]);
 
   const bmi = latest ? calcBmi(latest.weightKg, profile.heightCm) : 0;
@@ -1056,57 +1066,106 @@ export function ScaleView({
                   </p>
                 </div>
               ) : (
-                <div className="h-[240px] w-full">
+                <div className="h-[250px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={filteredChart} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                    <AreaChart data={filteredChart} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
                       <defs>
                         <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.18} />
-                          <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.0} />
+                          <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
+                          <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F4F8" />
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                       <XAxis
                         dataKey="dateLabel"
                         axisLine={false}
                         tickLine={false}
+                        padding={{ left: 10, right: 10 }}
+                        minTickGap={22}
+                        interval="preserveStartEnd"
                         tick={{ fontSize: 11, fill: '#6B7280' }}
                       />
                       <YAxis
-                        domain={['dataMin - 1.5', 'dataMax + 1.5']}
+                        domain={[(min: number) => Math.floor(min - 1.5), (max: number) => Math.ceil(max + 1.5)]}
                         axisLine={false}
                         tickLine={false}
+                        width={44}
                         tick={{ fontSize: 11, fill: '#9CA3AF' }}
                       />
                       <Tooltip
-                        contentStyle={{
-                          borderRadius: 12,
-                          border: '1px solid #E5E9F0',
-                          fontSize: 12,
-                          boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
+                        cursor={{ stroke: '#DC3B2A', strokeOpacity: 0.35, strokeWidth: 1.5 }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const pt = payload[0].payload as (typeof filteredChart)[number];
+                          const targetVal = kgToUnit(profile.targetWeightKg, profile.unit);
+                          const diff = Number((pt.weight - targetVal).toFixed(1));
+                          return (
+                            <div className="rounded-xl border border-[#E5E9F0] bg-white px-3.5 py-2.5 shadow-md text-xs space-y-0.5">
+                              <p className="font-semibold text-[#111827] font-mono tabular-nums text-sm">
+                                {pt.weight} {profile.unit}
+                              </p>
+                              <p className="text-[#6B7280]">{pt.dateLabel}</p>
+                              {typeof pt.movingAvg === 'number' && (
+                                <p className="text-[#64748B] font-mono tabular-nums">
+                                  Tendance : {pt.movingAvg} {profile.unit}
+                                </p>
+                              )}
+                              {typeof pt.bodyFat === 'number' && pt.bodyFat > 0 && (
+                                <p className="text-[#6B7280] font-mono tabular-nums">
+                                  Masse grasse : {pt.bodyFat.toFixed(1)} %
+                                </p>
+                              )}
+                              <p className="text-[#9CA3AF] font-mono tabular-nums">
+                                Écart cible : {diff > 0 ? `+${diff}` : diff} {profile.unit}
+                              </p>
+                            </div>
+                          );
                         }}
-                        formatter={(val: unknown) => [`${val} ${profile.unit}`, 'Poids']}
                       />
                       <ReferenceLine
                         y={kgToUnit(profile.targetWeightKg, profile.unit)}
-                        stroke="#111827"
+                        stroke="#64748B"
                         strokeDasharray="4 4"
+                        strokeOpacity={0.7}
                         label={{
                           value: `Cible ${kgToUnit(profile.targetWeightKg, profile.unit)}`,
                           position: 'insideTopRight',
-                          fontSize: 11,
-                          fill: '#374151',
+                          fontSize: 10,
+                          fill: '#64748B',
                         }}
                       />
+                      {filteredChart.length >= 4 && (
+                        <Area
+                          type="monotone"
+                          dataKey="movingAvg"
+                          stroke="#64748B"
+                          strokeWidth={1.6}
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.65}
+                          fill="none"
+                          dot={false}
+                          activeDot={false}
+                          isAnimationActive={false}
+                        />
+                      )}
                       <Area
                         type="monotone"
                         dataKey="weight"
                         stroke="#DC3B2A"
-                        strokeWidth={2.5}
+                        strokeWidth={2.4}
                         fillOpacity={1}
                         fill="url(#weightGrad)"
-                        dot={{ r: 3, fill: '#DC3B2A', strokeWidth: 0 }}
-                        activeDot={{ r: 5 }}
+                        dot={
+                          filteredChart.length <= 36
+                            ? {
+                                r: filteredChart.length <= 16 ? 3.2 : 2.3,
+                                fill: '#DC3B2A',
+                                stroke: '#fff',
+                                strokeWidth: 1.5,
+                              }
+                            : false
+                        }
+                        activeDot={{ r: 5.5, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 2 }}
                       />
                     </AreaChart>
                   </ResponsiveContainer>

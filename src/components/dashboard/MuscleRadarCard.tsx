@@ -139,6 +139,7 @@ export function MuscleRadarCard({
                   fill="none"
                   stroke="#A3AAB5"
                   strokeWidth={ratio === 1 ? 1.4 : 1.0}
+                  className="radar-grid-line"
                 />
               );
             })}
@@ -155,6 +156,7 @@ export function MuscleRadarCard({
                   y2={p.y.toFixed(1)}
                   stroke="#A3AAB5"
                   strokeWidth={1.0}
+                  className="radar-grid-line"
                 />
               );
             })}
@@ -168,6 +170,7 @@ export function MuscleRadarCard({
                   stroke="#0EA5E9"
                   strokeWidth={2.2}
                   strokeLinejoin="round"
+                  className="radar-data-polygon"
                 />
                 {dataPoints.map((p, idx) =>
                   radarStats[idx].sets > 0 ? (
@@ -179,6 +182,7 @@ export function MuscleRadarCard({
                       fill="#0EA5E9"
                       stroke="#FFFFFF"
                       strokeWidth={1.5}
+                      className="radar-dot"
                     />
                   ) : null
                 )}
@@ -188,12 +192,13 @@ export function MuscleRadarCard({
             {/* Anatomical muscle icons positioned around the radar */}
             {radarStats.map((stat, idx) => {
               const p = polarPoint(angles[idx], ICON_R);
-              const size = 44;
+              const size = 42;
               return (
                 <g key={stat.id}>
                   <title>
                     {stat.label} : {formatSetsCount(stat.sets)} série{stat.sets > 1 ? 's' : ''}
                   </title>
+                  <circle cx={p.x} cy={p.y} r={24} className="radar-icon-bg" />
                   <image
                     href={stat.iconSrc}
                     x={p.x - size / 2}
@@ -201,7 +206,7 @@ export function MuscleRadarCard({
                     width={size}
                     height={size}
                     preserveAspectRatio="xMidYMid meet"
-                    style={{ mixBlendMode: 'multiply' }}
+                    className="radar-icon-img"
                   />
                 </g>
               );
@@ -255,7 +260,7 @@ export function MuscleRadarCard({
                 const volDisplay = Math.round(kgToUnit(stat.volumeKg, unit));
                 return (
                   <div key={stat.id} className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-1 shrink-0 flex items-center justify-center">
+                    <div className="radar-modal-icon-box w-10 h-10 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-1 shrink-0 flex items-center justify-center">
                       <img
                         src={stat.iconSrc}
                         alt={stat.label}

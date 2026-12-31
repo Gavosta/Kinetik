@@ -156,80 +156,128 @@ body.modal-open {
   -webkit-user-select: none;
 }
 
+.recharts-tooltip-cursor {
+  fill: rgba(148, 163, 184, 0.12);
+}
+
+.radar-icon-bg {
+  fill: transparent;
+}
+
+.radar-icon-img {
+  mix-blend-mode: multiply;
+}
+
 /* Dark theme (activated via html.dark from Settings) */
 html.dark {
   color-scheme: dark;
 }
 
 html.dark body {
-  background-color: #0b0f17;
-  color: #f3f4f6;
+  background-color: #080d16;
+  color: #f1f5f9;
 }
 
+/* Surfaces & depth */
 html.dark .bg-\[\#F7F8FA\],
 html.dark .bg-\[\#F8FAFC\] {
-  background-color: #0f1522 !important;
+  background-color: #0c1322 !important;
 }
 
 html.dark .bg-white,
 html.dark .bg-white\/95,
 html.dark .bg-white\/80 {
-  background-color: #161e2e !important;
+  background-color: #131c2e !important;
+}
+
+html.dark .bg-white.rounded-2xl {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.28) !important;
 }
 
 html.dark .bg-\[\#F3F4F6\],
 html.dark .bg-\[\#F1F4FB\],
 html.dark .bg-\[\#F1F4F8\],
+html.dark .bg-\[\#F1F5F9\],
 html.dark .bg-\[\#EEF2F6\],
 html.dark .bg-\[\#E5E7EB\] {
-  background-color: #1f2937 !important;
+  background-color: #1c283d !important;
 }
 
 html.dark .hover\:bg-\[\#F7F8FA\]:hover,
 html.dark .hover\:bg-\[\#F8FAFC\]:hover,
 html.dark .hover\:bg-\[\#F3F4F6\]:hover,
-html.dark .hover\:bg-\[\#F9FAFB\]:hover {
-  background-color: #1f2937 !important;
+html.dark .hover\:bg-\[\#F9FAFB\]:hover,
+html.dark .hover\:bg-\[\#E2E8F0\]:hover {
+  background-color: #24324a !important;
 }
 
-html.dark .bg-\[\#F0F9FF\] {
-  background-color: rgba(14, 165, 233, 0.14) !important;
+/* Soft semantic tinted surfaces & status badges */
+html.dark .bg-\[\#F0F9FF\],
+html.dark .bg-\[\#E0F2FE\] {
+  background-color: rgba(14, 165, 233, 0.16) !important;
 }
 
-html.dark .bg-\[\#F0FDF4\] {
-  background-color: rgba(21, 128, 61, 0.16) !important;
+html.dark .bg-\[\#F0FDF4\],
+html.dark .bg-\[\#DCFCE7\],
+html.dark .bg-\[\#ECFDF5\] {
+  background-color: rgba(34, 197, 94, 0.16) !important;
 }
 
-html.dark .bg-\[\#EFF6FF\] {
-  background-color: rgba(29, 78, 216, 0.18) !important;
+html.dark .bg-\[\#EFF6FF\],
+html.dark .bg-\[\#DBEAFE\] {
+  background-color: rgba(59, 130, 246, 0.18) !important;
 }
 
-html.dark .bg-\[\#FFFBEB\] {
-  background-color: rgba(180, 83, 9, 0.18) !important;
+html.dark .bg-\[\#FFFBEB\],
+html.dark .bg-\[\#FEF3C7\],
+html.dark .hover\:bg-\[\#FEF3C7\]:hover {
+  background-color: rgba(245, 158, 11, 0.18) !important;
 }
 
-html.dark .bg-\[\#FEF2F2\] {
-  background-color: rgba(220, 59, 42, 0.16) !important;
+html.dark .bg-\[\#FFF7ED\],
+html.dark .hover\:bg-\[\#FFEDD5\]:hover {
+  background-color: rgba(249, 115, 22, 0.18) !important;
 }
 
+html.dark .bg-\[\#FEF2F2\],
+html.dark .bg-\[\#FEE2E2\],
+html.dark .hover\:bg-\[\#FEE2E2\]:hover {
+  background-color: rgba(239, 68, 68, 0.17) !important;
+}
+
+/* Borders & dividers */
 html.dark .border-\[\#E5E9F0\],
 html.dark .border-\[\#E5E7EB\],
 html.dark .border-\[\#F1F4F8\],
 html.dark .border-\[\#D1D5DB\],
 html.dark .border-\[\#CBD5E1\] {
-  border-color: #293548 !important;
+  border-color: #243247 !important;
+}
+
+html.dark .border-\[\#FECACA\] {
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+html.dark .border-\[\#FDE68A\] {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+html.dark .border-\[\#FED7AA\] {
+  border-color: rgba(249, 115, 22, 0.35) !important;
 }
 
 html.dark .divide-\[\#F1F4F8\] > :not(:first-child) {
-  border-color: #293548 !important;
+  border-color: #1f2d42 !important;
 }
 
+/* Typography & semantic badge text */
 html.dark .text-\[\#111827\] {
-  color: #f3f4f6 !important;
+  color: #f1f5f9 !important;
 }
 
 html.dark .text-\[\#374151\],
-html.dark .text-\[\#4B5563\] {
+html.dark .text-\[\#4B5563\],
+html.dark .text-\[\#334155\] {
   color: #cbd5e1 !important;
 }
 
@@ -238,10 +286,32 @@ html.dark .text-\[\#9CA3AF\] {
   color: #94a3b8 !important;
 }
 
+html.dark .text-\[\#15803D\] {
+  color: #4ade80 !important;
+}
+
+html.dark .text-\[\#B91C1C\],
+html.dark .text-\[\#991B1B\] {
+  color: #f87171 !important;
+}
+
+html.dark .text-\[\#B45309\],
+html.dark .text-\[\#92400E\] {
+  color: #fbbf24 !important;
+}
+
+html.dark .text-\[\#C2410C\] {
+  color: #fb923c !important;
+}
+
+html.dark .text-\[\#1E40AF\] {
+  color: #60a5fa !important;
+}
+
 html.dark input,
 html.dark select,
 html.dark textarea {
-  color: #f3f4f6;
+  color: #f1f5f9;
 }
 
 html.dark header img[src="/kinetik-wordmark.png"] {
@@ -249,8 +319,8 @@ html.dark header img[src="/kinetik-wordmark.png"] {
 }
 
 html.dark .bg-\[\#111827\] {
-  background-color: #e5e7eb !important;
-  color: #0b0f17 !important;
+  background-color: #e2e8f0 !important;
+  color: #0b1120 !important;
 }
 
 html.dark .hover\:bg-\[\#1F2937\]:hover {
@@ -258,11 +328,111 @@ html.dark .hover\:bg-\[\#1F2937\]:hover {
 }
 
 html.dark .bg-\[\#111827\].text-white {
-  color: #0b0f17 !important;
+  color: #0b1120 !important;
 }
 
 html.dark .bg-\[\#111827\] svg {
-  color: #0b0f17 !important;
+  color: #0b1120 !important;
+}
+
+/* Anatomical muscle diagrams stay crisp on dark cards */
+html.dark .mix-blend-multiply {
+  mix-blend-mode: normal !important;
+}
+
+html.dark .muscle-icon-img {
+  background-color: #f1f5f9;
+  border-radius: 0.5rem;
+  padding: 2px;
+}
+
+html.dark .radar-modal-icon-box {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html.dark .radar-modal-icon-box img {
+  mix-blend-mode: multiply !important;
+}
+
+html.dark .radar-icon-bg {
+  fill: #f1f5f9;
+  stroke: rgba(148, 163, 184, 0.4);
+  stroke-width: 1;
+}
+
+html.dark .radar-icon-img {
+  mix-blend-mode: multiply !important;
+}
+
+html.dark .radar-grid-line {
+  stroke: rgba(148, 163, 184, 0.22) !important;
+}
+
+html.dark .radar-data-polygon {
+  fill: rgba(56, 189, 248, 0.26) !important;
+  stroke: #38bdf8 !important;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.25));
+}
+
+html.dark .radar-dot {
+  fill: #38bdf8 !important;
+  stroke: #131c2e !important;
+}
+
+/* Recharts dark mode polish */
+html.dark .recharts-default-tooltip {
+  background-color: #1b273c !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45) !important;
+}
+
+html.dark .recharts-tooltip-wrapper .bg-white {
+  background-color: #1b273c !important;
+  border-color: #334155 !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45) !important;
+}
+
+html.dark .recharts-tooltip-item,
+html.dark .recharts-tooltip-label {
+  color: #e2e8f0 !important;
+}
+
+html.dark .recharts-cartesian-grid line {
+  stroke: rgba(148, 163, 184, 0.14) !important;
+}
+
+html.dark .recharts-cartesian-axis-tick-value,
+html.dark .recharts-cartesian-axis text {
+  fill: #94a3b8 !important;
+}
+
+html.dark .recharts-area-curve[stroke="#DC3B2A"] {
+  filter: drop-shadow(0 0 6px rgba(220, 59, 42, 0.38));
+}
+
+html.dark .recharts-area-curve[stroke="#0EA5E9"] {
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.38));
+}
+
+html.dark .recharts-bar-rectangle path[fill="#DC3B2A"] {
+  fill: #ef5343 !important;
+}
+
+html.dark .recharts-area-dots circle,
+html.dark .recharts-dot,
+html.dark .glucose-dot {
+  stroke: #131c2e !important;
+}
+
+html.dark .chart-bar-primary path,
+html.dark .recharts-bar-rectangle.chart-bar-primary path {
+  fill: #38bdf8 !important;
+}
+
+html.dark .recharts-reference-line text {
+  fill: #cbd5e1 !important;
 }
 
 /* Printable health report (PDF export via window.print) */
