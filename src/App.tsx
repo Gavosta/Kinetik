@@ -1838,7 +1838,7 @@ export default function App() {
     <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
       {/* Top Bar Contract: [Wordmark] — [5 single-line nav links] — [Drive + Install + primary action] */}
       <header className="sticky top-0 z-30 pt-safe bg-white/95 backdrop-blur-md border-b border-[#E5E9F0]">
-        <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="w-full h-14 md:h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
           {/* Zone 1: Brand wordmark */}
           <button
             type="button"
@@ -1917,7 +1917,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-24 md:pb-8">
         {storageError && (
           <div
             role="alert"

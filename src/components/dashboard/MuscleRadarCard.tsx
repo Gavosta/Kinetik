@@ -83,7 +83,7 @@ export function MuscleRadarCard({
 
   return (
     <>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 flex flex-col">
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 sm:p-6 h-full flex flex-col">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-xl font-bold tracking-tight text-[#111827]">
@@ -120,7 +120,7 @@ export function MuscleRadarCard({
         <div className="my-2 flex-1 flex items-center justify-center">
           <svg
             viewBox="0 0 380 380"
-            className="w-full max-w-[360px] h-auto select-none"
+            className="w-full max-w-[360px] xl:max-w-[400px] h-auto select-none"
             role="img"
             aria-label="Répartition musculaire globale"
           >

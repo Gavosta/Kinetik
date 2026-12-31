@@ -23,6 +23,34 @@ h1, h2, h3, .font-display {
   font-family: var(--font-display);
 }
 
+h1, h2 {
+  text-wrap: balance;
+}
+
+/* Clean, modern thin scrollbars for Windows & desktop */
+@media (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(107, 114, 128, 0.28);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(107, 114, 128, 0.45);
+  }
+  html.dark ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.28);
+  }
+  html.dark ::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.48);
+  }
+}
+
 :focus-visible {
   outline: 2px solid #0ea5e9;
   outline-offset: 2px;
@@ -151,8 +179,21 @@ html.dark .bg-white\/80 {
 
 html.dark .bg-\[\#F3F4F6\],
 html.dark .bg-\[\#F1F4FB\],
+html.dark .bg-\[\#F1F4F8\],
+html.dark .bg-\[\#EEF2F6\],
 html.dark .bg-\[\#E5E7EB\] {
   background-color: #1f2937 !important;
+}
+
+html.dark .hover\:bg-\[\#F7F8FA\]:hover,
+html.dark .hover\:bg-\[\#F8FAFC\]:hover,
+html.dark .hover\:bg-\[\#F3F4F6\]:hover,
+html.dark .hover\:bg-\[\#F9FAFB\]:hover {
+  background-color: #1f2937 !important;
+}
+
+html.dark .bg-\[\#F0F9FF\] {
+  background-color: rgba(14, 165, 233, 0.14) !important;
 }
 
 html.dark .bg-\[\#F0FDF4\] {
@@ -173,8 +214,13 @@ html.dark .bg-\[\#FEF2F2\] {
 
 html.dark .border-\[\#E5E9F0\],
 html.dark .border-\[\#E5E7EB\],
+html.dark .border-\[\#F1F4F8\],
 html.dark .border-\[\#D1D5DB\],
 html.dark .border-\[\#CBD5E1\] {
+  border-color: #293548 !important;
+}
+
+html.dark .divide-\[\#F1F4F8\] > :not(:first-child) {
   border-color: #293548 !important;
 }
 
@@ -182,6 +228,7 @@ html.dark .text-\[\#111827\] {
   color: #f3f4f6 !important;
 }
 
+html.dark .text-\[\#374151\],
 html.dark .text-\[\#4B5563\] {
   color: #cbd5e1 !important;
 }

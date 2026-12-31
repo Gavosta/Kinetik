@@ -41,23 +41,23 @@ export function WeeklySummaryCard({ summary, unit, onStartWorkout }: WeeklySumma
 
   return (
     <>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5">
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 mb-4">
-          <h2 className="text-lg font-bold tracking-tight text-[#111827]">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111827]">
             Ton résumé hebdomadaire
           </h2>
           <button
             type="button"
             onClick={() => setDetailsOpen(true)}
-            className="text-sm font-medium text-[#0EA5E9] hover:text-[#0284C7] transition-colors cursor-pointer shrink-0"
+            className="text-sm font-medium text-[#0EA5E9] hover:text-[#0284C7] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             Voir plus
           </button>
         </div>
 
-        <div className="flex items-center gap-4 sm:gap-6">
+        <div className="flex items-center gap-5 sm:gap-8 lg:gap-12">
           {/* Streak Flame */}
-          <div className="flex flex-col items-center shrink-0 min-w-[66px]">
+          <div className="flex flex-col items-center shrink-0 min-w-[68px]">
             <div className="relative w-14 h-14 flex items-center justify-center">
               <Flame
                 className="w-14 h-14 text-[#F97316] fill-[#F97316]"
@@ -70,15 +70,15 @@ export function WeeklySummaryCard({ summary, unit, onStartWorkout }: WeeklySumma
             <span className="text-xs font-semibold text-[#F97316] mt-0.5">
               Semaines
             </span>
-            <span className="text-[10px] text-[#6B7280] tabular-nums">
+            <span className="text-[11px] text-[#6B7280] tabular-nums">
               {Math.min(summary.count, 3)}/3 cette sem.
             </span>
           </div>
 
           {/* 3 Metrics */}
-          <div className="flex-1 grid grid-cols-3 gap-2 sm:gap-4 min-w-0">
+          <div className="flex-1 grid grid-cols-3 gap-3 sm:gap-6 lg:gap-10 min-w-0">
             <div className="min-w-0 space-y-1">
-              <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-[#111827] leading-tight">
+              <p className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono tabular-nums text-[#111827] leading-tight">
                 {summary.count}
               </p>
               <p className="text-xs sm:text-sm text-[#6B7280] truncate">Entraînements</p>
@@ -89,7 +89,7 @@ export function WeeklySummaryCard({ summary, unit, onStartWorkout }: WeeklySumma
             </div>
 
             <div className="min-w-0 space-y-1">
-              <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-[#111827] leading-tight">
+              <p className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono tabular-nums text-[#111827] leading-tight">
                 {formatCompactDuration(summary.durationSec)}
               </p>
               <p className="text-xs sm:text-sm text-[#6B7280] truncate">Durée</p>
@@ -97,7 +97,7 @@ export function WeeklySummaryCard({ summary, unit, onStartWorkout }: WeeklySumma
             </div>
 
             <div className="min-w-0 space-y-1">
-              <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-[#111827] leading-tight truncate">
+              <p className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono tabular-nums text-[#111827] leading-tight truncate">
                 {volVal.toLocaleString('fr-FR')} {unit}
               </p>
               <p className="text-xs sm:text-sm text-[#6B7280] truncate">Volume</p>

@@ -709,7 +709,7 @@ export function ExerciseLibrary({
               {recentlyPerformed.length} exercice{recentlyPerformed.length > 1 ? 's' : ''}
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5 sm:gap-4">
             {recentlyPerformed.map(renderExerciseCard)}
           </div>
         </section>
@@ -750,7 +750,7 @@ export function ExerciseLibrary({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5 sm:gap-4">
               {visibleExercises.map(renderExerciseCard)}
             </div>
             {hasMore && (

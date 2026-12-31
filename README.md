@@ -1,20 +1,34 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Kinetik — Musculation, Cardio & Santé
 
-# Run and deploy your AI Studio app
+Application multiplateforme (Web / PWA, Android APK et Windows Desktop) pour le suivi de musculation, cardio, podomètre, balance connectée Bluetooth (Renpho, Weight Watchers), glycémie, mensurations et photos avant/après avec synchronisation Google Drive.
 
-This contains everything you need to run your app locally.
+## Architecture du projet
 
-View your app in AI Studio: https://ai.studio/apps/498c7121-9430-4a84-9e53-61d9c00836c6
+- `src/` — Application React 19 + TypeScript + Tailwind CSS v4 + Vite
+  - `src/components/dashboard/` — Widgets modulaires du tableau de bord (résumé hebdomadaire, calendrier mensuel, radar musculaire, records personnels)
+  - `src/components/` — Bibliothèques d’exercices, cardio, santé, photos et paramètres
+  - `src/lib/` — Synchronisation Google Drive, sauvegarde locale, stockage hors ligne, Bluetooth LE et pont bureau Windows (`desktopBridge.ts`)
+- `electron/` — Application bureau Windows (Electron)
+  - `main.cjs` — Fenêtre maximisée, serveur loopback local sécurisé (`127.0.0.1`), réduction dans la zone de notification, démarrage avec Windows et mises à jour automatiques (`electron-updater`)
+  - `preload.cjs` — Pont IPC sécurisé (`contextIsolation: true`, `sandbox: true`)
+- `native/android/` — Sources natives Android (podomètre matériel en arrière-plan)
+- `.github/workflows/release-android-apk.yml` — Pipeline unifié publiant à chaque release :
+  - `Kinetik-v<version>.apk` (Android)
+  - `Kinetik-Setup-v<version>.exe`, `.blockmap` et `latest.yml` (Windows avec mises à jour sans réinstallation)
 
-## Run Locally
+## Développement local
 
-**Prerequisites:**  Node.js
+```bash
+npm install
+npm run dev      # Serveur web sur http://localhost:3000
+npm run lint     # Vérification TypeScript
+npm test         # Tests unitaires
+npm run build    # Build de production (dist/)
+```
 
+## Configuration Firebase (Google Drive)
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Pour activer la connexion Google Drive sur un nouveau domaine web (ex. aperçu cloud), ajoutez le domaine dans la console Firebase :
+`Authentication → Settings → Authorized domains`.
+
+Sur l’application Windows, l’origine locale `localhost` est autorisée par défaut.

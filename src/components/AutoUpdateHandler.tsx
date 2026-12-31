@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { RefreshCw, WifiOff } from 'lucide-react';
+import { Download, RefreshCw, WifiOff } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { getDesktopAPI, type DesktopUpdateState } from '../lib/desktopBridge';
 
 const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 
 export function AutoUpdateHandler() {
   const isOnline = useOnlineStatus();
+  const desktopApi = getDesktopAPI();
   const [updatingNotice, setUpdatingNotice] = useState(false);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState | null>(null);
   const autoAppliedRef = useRef(false);
 
   const {
@@ -16,7 +19,7 @@ export function AutoUpdateHandler() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(_swUrl, registration) {
-      if (!registration) return;
+      if (!registration || desktopApi) return;
       const checkForUpdate = () => {
         if (navigator.onLine) {
           void registration.update().catch(() => {
@@ -38,8 +41,25 @@ export function AutoUpdateHandler() {
     },
   });
 
-  // Automatically install & activate new versions as soon as they are detected
+  // Subscribe to native Windows auto-updater events when running inside Electron
   useEffect(() => {
+    if (!desktopApi) return;
+    let active = true;
+    void desktopApi.getUpdateState().then((state) => {
+      if (active) setDesktopUpdate(state);
+    });
+    const unsubscribe = desktopApi.onUpdateState((state) => {
+      if (active) setDesktopUpdate(state);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [desktopApi]);
+
+  // Automatically install & activate new web versions as soon as they are detected
+  useEffect(() => {
+    if (desktopApi) return;
     if (needRefresh && !autoAppliedRef.current) {
       autoAppliedRef.current = true;
       setUpdatingNotice(true);
@@ -48,7 +68,7 @@ export function AutoUpdateHandler() {
       }, 900);
       return () => window.clearTimeout(timer);
     }
-  }, [needRefresh, updateServiceWorker]);
+  }, [desktopApi, needRefresh, updateServiceWorker]);
 
   useEffect(() => {
     if (!offlineReady) return;
@@ -58,7 +78,36 @@ export function AutoUpdateHandler() {
 
   return (
     <>
-      {updatingNotice && (
+      {desktopApi && desktopUpdate?.status === 'downloading' && (
+        <div
+          role="status"
+          className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] md:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-medium shadow-lg flex items-center gap-2 whitespace-nowrap"
+        >
+          <Download className="w-3.5 h-3.5 animate-pulse text-[#DC3B2A]" />
+          Téléchargement de la mise à jour Windows… {desktopUpdate.progress ?? 0}%
+        </div>
+      )}
+
+      {desktopApi && desktopUpdate?.status === 'downloaded' && (
+        <div
+          role="status"
+          className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] md:top-20 left-1/2 -translate-x-1/2 z-50 pl-4 pr-2 py-2 rounded-xl bg-[#111827] text-white text-xs font-medium shadow-lg flex items-center gap-3 whitespace-nowrap"
+        >
+          <RefreshCw className="w-3.5 h-3.5 text-[#22C55E]" />
+          <span>
+            Mise à jour Windows{desktopUpdate.version ? ` v${desktopUpdate.version}` : ''} prête
+          </span>
+          <button
+            type="button"
+            onClick={() => void desktopApi.installUpdate()}
+            className="h-7 px-3 rounded-lg bg-[#DC3B2A] hover:bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer transition-colors"
+          >
+            Redémarrer
+          </button>
+        </div>
+      )}
+
+      {!desktopApi && updatingNotice && (
         <div
           role="status"
           className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] md:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-medium shadow-lg flex items-center gap-2 whitespace-nowrap"

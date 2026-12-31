@@ -178,7 +178,7 @@ export function PersonalRecordsCard({
 
   return (
     <>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-5">
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold tracking-tight text-[#111827]">
@@ -300,7 +300,7 @@ export function PersonalRecordsCard({
             </div>
 
             {/* Complete Exercise Records List */}
-            <div className="divide-y divide-[#F1F4F8] border-t border-[#F1F4F8] pt-1">
+            <div className="grid grid-cols-1 xl:grid-cols-2 xl:gap-x-6 divide-y divide-[#F1F4F8] xl:divide-y-0 border-t border-[#F1F4F8] pt-2">
               {visibleRecords.map((rec) => {
                 const primaryStr = formatCleanWeight(rec.bestWeightKg, unit);
                 const lbsStr = formatCleanWeight(rec.bestWeightKg, 'lbs');
@@ -310,7 +310,7 @@ export function PersonalRecordsCard({
                     key={rec.exerciseId}
                     type="button"
                     onClick={() => setSelectedExerciseId(rec.exerciseId)}
-                    className="w-full py-3 first:pt-2 last:pb-1 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+                    className="w-full py-3 xl:border-b xl:border-[#F1F4F8] flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] px-2 rounded-xl transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="relative w-12 h-12 rounded-xl border border-[#E5E9F0] bg-white overflow-hidden shrink-0">

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.kinetik.app",
+  "productName": "Kinetik",
+  "copyright": "Copyright © Kinetik",
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "asar": true,
+  "directories": {
+    "output": "release-windows",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json",
+    "firebase-applet-config.json",
+    "public/pwa-192x192.png",
+    "public/pwa-512x512.png",
+    "public/favicon.png"
+  ],
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "Gavosta",
+      "repo": "Kinetik",
+      "releaseType": "release"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/pwa-512x512.png",
+    "artifactName": "Kinetik-Setup-v${version}.${ext}",
+    "publisherName": "Kinetik"
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": false,
+    "deleteAppDataOnUninstall": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Kinetik",
+    "differentialPackage": true
+  }
+}

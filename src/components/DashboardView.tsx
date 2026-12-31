@@ -1294,11 +1294,24 @@ export function DashboardView({
             </div>
           </div>
         ) : (
-          <div className="w-full flex justify-end">
+          <div className="w-full flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827] leading-tight">
+                Tableau de bord
+              </h1>
+              <p className="text-xs sm:text-sm text-[#6B7280] capitalize">
+                {new Date().toLocaleDateString('fr-FR', {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setIsEditing(true)}
-              className="h-8 px-3 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#374151] hover:text-[#111827] hover:border-[#C5CDD8] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#E5E9F0] text-xs font-medium text-[#374151] hover:text-[#111827] hover:border-[#C5CDD8] inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Personnaliser

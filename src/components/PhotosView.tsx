@@ -1152,7 +1152,7 @@ export function PhotosView({
         )}
 
         {filteredPhotos.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5 sm:gap-4">
             {filteredPhotos.map((p) => {
               const isSelected = selectedIds.includes(p.id);
               const safeFolderId = p.folderId && folderIdsSet.has(p.folderId) ? p.folderId : '';

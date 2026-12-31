@@ -237,7 +237,7 @@ export function MonthlyCalendarCard({
 
   return (
     <>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 space-y-4">
+      <section className="bg-white rounded-2xl border border-[#E5E9F0] shadow-[0_1px_2px_rgba(17,24,39,0.03)] p-5 sm:p-6 h-full flex flex-col justify-between space-y-4">
         {/* Month Header */}
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xl font-bold tracking-tight text-[#111827]">
@@ -349,7 +349,7 @@ export function MonthlyCalendarCard({
                         ? ' — aucun entraînement'
                         : ''
                     }${dayTotalSteps > 0 ? ` — ${dayTotalSteps.toLocaleString('fr-FR')} pas` : ''}`}
-                    className={`relative mx-auto w-9 h-9 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${dayStyle}`}
+                    className={`relative mx-auto w-9 h-9 xl:w-10 xl:h-10 rounded-full flex items-center justify-center text-sm tabular-nums transition-colors cursor-pointer ${dayStyle}`}
                   >
                     {cell.dayNum}
                     {cell.inMonth && !hasWorkout && hasPedometerDot && (
