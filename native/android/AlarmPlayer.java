@@ -58,6 +58,8 @@ public final class AlarmPlayer {
     private static AutoStopListener autoStopListener;
     private static float targetVolume = 0.9f;
     private static boolean progressiveVolume = false;
+    private static boolean systemAlarmVolumeApplied = false;
+    private static int previousAlarmStreamVolume = -1;
     private static long ringStartMs = 0L;
 
     private AlarmPlayer() {
@@ -164,6 +166,7 @@ public final class AlarmPlayer {
 
             wakeScreen(appCtx);
             requestAlarmAudioFocusLocked(appCtx);
+            applySystemAlarmVolumeLocked(appCtx, targetVolume);
             startSoundLocked(appCtx, alarm);
             if (vibrateEnabled) {
                 startVibrationLocked(appCtx);
@@ -219,6 +222,50 @@ public final class AlarmPlayer {
         audioManager = null;
     }
 
+    private static void applySystemAlarmVolumeLocked(Context context, float level) {
+        systemAlarmVolumeApplied = false;
+        previousAlarmStreamVolume = -1;
+        try {
+            if (audioManager == null) {
+                audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) return;
+            int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+            if (maxVol <= 0) return;
+            int currentVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM);
+            int desiredVol = Math.max(1, Math.min(maxVol, Math.round(maxVol * level)));
+            previousAlarmStreamVolume = currentVol;
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, desiredVol, 0);
+            systemAlarmVolumeApplied = (audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == desiredVol);
+        } catch (Exception ignored) {
+            systemAlarmVolumeApplied = false;
+        }
+    }
+
+    private static void restoreSystemAlarmVolumeLocked() {
+        if (previousAlarmStreamVolume < 0 || audioManager == null) {
+            previousAlarmStreamVolume = -1;
+            systemAlarmVolumeApplied = false;
+            return;
+        }
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, previousAlarmStreamVolume, 0);
+        } catch (Exception ignored) {
+        }
+        previousAlarmStreamVolume = -1;
+        systemAlarmVolumeApplied = false;
+    }
+
+    private static float getPlayerFullGainLocked() {
+        // Avoid double-attenuation when STREAM_ALARM itself was already set to targetVolume
+        return systemAlarmVolumeApplied ? 1.0f : targetVolume;
+    }
+
+    private static float getPlayerInitialGainLocked() {
+        float full = getPlayerFullGainLocked();
+        return progressiveVolume ? Math.min(0.15f, full) : full;
+    }
+
     private static boolean tryPlayUriWithMediaPlayerLocked(Context context, Uri uri, int contentType) {
         if (uri == null) return false;
         try {
@@ -235,7 +282,7 @@ public final class AlarmPlayer {
             }
             mp.setDataSource(context, uri);
             mp.setLooping(true);
-            float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
+            float initialVol = getPlayerInitialGainLocked();
             mp.setVolume(initialVol, initialVol);
             mp.prepare();
             mp.start();
@@ -262,6 +309,7 @@ public final class AlarmPlayer {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 r.setLooping(true);
+                r.setVolume(getPlayerInitialGainLocked());
             }
             r.play();
             ringtone = r;
@@ -273,7 +321,9 @@ public final class AlarmPlayer {
 
     private static void startToneGeneratorFallbackLocked() {
         try {
-            int volPct = Math.max(25, Math.min(100, Math.round(targetVolume * 100f)));
+            int volPct = systemAlarmVolumeApplied
+                    ? 100
+                    : Math.max(25, Math.min(100, Math.round(targetVolume * 100f)));
             toneGenerator = new ToneGenerator(AudioManager.STREAM_ALARM, volPct);
             toneRunnable = new Runnable() {
                 @Override
@@ -318,7 +368,7 @@ public final class AlarmPlayer {
                     fis = new FileInputStream(customFile);
                     mp.setDataSource(fis.getFD());
                     mp.setLooping(true);
-                    float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
+                    float initialVol = getPlayerInitialGainLocked();
                     mp.setVolume(initialVol, initialVol);
                     mp.prepare();
                     mp.start();
@@ -377,17 +427,27 @@ public final class AlarmPlayer {
             startToneGeneratorFallbackLocked();
         }
 
-        if (progressiveVolume && mediaPlayer != null) {
+        boolean canRampRingtone = ringtone != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P;
+        if (progressiveVolume && (mediaPlayer != null || canRampRingtone)) {
             ringStartMs = System.currentTimeMillis();
+            final float fullGain = getPlayerFullGainLocked();
+            final float startGain = Math.min(0.15f, fullGain);
             rampRunnable = new Runnable() {
                 @Override
                 public void run() {
                     synchronized (LOCK) {
-                        if (!running || mediaPlayer == null) return;
+                        if (!running) return;
+                        boolean hasTarget = mediaPlayer != null
+                                || (ringtone != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);
+                        if (!hasTarget) return;
                         float progress = Math.min(1f, (System.currentTimeMillis() - ringStartMs) / 25_000f);
-                        float vol = 0.12f + (targetVolume - 0.12f) * progress;
+                        float vol = startGain + (fullGain - startGain) * progress;
                         try {
-                            mediaPlayer.setVolume(vol, vol);
+                            if (mediaPlayer != null) {
+                                mediaPlayer.setVolume(vol, vol);
+                            } else if (ringtone != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                ringtone.setVolume(vol);
+                            }
                         } catch (Exception ignored) {
                         }
                         if (progress < 1f) {
@@ -499,6 +559,7 @@ public final class AlarmPlayer {
         }
         stopSoundLocked();
         stopVibrationLocked();
+        restoreSystemAlarmVolumeLocked();
         abandonAlarmAudioFocusLocked();
         if (screenWakeLock != null) {
             try {

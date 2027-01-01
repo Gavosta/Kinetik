@@ -10,14 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AlarmProfileId,
   AlarmRecurrencePreset,
   AlarmSoundId,
   SmartAlarm,
   TimeFormat,
 } from '../../types';
 import {
-  ALARM_PROFILE_PRESETS,
   createDefaultAlarm,
   formatAlarmTimeDisplay,
   formatRecurrenceSummary,
@@ -172,25 +170,6 @@ export function AlarmEditorModal({
       setIsPreviewing(false);
       previewResetTimerRef.current = null;
     }, durationMs);
-  };
-
-  const handleProfileChange = (profileId: AlarmProfileId) => {
-    if (profileId === 'custom') {
-      setDraft((prev) => ({ ...prev, profileId: 'custom' }));
-      return;
-    }
-    const preset = ALARM_PROFILE_PRESETS.find((p) => p.id === profileId);
-    if (!preset) return;
-    setDraft((prev) => ({
-      ...prev,
-      profileId,
-      soundId: preset.soundId,
-      volume: preset.volume,
-      vibrate: preset.vibrate,
-      progressiveVolume: preset.progressiveVolume,
-      snoozeMin: preset.snoozeMin,
-      challenge: 'none',
-    }));
   };
 
   const patchCustomSetting = <K extends keyof SmartAlarm>(key: K, value: SmartAlarm[K]) => {
@@ -539,78 +518,38 @@ export function AlarmEditorModal({
               />
             </div>
 
-            {/* Profile & Smart audio settings */}
+            {/* Sound + Test + Custom Audio */}
             <div className="pt-4 border-t border-[#E5E9F0] space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="alarm-profile" className="block text-xs font-medium text-[#6B7280]">
-                  Profil
+                <label htmlFor="alarm-sound" className="block text-xs font-medium text-[#6B7280]">
+                  Sonnerie
                 </label>
-                <select
-                  id="alarm-profile"
-                  value={draft.profileId}
-                  onChange={(e) => handleProfileChange(e.target.value as AlarmProfileId)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-sm font-medium text-[#111827] focus:outline-none focus:border-teal-600 cursor-pointer"
-                >
-                  {ALARM_PROFILE_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label} — {p.description}
-                    </option>
-                  ))}
-                  <option value="custom">Personnalisé</option>
-                </select>
-              </div>
-
-              {/* Sound + Test + Custom Audio */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label htmlFor="alarm-sound" className="block text-xs font-medium text-[#6B7280]">
-                    Sonnerie
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <select
-                      id="alarm-sound"
-                      value={draft.soundId}
-                      onChange={(e) => handleSoundChange(e.target.value as AlarmSoundId)}
-                      className="flex-1 min-w-0 h-11 px-3 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-sm text-[#111827] focus:outline-none focus:border-teal-600 cursor-pointer"
-                    >
-                      {BUILTIN_ALARM_SOUNDS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
-                      {customSoundName && <option value="custom">{customSoundName}</option>}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => void handlePreview()}
-                      aria-label={isPreviewing ? 'Arrêter l’aperçu' : 'Écouter la sonnerie'}
-                      className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] hover:bg-[#F1F4F8] flex items-center justify-center text-[#111827] cursor-pointer shrink-0"
-                    >
-                      {isPreviewing ? (
-                        <Square className="w-4 h-4 fill-current" />
-                      ) : (
-                        <Play className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="alarm-snooze" className="block text-xs font-medium text-[#6B7280]">
-                    Répétition (Snooze)
-                  </label>
+                <div className="flex items-center gap-2">
                   <select
-                    id="alarm-snooze"
-                    value={draft.snoozeMin}
-                    onChange={(e) => patchCustomSetting('snoozeMin', Number(e.target.value))}
-                    className="w-full h-11 px-3 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-sm text-[#111827] focus:outline-none focus:border-teal-600 cursor-pointer"
+                    id="alarm-sound"
+                    value={draft.soundId}
+                    onChange={(e) => handleSoundChange(e.target.value as AlarmSoundId)}
+                    className="flex-1 min-w-0 h-11 px-3 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-sm text-[#111827] focus:outline-none focus:border-teal-600 cursor-pointer"
                   >
-                    {[5, 10, 15, 20, 30].map((m) => (
-                      <option key={m} value={m}>
-                        Toutes les {m} min
+                    {BUILTIN_ALARM_SOUNDS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
                       </option>
                     ))}
+                    {customSoundName && <option value="custom">{customSoundName}</option>}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => void handlePreview()}
+                    aria-label={isPreviewing ? 'Arrêter l’aperçu' : 'Écouter la sonnerie'}
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] hover:bg-[#F1F4F8] flex items-center justify-center text-[#111827] cursor-pointer shrink-0"
+                  >
+                    {isPreviewing ? (
+                      <Square className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
               </div>
 
