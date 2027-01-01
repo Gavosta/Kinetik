@@ -65,6 +65,9 @@ export function loadAlarmPrefs(): CardioAlarmPrefs {
 export function saveAlarmPrefs(prefs: CardioAlarmPrefs): void {
   try {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kinetik:cardio-alarm-prefs-changed', { detail: prefs }));
+    }
   } catch {
     // ignore storage errors
   }
@@ -94,7 +97,10 @@ interface StoredAudioRecord {
   blob: Blob;
 }
 
-export async function saveCustomAlarmAudio(file: File): Promise<{ name: string }> {
+export async function saveCustomAlarmAudio(
+  file: File,
+  storageKey: string = CUSTOM_SOUND_KEY
+): Promise<{ name: string; key: string }> {
   if (!file.type.startsWith('audio/') && !/\.(mp3|wav|m4a|ogg|aac|flac|opus|webm)$/i.test(file.name)) {
     throw new Error('Veuillez sélectionner un fichier audio (MP3, WAV, M4A, OGG…).');
   }
@@ -109,10 +115,10 @@ export async function saveCustomAlarmAudio(file: File): Promise<{ name: string }
   };
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(record, CUSTOM_SOUND_KEY);
+    tx.objectStore(STORE_NAME).put(record, storageKey);
     tx.oncomplete = () => {
       db.close();
-      resolve({ name: file.name });
+      resolve({ name: file.name, key: storageKey });
     };
     tx.onerror = () => {
       db.close();
@@ -121,12 +127,14 @@ export async function saveCustomAlarmAudio(file: File): Promise<{ name: string }
   });
 }
 
-async function getCustomAlarmAudio(): Promise<StoredAudioRecord | null> {
+async function getCustomAlarmAudio(
+  storageKey: string = CUSTOM_SOUND_KEY
+): Promise<StoredAudioRecord | null> {
   try {
     const db = await openAudioDb();
     return new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(CUSTOM_SOUND_KEY);
+      const req = tx.objectStore(STORE_NAME).get(storageKey);
       req.onsuccess = () => {
         db.close();
         const res = req.result as StoredAudioRecord | undefined;
@@ -142,12 +150,37 @@ async function getCustomAlarmAudio(): Promise<StoredAudioRecord | null> {
   }
 }
 
-export async function deleteCustomAlarmAudio(): Promise<void> {
+export async function copyCustomAlarmAudio(fromKey: string, toKey: string): Promise<boolean> {
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const existing = await getCustomAlarmAudio(fromKey);
+  if (!existing) return false;
   try {
     const db = await openAudioDb();
     return new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(CUSTOM_SOUND_KEY);
+      tx.objectStore(STORE_NAME).put(existing, toKey);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteCustomAlarmAudio(
+  storageKey: string = CUSTOM_SOUND_KEY
+): Promise<void> {
+  try {
+    const db = await openAudioDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(storageKey);
       tx.oncomplete = () => {
         db.close();
         resolve();
@@ -167,6 +200,7 @@ let activeLoopTimer: number | null = null;
 let activeCapTimer: number | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
+let activeCustomSoundKey: string | null = null;
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -286,6 +320,7 @@ export function stopAlarmLoop(): void {
     URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = null;
   }
+  activeCustomSoundKey = null;
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(0);
@@ -295,18 +330,37 @@ export function stopAlarmLoop(): void {
   }
 }
 
+/** Update volume smoothly in real time if a custom audio preview matching storageKey is currently playing. */
+export function updateActiveAlarmVolume(volume: number, storageKey?: string): boolean {
+  const clamped = Math.min(1, Math.max(0.05, volume));
+  const key = storageKey ?? CUSTOM_SOUND_KEY;
+  if (activeAudioEl && !activeAudioEl.paused && activeCustomSoundKey === key) {
+    activeAudioEl.volume = clamped;
+    return true;
+  }
+  return false;
+}
+
 /** Play a short preview of the currently selected sound (stops any running alarm first). */
-export async function previewAlarmSound(prefs: CardioAlarmPrefs): Promise<void> {
+export async function previewAlarmSound(
+  prefs: CardioAlarmPrefs,
+  options?: { customSoundKey?: string; durationMs?: number; skipVibrate?: boolean }
+): Promise<void> {
   stopAlarmLoop();
   unlockAlarmAudio();
+  const targetVolume = Math.min(1, Math.max(0.05, prefs.volume));
+  const durationMs = options?.durationMs ?? 6_000;
+  const resolvedKey = options?.customSoundKey ?? CUSTOM_SOUND_KEY;
+
   if (prefs.soundId === 'custom') {
-    const rec = await getCustomAlarmAudio();
+    const rec = await getCustomAlarmAudio(resolvedKey);
     if (rec) {
       const url = URL.createObjectURL(rec.blob);
       const audio = new Audio(url);
-      audio.volume = prefs.volume;
+      audio.volume = targetVolume;
       activeAudioEl = audio;
       activeObjectUrl = url;
+      activeCustomSoundKey = resolvedKey;
       audio.onended = () => {
         if (activeObjectUrl === url) {
           stopAlarmLoop();
@@ -314,10 +368,12 @@ export async function previewAlarmSound(prefs: CardioAlarmPrefs): Promise<void> 
       };
       try {
         await audio.play();
-        // Limit preview to 6 seconds so long songs don't keep playing
         activeCapTimer = window.setTimeout(() => {
           if (activeObjectUrl === url) stopAlarmLoop();
-        }, 6_000);
+        }, durationMs);
+        if (!options?.skipVibrate) {
+          triggerVibration(prefs.vibrate);
+        }
         return;
       } catch {
         stopAlarmLoop();
@@ -326,25 +382,46 @@ export async function previewAlarmSound(prefs: CardioAlarmPrefs): Promise<void> 
   }
   const fallbackId: Exclude<CardioAlarmSoundId, 'custom'> =
     prefs.soundId === 'custom' ? 'classic' : prefs.soundId;
-  playBuiltinPattern(fallbackId, prefs.volume);
-  triggerVibration(prefs.vibrate);
+  playBuiltinPattern(fallbackId, targetVolume);
+  if (!options?.skipVibrate) {
+    triggerVibration(prefs.vibrate);
+  }
 }
 
 /** Start looping the configured alarm sound (and vibration) until stopped. */
-export async function startAlarmLoop(prefs: CardioAlarmPrefs): Promise<void> {
+export async function startAlarmLoop(
+  prefs: CardioAlarmPrefs,
+  options?: { progressiveVolume?: boolean; tag?: string; customSoundKey?: string }
+): Promise<void> {
   stopAlarmLoop();
+  const targetVolume = Math.min(1, Math.max(0.05, prefs.volume));
+  const resolvedKey = options?.customSoundKey ?? CUSTOM_SOUND_KEY;
+  const startTime = Date.now();
+  const currentVol = () => {
+    if (!options?.progressiveVolume) return targetVolume;
+    const elapsed = Date.now() - startTime;
+    const progress = Math.min(1, elapsed / 25_000);
+    return Math.max(0.12, Number((0.12 + (targetVolume - 0.12) * progress).toFixed(2)));
+  };
+
   if (prefs.soundId === 'custom') {
-    const rec = await getCustomAlarmAudio();
+    const rec = await getCustomAlarmAudio(resolvedKey);
     if (rec) {
       const url = URL.createObjectURL(rec.blob);
       const audio = new Audio(url);
       audio.loop = true;
-      audio.volume = prefs.volume;
+      audio.volume = currentVol();
       activeAudioEl = audio;
       activeObjectUrl = url;
+      activeCustomSoundKey = resolvedKey;
       triggerVibration(prefs.vibrate);
-      if (prefs.vibrate) {
-        activeLoopTimer = window.setInterval(() => triggerVibration(true), 2_200);
+      if (prefs.vibrate || options?.progressiveVolume) {
+        activeLoopTimer = window.setInterval(() => {
+          if (activeAudioEl === audio && options?.progressiveVolume) {
+            audio.volume = currentVol();
+          }
+          if (prefs.vibrate) triggerVibration(true);
+        }, 2_200);
       }
       activeCapTimer = window.setTimeout(() => stopAlarmLoop(), MAX_ALARM_LOOP_MS);
       try {
@@ -359,19 +436,19 @@ export async function startAlarmLoop(prefs: CardioAlarmPrefs): Promise<void> {
 
   const toneId: Exclude<CardioAlarmSoundId, 'custom'> =
     prefs.soundId === 'custom' ? 'classic' : prefs.soundId;
-  const intervalMs = playBuiltinPattern(toneId, prefs.volume);
+  const intervalMs = playBuiltinPattern(toneId, currentVol());
   triggerVibration(prefs.vibrate);
   activeLoopTimer = window.setInterval(() => {
-    playBuiltinPattern(toneId, prefs.volume);
+    playBuiltinPattern(toneId, currentVol());
     triggerVibration(prefs.vibrate);
   }, intervalMs);
   activeCapTimer = window.setTimeout(() => stopAlarmLoop(), MAX_ALARM_LOOP_MS);
 }
 
-export function fireAlarmNotification(title: string, body: string): void {
+export function fireAlarmNotification(title: string, body: string, tag = 'kinetik-cardio-alarm'): void {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      new Notification(title, { body, tag: 'kinetik-cardio-alarm' });
+      new Notification(title, { body, tag });
     }
   } catch {
     // ignore notification errors

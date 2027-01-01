@@ -1,0 +1,668 @@
+package com.kinetik.app;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.PowerManager;
+
+import androidx.core.content.ContextCompat;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
+
+/**
+ * Native Android alarm persistence and exact recurrence scheduler using AlarmManager.setAlarmClock().
+ * Persists alarms in Device Protected Storage (API 24+) so schedules survive app closure,
+ * force-stop recovery, updates, timezone changes, and device reboots (even during Direct Boot).
+ */
+public final class AlarmScheduler {
+    public static final String PREFS_NAME = "kinetik_native_alarms_v1";
+    private static final String KEY_ALARMS_JSON = "alarms_json";
+    private static final String KEY_PENDING_UPDATES = "pending_updates_json";
+    private static final String KEY_SCHEDULED_IDS = "scheduled_request_codes";
+    public static final String EXTRA_ALARM_ID = "alarm_id";
+    public static final String EXTRA_ALARM_JSON = "alarm_json";
+    public static final String EXTRA_IS_SNOOZE = "is_snooze";
+    public static final String EXTRA_IS_TEST = "is_test";
+    private static final long MS_PER_DAY = 86_400_000L;
+
+    private AlarmScheduler() {
+    }
+
+    public static SharedPreferences getPrefs(Context context) {
+        Context storageCtx = context.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Context dpCtx = storageCtx.createDeviceProtectedStorageContext();
+            if (dpCtx != null) {
+                storageCtx = dpCtx;
+            }
+        }
+        return storageCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static JSONArray loadAlarms(Context context) {
+        String raw = getPrefs(context).getString(KEY_ALARMS_JSON, "[]");
+        try {
+            return new JSONArray(raw);
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static void saveAlarms(Context context, JSONArray alarms) {
+        getPrefs(context).edit().putString(KEY_ALARMS_JSON, alarms.toString()).apply();
+    }
+
+    public static JSONObject findAlarmById(Context context, String alarmId) {
+        if (alarmId == null || alarmId.isEmpty()) return null;
+        JSONArray alarms = loadAlarms(context);
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject obj = alarms.optJSONObject(i);
+            if (obj != null && alarmId.equals(obj.optString("id"))) {
+                return obj;
+            }
+        }
+        return null;
+    }
+
+    public static void recordPendingUpdate(Context context, JSONObject update) {
+        SharedPreferences prefs = getPrefs(context);
+        JSONArray list;
+        try {
+            list = new JSONArray(prefs.getString(KEY_PENDING_UPDATES, "[]"));
+        } catch (Exception e) {
+            list = new JSONArray();
+        }
+        list.put(update);
+        prefs.edit().putString(KEY_PENDING_UPDATES, list.toString()).apply();
+    }
+
+    public static JSONArray consumePendingUpdates(Context context) {
+        SharedPreferences prefs = getPrefs(context);
+        String raw = prefs.getString(KEY_PENDING_UPDATES, "[]");
+        prefs.edit().putString(KEY_PENDING_UPDATES, "[]").apply();
+        try {
+            return new JSONArray(raw);
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static boolean canScheduleExactAlarms(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    public static boolean isIgnoringBatteryOptimizations(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
+    public static int requestCodeForAlarm(String alarmId, boolean isSnooze) {
+        int base = alarmId == null ? 0 : alarmId.hashCode();
+        int positive = base & 0x3FFFFFFF;
+        return isSnooze ? (positive | 0x40000000) : positive;
+    }
+
+    private static PendingIntent buildTriggerPendingIntent(Context context, String alarmId, boolean isSnooze, int flags) {
+        Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+        intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
+        intent.putExtra(EXTRA_ALARM_ID, alarmId);
+        intent.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+        int reqCode = requestCodeForAlarm(alarmId, isSnooze);
+        int piFlags = flags;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
+    }
+
+    private static PendingIntent buildShowIntent(Context context, String alarmId) {
+        Intent showIntent = new Intent(context, MainActivity.class);
+        showIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(context, requestCodeForAlarm(alarmId, false), showIntent, piFlags);
+    }
+
+    public static void cancelAlarm(Context context, String alarmId) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null || alarmId == null) return;
+        PendingIntent pi = buildTriggerPendingIntent(context, alarmId, false, PendingIntent.FLAG_NO_CREATE);
+        if (pi != null) {
+            am.cancel(pi);
+            pi.cancel();
+        }
+        PendingIntent snoozePi = buildTriggerPendingIntent(context, alarmId, true, PendingIntent.FLAG_NO_CREATE);
+        if (snoozePi != null) {
+            am.cancel(snoozePi);
+            snoozePi.cancel();
+        }
+    }
+
+    private static void cancelNonSnoozeScheduled(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        SharedPreferences prefs = getPrefs(context);
+        Set<String> prevIds = prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet());
+        Set<String> retainedSnoozes = new HashSet<>();
+        if (am != null && prevIds != null) {
+            for (String codeStr : prevIds) {
+                try {
+                    int reqCode = Integer.parseInt(codeStr);
+                    if ((reqCode & 0x40000000) != 0) {
+                        retainedSnoozes.add(codeStr);
+                        continue;
+                    }
+                    Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+                    intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
+                    int piFlags = PendingIntent.FLAG_NO_CREATE;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                    }
+                    PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
+                    if (pi != null) {
+                        am.cancel(pi);
+                        pi.cancel();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, retainedSnoozes).apply();
+    }
+
+    public static void cancelAllScheduled(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        SharedPreferences prefs = getPrefs(context);
+        Set<String> prevIds = prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet());
+        if (am != null && prevIds != null) {
+            for (String codeStr : prevIds) {
+                try {
+                    int reqCode = Integer.parseInt(codeStr);
+                    Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+                    intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
+                    int piFlags = PendingIntent.FLAG_NO_CREATE;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                    }
+                    PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
+                    if (pi != null) {
+                        am.cancel(pi);
+                        pi.cancel();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        prefs.edit().remove(KEY_SCHEDULED_IDS).apply();
+    }
+
+    public static void scheduleSnooze(Context context, JSONObject alarm, int minutes) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null || alarm == null) return;
+        String alarmId = alarm.optString("id");
+        if (alarmId.isEmpty()) return;
+
+        long triggerAtMs = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
+        PendingIntent pi = buildTriggerPendingIntent(context, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
+        scheduleExactClock(context, am, triggerAtMs, alarmId, pi);
+        saveScheduledCode(context, requestCodeForAlarm(alarmId, true));
+    }
+
+    private static void saveScheduledCode(Context context, int code) {
+        SharedPreferences prefs = getPrefs(context);
+        Set<String> current = new HashSet<>(prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet()));
+        current.add(String.valueOf(code));
+        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, current).apply();
+    }
+
+    private static void scheduleExactClock(
+            Context context,
+            AlarmManager am,
+            long triggerAtMs,
+            String alarmId,
+            PendingIntent pi
+    ) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+                AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(
+                        triggerAtMs,
+                        buildShowIntent(context, alarmId)
+                );
+                am.setAlarmClock(info, pi);
+                return;
+            }
+        } catch (SecurityException ignored) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Reconciles all enabled alarms in AlarmManager (safe to call on sync, boot, update, or time change). */
+    public static int rescheduleAll(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return 0;
+
+        cancelNonSnoozeScheduled(context);
+        JSONArray alarms = loadAlarms(context);
+        long nowMs = System.currentTimeMillis();
+        SharedPreferences prefs = getPrefs(context);
+        Set<String> nextCodes = new HashSet<>(prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet()));
+        int scheduledCount = 0;
+
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (alarm == null || !alarm.optBoolean("enabled", false)) continue;
+            String id = alarm.optString("id");
+            if (id.isEmpty()) continue;
+
+            long nextTriggerMs = computeNextTriggerMs(alarm, nowMs);
+            if (nextTriggerMs <= nowMs) continue;
+
+            PendingIntent pi = buildTriggerPendingIntent(context, id, false, PendingIntent.FLAG_UPDATE_CURRENT);
+            scheduleExactClock(context, am, nextTriggerMs, id, pi);
+            nextCodes.add(String.valueOf(requestCodeForAlarm(id, false)));
+            scheduledCount++;
+        }
+
+        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, nextCodes).apply();
+        return scheduledCount;
+    }
+
+    public static long getSoonestTriggerMs(Context context) {
+        JSONArray alarms = loadAlarms(context);
+        long nowMs = System.currentTimeMillis();
+        long best = -1L;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (alarm == null || !alarm.optBoolean("enabled", false)) continue;
+            long trigger = computeNextTriggerMs(alarm, nowMs);
+            if (trigger > nowMs && (best < 0 || trigger < best)) {
+                best = trigger;
+            }
+        }
+        return best;
+    }
+
+    public static void handleAlarmDismissed(Context context, String alarmId) {
+        if (alarmId == null || alarmId.isEmpty()) return;
+        JSONArray alarms = loadAlarms(context);
+        JSONArray nextList = new JSONArray();
+        String todayYmd = formatLocalYmd(Calendar.getInstance());
+        boolean changed = false;
+
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (alarm == null) continue;
+            if (!alarmId.equals(alarm.optString("id"))) {
+                nextList.put(alarm);
+                continue;
+            }
+            changed = true;
+            boolean autoDelete = alarm.optBoolean("autoDeleteAfterUse", false);
+            if (autoDelete) {
+                try {
+                    JSONObject upd = new JSONObject();
+                    upd.put("id", alarmId);
+                    upd.put("action", "delete");
+                    upd.put("dateYmd", todayYmd);
+                    recordPendingUpdate(context, upd);
+                } catch (Exception ignored) {
+                }
+                continue;
+            }
+            int nextCount = alarm.optInt("firedCount", 0) + 1;
+            String preset = alarm.optString("recurrencePreset", "daily");
+            JSONObject adv = alarm.optJSONObject("advancedRecurrence");
+            boolean reachedCount = false;
+            if ("advanced".equals(preset) && adv != null && "count".equals(adv.optString("endType"))) {
+                int maxCount = adv.optInt("endCount", 0);
+                if (maxCount > 0 && nextCount >= maxCount) {
+                    reachedCount = true;
+                }
+            }
+            boolean shouldDisable = "once".equals(preset) || reachedCount;
+            try {
+                alarm.put("firedCount", nextCount);
+                alarm.put("lastFiredDate", todayYmd);
+                if (shouldDisable) alarm.put("enabled", false);
+
+                JSONObject upd = new JSONObject();
+                upd.put("id", alarmId);
+                upd.put("action", "fired");
+                upd.put("firedCount", nextCount);
+                upd.put("lastFiredDate", todayYmd);
+                upd.put("disabled", shouldDisable);
+                recordPendingUpdate(context, upd);
+            } catch (Exception ignored) {
+            }
+            nextList.put(alarm);
+        }
+
+        if (changed) {
+            saveAlarms(context, nextList);
+        }
+        rescheduleAll(context);
+    }
+
+    public static void startAlarmService(Context context, JSONObject alarm, boolean isTest) {
+        Intent serviceIntent = new Intent(context, AlarmForegroundService.class);
+        serviceIntent.setAction(AlarmForegroundService.ACTION_START);
+        serviceIntent.putExtra(EXTRA_ALARM_ID, alarm.optString("id", "test"));
+        serviceIntent.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+        serviceIntent.putExtra(EXTRA_IS_TEST, isTest);
+        ContextCompat.startForegroundService(context, serviceIntent);
+    }
+
+    public static void stopAlarmService(Context context) {
+        Intent serviceIntent = new Intent(context, AlarmForegroundService.class);
+        serviceIntent.setAction(AlarmForegroundService.ACTION_STOP);
+        try {
+            context.startService(serviceIntent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---- DST-safe recurrence engine mirroring src/lib/alarmSchedule.ts ----
+
+    private static int[] parseYmd(String ymd) {
+        if (ymd == null || ymd.length() != 10 || ymd.charAt(4) != '-' || ymd.charAt(7) != '-') {
+            return null;
+        }
+        try {
+            int y = Integer.parseInt(ymd.substring(0, 4));
+            int m = Integer.parseInt(ymd.substring(5, 7));
+            int d = Integer.parseInt(ymd.substring(8, 10));
+            if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+            return new int[]{y, m, d};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int[] parseTime(String time) {
+        if (time == null || !time.contains(":")) return new int[]{7, 0};
+        String[] parts = time.trim().split(":");
+        try {
+            int h = Math.min(23, Math.max(0, Integer.parseInt(parts[0])));
+            int min = Math.min(59, Math.max(0, Integer.parseInt(parts[1])));
+            return new int[]{h, min};
+        } catch (Exception e) {
+            return new int[]{7, 0};
+        }
+    }
+
+    private static long floorDiv(long x, long y) {
+        long r = x / y;
+        if ((x ^ y) < 0 && (r * y != x)) {
+            r--;
+        }
+        return r;
+    }
+
+    private static long ymdToDayNumber(int[] ymd) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        cal.setTimeInMillis(0);
+        cal.set(Calendar.YEAR, ymd[0]);
+        cal.set(Calendar.MONTH, ymd[1] - 1);
+        cal.set(Calendar.DAY_OF_MONTH, ymd[2]);
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return floorDiv(cal.getTimeInMillis(), MS_PER_DAY);
+    }
+
+    private static int[] dayNumberToYmd(long dayNum) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        cal.setTimeInMillis(dayNum * MS_PER_DAY);
+        return new int[]{
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH)
+        };
+    }
+
+    private static String formatYmd(int[] ymd) {
+        return String.format(Locale.US, "%04d-%02d-%02d", ymd[0], ymd[1], ymd[2]);
+    }
+
+    private static String formatLocalYmd(Calendar cal) {
+        return String.format(
+                Locale.US,
+                "%04d-%02d-%02d",
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH)
+        );
+    }
+
+    /** Returns JS weekday: 0=Sun .. 6=Sat. */
+    private static int getJsWeekday(int[] ymd) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        cal.setTimeInMillis(0);
+        cal.set(Calendar.YEAR, ymd[0]);
+        cal.set(Calendar.MONTH, ymd[1] - 1);
+        cal.set(Calendar.DAY_OF_MONTH, ymd[2]);
+        int javaDay = cal.get(Calendar.DAY_OF_WEEK); // 1=Sun..7=Sat
+        return javaDay - 1;
+    }
+
+    private static long getIsoWeekStartDayNum(int[] ymd) {
+        long dayNum = ymdToDayNumber(ymd);
+        int jsDay = getJsWeekday(ymd);
+        int offsetFromMon = (jsDay + 6) % 7;
+        return dayNum - offsetFromMon;
+    }
+
+    private static int daysInMonth(int year, int month1Based) {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        cal.setTimeInMillis(0);
+        cal.set(Calendar.YEAR, year);
+        cal.set(Calendar.MONTH, month1Based - 1);
+        cal.set(Calendar.DAY_OF_MONTH, 1);
+        return cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+    }
+
+    private static Set<String> loadSkippedDates(JSONObject alarm) {
+        Set<String> set = new HashSet<>();
+        JSONArray arr = alarm.optJSONArray("skippedDates");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String d = arr.optString(i, null);
+                if (d != null && !d.isEmpty()) set.add(d);
+            }
+        }
+        return set;
+    }
+
+    private static List<Integer> loadDaysOfWeek(JSONObject adv, int fallbackJsDay) {
+        List<Integer> list = new ArrayList<>();
+        if (adv != null) {
+            JSONArray arr = adv.optJSONArray("daysOfWeek");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    int d = arr.optInt(i, -1);
+                    if (d >= 0 && d <= 6 && !list.contains(d)) {
+                        list.add(d);
+                    }
+                }
+            }
+        }
+        if (list.isEmpty()) list.add(fallbackJsDay);
+        return list;
+    }
+
+    public static boolean isActiveOnYmd(JSONObject alarm, int[] target, Set<String> skipped) {
+        String targetStr = formatYmd(target);
+        if (skipped.contains(targetStr)) return false;
+
+        int[] anchor = parseYmd(alarm.optString("startDate", targetStr));
+        if (anchor == null) anchor = target;
+
+        long diff = ymdToDayNumber(target) - ymdToDayNumber(anchor);
+        if (diff < 0) return false;
+
+        String preset = alarm.optString("recurrencePreset", "daily");
+        JSONObject adv = alarm.optJSONObject("advancedRecurrence");
+
+        if ("advanced".equals(preset) && adv != null) {
+            String endType = adv.optString("endType", "never");
+            if ("until".equals(endType)) {
+                String endDate = adv.optString("endDate", "");
+                if (parseYmd(endDate) != null && targetStr.compareTo(endDate) > 0) {
+                    return false;
+                }
+            }
+            if ("count".equals(endType)) {
+                int endCount = adv.optInt("endCount", 0);
+                if (endCount > 0 && alarm.optInt("firedCount", 0) >= endCount) {
+                    return false;
+                }
+            }
+        }
+
+        if ("once".equals(preset)) return diff == 0;
+        if ("daily".equals(preset)) return true;
+
+        int jsDay = getJsWeekday(target);
+        if ("weekdays".equals(preset)) return jsDay >= 1 && jsDay <= 5;
+        if ("weekends".equals(preset)) return jsDay == 0 || jsDay == 6;
+
+        // Advanced recurrence
+        if (adv == null) return diff == 0;
+        int interval = Math.max(1, adv.optInt("interval", 1));
+        String unit = adv.optString("unit", "weeks");
+
+        if ("days".equals(unit)) {
+            return diff % interval == 0;
+        }
+        if ("weeks".equals(unit)) {
+            long targetWeekStart = getIsoWeekStartDayNum(target);
+            long anchorWeekStart = getIsoWeekStartDayNum(anchor);
+            long weekDiff = floorDiv(targetWeekStart - anchorWeekStart, 7L);
+            if (weekDiff < 0 || weekDiff % interval != 0) return false;
+            List<Integer> selectedDays = loadDaysOfWeek(adv, getJsWeekday(anchor));
+            return selectedDays.contains(jsDay);
+        }
+        if ("months".equals(unit)) {
+            int monthDiff = (target[0] - anchor[0]) * 12 + (target[1] - anchor[1]);
+            if (monthDiff < 0 || monthDiff % interval != 0) return false;
+            String monthMode = adv.optString("monthMode", "dayOfMonth");
+            if ("weekdayOfMonth".equals(monthMode)) {
+                int anchorWeekday = getJsWeekday(anchor);
+                int anchorOrdinal = (anchor[2] - 1) / 7 + 1;
+                boolean anchorIsLast = anchor[2] + 7 > daysInMonth(anchor[0], anchor[1]);
+                int targetWeekday = getJsWeekday(target);
+                int targetOrdinal = (target[2] - 1) / 7 + 1;
+                boolean targetIsLast = target[2] + 7 > daysInMonth(target[0], target[1]);
+                if (targetWeekday != anchorWeekday) return false;
+                if (anchorOrdinal == 5 || anchorIsLast) {
+                    return targetOrdinal == anchorOrdinal || (anchorIsLast && targetIsLast);
+                }
+                return targetOrdinal == anchorOrdinal;
+            }
+            int expectedDay = Math.min(anchor[2], daysInMonth(target[0], target[1]));
+            return target[2] == expectedDay;
+        }
+
+        // years
+        int yearDiff = target[0] - anchor[0];
+        if (yearDiff < 0 || yearDiff % interval != 0) return false;
+        if (target[1] != anchor[1]) return false;
+        int expectedDay = Math.min(anchor[2], daysInMonth(target[0], target[1]));
+        return target[2] == expectedDay;
+    }
+
+    public static long computeNextTriggerMs(JSONObject alarm, long nowMs) {
+        if (!alarm.optBoolean("enabled", false)) return -1L;
+        int[] hhmm = parseTime(alarm.optString("time", "07:00"));
+        Set<String> skipped = loadSkippedDates(alarm);
+
+        Calendar nowCal = Calendar.getInstance();
+        nowCal.setTimeInMillis(nowMs);
+        int[] todayYmd = new int[]{
+                nowCal.get(Calendar.YEAR),
+                nowCal.get(Calendar.MONTH) + 1,
+                nowCal.get(Calendar.DAY_OF_MONTH)
+        };
+        long todayNum = ymdToDayNumber(todayYmd);
+
+        String preset = alarm.optString("recurrencePreset", "daily");
+        if ("once".equals(preset)) {
+            int[] startYmd = parseYmd(alarm.optString("startDate", formatYmd(todayYmd)));
+            if (startYmd == null) startYmd = todayYmd;
+            if (skipped.contains(formatYmd(startYmd))) return -1L;
+            long trigger = toLocalTimestamp(startYmd, hhmm[0], hhmm[1]);
+            return trigger > nowMs ? trigger : -1L;
+        }
+
+        JSONObject adv = alarm.optJSONObject("advancedRecurrence");
+        if ("advanced".equals(preset) && adv != null && "count".equals(adv.optString("endType"))) {
+            int maxCount = adv.optInt("endCount", 0);
+            if (maxCount > 0 && alarm.optInt("firedCount", 0) >= maxCount) return -1L;
+        }
+
+        int[] startYmd = parseYmd(alarm.optString("startDate", ""));
+        long startNum = todayNum;
+        if (startYmd != null) {
+            long anchorNum = ymdToDayNumber(startYmd);
+            if (anchorNum > startNum) startNum = anchorNum;
+        }
+
+        long endLimitNum = Long.MAX_VALUE;
+        if ("advanced".equals(preset) && adv != null && "until".equals(adv.optString("endType"))) {
+            int[] endYmd = parseYmd(adv.optString("endDate", ""));
+            if (endYmd != null) endLimitNum = ymdToDayNumber(endYmd);
+        }
+
+        int maxSearchDays = ("advanced".equals(preset) && adv != null && "years".equals(adv.optString("unit")))
+                ? Math.max(3660, adv.optInt("interval", 1) * 366 * 3)
+                : 1460;
+
+        for (int offset = 0; offset <= maxSearchDays; offset++) {
+            long candidateNum = startNum + offset;
+            if (candidateNum > endLimitNum) break;
+            int[] candidateYmd = dayNumberToYmd(candidateNum);
+            if (!isActiveOnYmd(alarm, candidateYmd, skipped)) continue;
+            long trigger = toLocalTimestamp(candidateYmd, hhmm[0], hhmm[1]);
+            if (trigger > nowMs) return trigger;
+        }
+
+        return -1L;
+    }
+
+    private static long toLocalTimestamp(int[] ymd, int hour, int minute) {
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.YEAR, ymd[0]);
+        cal.set(Calendar.MONTH, ymd[1] - 1);
+        cal.set(Calendar.DAY_OF_MONTH, ymd[2]);
+        cal.set(Calendar.HOUR_OF_DAY, hour);
+        cal.set(Calendar.MINUTE, minute);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+}

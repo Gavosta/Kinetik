@@ -39,6 +39,7 @@ export interface GoogleDriveSyncPanelProps {
     glucose?: number;
     measurements?: number;
     photos?: number;
+    alarms?: number;
     bookmarks: number;
     customExercises: number;
   };
@@ -140,7 +141,8 @@ export function GoogleDriveSyncPanel({
                   {localSummary.weights} pesée{localSummary.weights > 1 ? 's' : ''} ·{' '}
                   {localSummary.glucose ?? 0} glycémie{(localSummary.glucose ?? 0) > 1 ? 's' : ''} ·{' '}
                   {localSummary.measurements ?? 0} mensuration{(localSummary.measurements ?? 0) > 1 ? 's' : ''} ·{' '}
-                  {localSummary.photos ?? 0} photo{(localSummary.photos ?? 0) > 1 ? 's' : ''}
+                  {localSummary.photos ?? 0} photo{(localSummary.photos ?? 0) > 1 ? 's' : ''} ·{' '}
+                  {localSummary.alarms ?? 0} alarme{(localSummary.alarms ?? 0) > 1 ? 's' : ''}
                 </p>
               </div>
 
@@ -337,7 +339,7 @@ export function GoogleDriveSyncPanel({
                     Synchronisation automatique
                   </p>
                   <p className="text-[11px] text-[#6B7280]">
-                    Sauvegarde chaque modification et photo (<span className="font-mono">Kinetik/photos</span>).
+                    Sauvegarde chaque modification, paramètre, alarme et photo (<span className="font-mono">Kinetik/photos</span>).
                   </p>
                 </div>
                 <input

@@ -75,6 +75,7 @@ import {
   startAlarmLoop,
   stopAlarmLoop,
   unlockAlarmAudio,
+  updateActiveAlarmVolume,
 } from '../lib/cardioAlarm';
 
 interface CardioViewProps {
@@ -259,6 +260,14 @@ export function CardioView({
   const [alarmFiredKey, setAlarmFiredKey] = useState<string | null>(null);
   const [alarmError, setAlarmError] = useState<string | null>(null);
   const alarmFileInputRef = useRef<HTMLInputElement>(null);
+  const cardioVolumeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (cardioVolumeTimerRef.current !== null) {
+        window.clearTimeout(cardioVolumeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Live wall-clock date/time for real-time display
   const [nowTs, setNowTs] = useState(() => Date.now());
@@ -2092,12 +2101,28 @@ export function CardioView({
                         max="1"
                         step="0.05"
                         value={alarmPrefs.volume}
-                        onChange={(e) =>
-                          setAlarmPrefs((prev) => ({
-                            ...prev,
-                            volume: parseFloat(e.target.value),
-                          }))
-                        }
+                        onChange={(e) => {
+                          const nextVol = parseFloat(e.target.value);
+                          const nextPrefs: CardioAlarmPrefs = { ...alarmPrefs, volume: nextVol };
+                          setAlarmPrefs(nextPrefs);
+                          if (
+                            nextPrefs.soundId === 'custom' &&
+                            nextPrefs.customSoundName &&
+                            updateActiveAlarmVolume(nextVol)
+                          ) {
+                            return;
+                          }
+                          if (cardioVolumeTimerRef.current !== null) {
+                            window.clearTimeout(cardioVolumeTimerRef.current);
+                          }
+                          cardioVolumeTimerRef.current = window.setTimeout(() => {
+                            cardioVolumeTimerRef.current = null;
+                            void previewAlarmSound(nextPrefs, {
+                              durationMs: 2200,
+                              skipVibrate: true,
+                            });
+                          }, 140);
+                        }}
                         className="flex-1 accent-[#111827]"
                       />
                       <span className="text-[11px] font-mono tabular-nums text-[#6B7280] w-9 text-right">

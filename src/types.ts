@@ -240,4 +240,82 @@ export interface UserProfile {
   weeklyCardioMinGoal: number;
 }
 
-export type AppTab = 'dashboard' | 'exercises' | 'cardio' | 'scale' | 'photos' | 'settings';
+export type AlarmIconId =
+  | 'smile'
+  | 'walk'
+  | 'repeat'
+  | 'dumbbell'
+  | 'heart'
+  | 'sun'
+  | 'moon'
+  | 'coffee'
+  | 'briefcase'
+  | 'pill'
+  | 'calendar'
+  | 'bell'
+  | 'trending'
+  | 'home'
+  | 'utensils'
+  | 'droplet';
+
+export type AlarmColorId =
+  | 'teal'
+  | 'coral'
+  | 'sky'
+  | 'indigo'
+  | 'amber'
+  | 'emerald'
+  | 'slate';
+
+export type AlarmRecurrencePreset = 'once' | 'daily' | 'weekdays' | 'weekends' | 'advanced';
+export type AlarmRecurrenceUnit = 'days' | 'weeks' | 'months' | 'years';
+export type AlarmEndType = 'never' | 'until' | 'count';
+export type AlarmProfileId = 'default' | 'gentle' | 'energetic' | 'silent' | 'custom';
+export type AlarmChallengeType = 'none' | 'math' | 'hold';
+export type AlarmSoundId = 'classic' | 'chime' | 'urgent' | 'bell' | 'custom';
+
+export interface AlarmAdvancedRecurrence {
+  interval: number; // >= 1
+  unit: AlarmRecurrenceUnit;
+  daysOfWeek?: number[]; // 0=Dim .. 6=Sam (for 'weeks')
+  monthMode?: 'dayOfMonth' | 'weekdayOfMonth'; // for 'months'
+  endType: AlarmEndType;
+  endDate?: string; // YYYY-MM-DD (for 'until')
+  endCount?: number; // >= 1 (for 'count')
+}
+
+export interface SmartAlarm {
+  id: string;
+  time: string; // HH:MM (24h canonical)
+  enabled: boolean;
+  note: string;
+  icon: AlarmIconId;
+  color: AlarmColorId;
+  startDate: string; // YYYY-MM-DD anchor date for cycle parity
+  recurrencePreset: AlarmRecurrencePreset;
+  advancedRecurrence: AlarmAdvancedRecurrence;
+  autoDeleteAfterUse: boolean;
+  profileId: AlarmProfileId;
+  soundId: AlarmSoundId;
+  customSoundKey?: string; // Unique IndexedDB key for this alarm's custom audio
+  customSoundName?: string | null; // Filename of this alarm's custom audio
+  volume: number; // 0..1
+  vibrate: boolean;
+  progressiveVolume: boolean;
+  snoozeMin: number;
+  challenge: AlarmChallengeType;
+  skippedDates: string[]; // YYYY-MM-DD
+  firedCount: number;
+  lastFiredDate?: string; // YYYY-MM-DD
+  createdAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
+export type AppTab =
+  | 'dashboard'
+  | 'exercises'
+  | 'cardio'
+  | 'scale'
+  | 'photos'
+  | 'alarms'
+  | 'settings';

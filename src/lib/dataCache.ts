@@ -6,12 +6,14 @@ import type {
   PedometerEntry,
   PhotoFolder,
   ProgressPhoto,
+  SmartAlarm,
   UserProfile,
   WeightEntry,
   WorkoutSession,
   WorkoutTemplate,
 } from '../types';
 import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
+import type { SyncedSettings } from './googleDriveSync';
 
 const DB_NAME = 'kinetik_data_cache_v1';
 const DB_VERSION = 1;
@@ -34,7 +36,10 @@ export interface CachedAppSnapshot {
   photos: ProgressPhoto[];
   photoFolders?: PhotoFolder[];
   templates: WorkoutTemplate[];
+  alarms?: SmartAlarm[];
+  deletedAlarmIds?: Record<string, string>;
   dashboardLayout?: DashboardLayoutState;
+  settings?: SyncedSettings;
 }
 
 export interface CacheMeta {
@@ -50,6 +55,7 @@ export interface CacheMeta {
     photoFolders?: number;
     customExercises: number;
     templates: number;
+    alarms?: number;
   };
 }
 
@@ -93,6 +99,7 @@ export async function saveCacheSnapshot(
       photoFolders: snapshot.photoFolders?.length ?? 0,
       customExercises: snapshot.exercises.filter((e) => e.isCustom).length,
       templates: snapshot.templates.length,
+      alarms: snapshot.alarms?.length ?? 0,
     },
   };
 

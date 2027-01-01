@@ -201,6 +201,11 @@ jobs:
               `<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />`,
               `<uses-permission android:name="android.permission.WAKE_LOCK" />`,
               `<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />`,
+              `<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />`,
+              `<uses-permission android:name="android.permission.USE_EXACT_ALARM" />`,
+              `<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />`,
+              `<uses-permission android:name="android.permission.VIBRATE" />`,
+              `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />`,
               `<uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />`,
               `<uses-feature android:name="android.hardware.sensor.stepdetector" android:required="false" />`,
             ].filter((line) => {
@@ -210,15 +215,21 @@ jobs:
             if (perms.length > 0) {
               xml = xml.replace(
                 "</manifest>",
-                `    <!-- Native BLE & 24/7 Hardware Pedometer -->\n    ${perms.join("\n    ")}\n</manifest>`
+                `    <!-- Native BLE, 24/7 Pedometer & Exact Persistent Alarms -->\n    ${perms.join("\n    ")}\n</manifest>`
               );
-              console.log("Updated AndroidManifest.xml with BLE & Pedometer permissions");
+              console.log("Updated AndroidManifest.xml with BLE, Pedometer & Native Alarm permissions");
             }
 
             if (!xml.includes(".PedometerForegroundService")) {
               const serviceBlock = `        <service\n            android:name=".PedometerForegroundService"\n            android:enabled="true"\n            android:exported="false"\n            android:foregroundServiceType="health" />\n        <receiver\n            android:name=".PedometerBootReceiver"\n            android:enabled="true"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n        <receiver\n            android:name=".ActivityTransitionReceiver"\n            android:enabled="true"\n            android:exported="false" />\n`;
               xml = xml.replace("</application>", `${serviceBlock}    </application>`);
               console.log("Registered PedometerForegroundService, PedometerBootReceiver & ActivityTransitionReceiver in AndroidManifest.xml");
+            }
+
+            if (!xml.includes(".AlarmForegroundService")) {
+              const alarmBlock = `        <activity\n            android:name=".AlarmRingingActivity"\n            android:enabled="true"\n            android:exported="false"\n            android:showOnLockScreen="true"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"\n            android:excludeFromRecents="true"\n            android:launchMode="singleTop"\n            android:taskAffinity=""\n            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />\n        <service\n            android:name=".AlarmForegroundService"\n            android:enabled="true"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />\n        <receiver\n            android:name=".AlarmTriggerReceiver"\n            android:enabled="true"\n            android:exported="false" />\n        <receiver\n            android:name=".AlarmBootReceiver"\n            android:enabled="true"\n            android:exported="false"\n            android:directBootAware="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />\n            </intent-filter>\n        </receiver>\n`;
+              xml = xml.replace("</application>", `${alarmBlock}    </application>`);
+              console.log("Registered native AlarmManager components in AndroidManifest.xml");
             }
 
             fs.writeFileSync(manifestPath, xml, "utf8");
@@ -241,11 +252,11 @@ jobs:
             '
           fi
 
-          # Copy native Android Java sources (MainActivity + hardware 24/7 Pedometer foreground service)
+          # Copy native Android Java sources (MainActivity + hardware 24/7 Pedometer + exact native Alarms)
           APP_JAVA_DIR="android/app/src/main/java/com/kinetik/app"
           if [ -d "native/android" ] && [ -d "$APP_JAVA_DIR" ]; then
             cp native/android/*.java "$APP_JAVA_DIR/"
-            echo "Copied native Android Java sources (SocialLogin + KinetikPedometer)"
+            echo "Copied native Android Java sources (SocialLogin + KinetikPedometer + KinetikAlarm)"
           fi
 
           # Ensure Gradle can locate Android SDK

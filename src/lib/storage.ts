@@ -7,6 +7,7 @@ import type {
   PedometerEntry,
   PhotoFolder,
   ProgressPhoto,
+  SmartAlarm,
   UserProfile,
   WeightEntry,
   WorkoutSession,
@@ -29,6 +30,8 @@ const KEYS = {
   photos: 'kinetik_photos_v1',
   photoFolders: 'kinetik_photo_folders_v1',
   templates: 'kinetik_templates_v1',
+  alarms: 'kinetik_alarms_v1',
+  deletedAlarmIds: 'kinetik_deleted_alarms_v1',
 };
 
 const LEGACY_KEYS: Record<string, string> = {
@@ -353,4 +356,20 @@ export function loadTemplates(): WorkoutTemplate[] {
 }
 export function saveTemplates(templates: WorkoutTemplate[]): void {
   writeJson(KEYS.templates, templates);
+}
+
+export function loadAlarms(): SmartAlarm[] {
+  const saved = readJson<SmartAlarm[]>(KEYS.alarms, []);
+  return Array.isArray(saved) ? saved : [];
+}
+export function saveAlarms(alarms: SmartAlarm[]): void {
+  writeJson(KEYS.alarms, alarms);
+}
+
+export function loadDeletedAlarmIds(): Record<string, string> {
+  const saved = readJson<Record<string, string>>(KEYS.deletedAlarmIds, {});
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+}
+export function saveDeletedAlarmIds(map: Record<string, string>): void {
+  writeJson(KEYS.deletedAlarmIds, map);
 }

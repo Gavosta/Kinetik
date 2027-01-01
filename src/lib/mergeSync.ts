@@ -90,6 +90,17 @@ export function mergeSyncPayloads(
   const photos = mergeArrayById(local.photos ?? [], remote.photos ?? []);
   const photoFolders = mergeArrayById(local.photoFolders ?? [], remote.photoFolders ?? []);
   const templates = mergeArrayById(local.templates ?? [], remote.templates ?? []);
+  const alarms = mergeArrayById(local.alarms ?? [], remote.alarms ?? []);
+  const deletedAlarmIds = mergeLatestDateMap(
+    local.deletedAlarmIds ?? {},
+    remote.deletedAlarmIds ?? {}
+  );
+  const filteredAlarms = alarms.merged.filter((alarm) => {
+    const deletedAt = deletedAlarmIds[alarm.id];
+    if (!deletedAt) return true;
+    return alarm.updatedAt > deletedAt;
+  });
+  const alarmsRemovedByTombstone = alarms.merged.length - filteredAlarms.length;
   const customExercises = mergeArrayById(local.customExercises ?? [], remote.customExercises ?? []);
 
   const bookmarks = Array.from(new Set([...(local.bookmarks ?? []), ...(remote.bookmarks ?? [])]));
@@ -102,6 +113,7 @@ export function mergeSyncPayloads(
   glucose.merged.sort((a, b) => b.date.localeCompare(a.date));
   measurements.merged.sort((a, b) => b.date.localeCompare(a.date));
   photos.merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  filteredAlarms.sort((a, b) => a.time.localeCompare(b.time));
 
   const payload: DriveSyncPayload = {
     schemaVersion: 1,
@@ -130,17 +142,26 @@ export function mergeSyncPayloads(
       remote.exerciseLastPerformed ?? {}
     ),
     templates: templates.merged,
+    alarms: filteredAlarms,
+    ...(Object.keys(deletedAlarmIds).length > 0 ? { deletedAlarmIds } : {}),
     dashboardLayout: remoteIsNewer
       ? (remote.dashboardLayout ?? local.dashboardLayout)
       : (local.dashboardLayout ?? remote.dashboardLayout),
+    settings:
+      local.settings || remote.settings
+        ? {
+            ...(remoteIsNewer ? local.settings : remote.settings),
+            ...(remoteIsNewer ? remote.settings : local.settings),
+          }
+        : undefined,
   };
 
-  const parts = [workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, customExercises];
+  const parts = [workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, alarms, customExercises];
 
   const summary: MergeSummary = {
     addedFromRemote: parts.reduce((acc, p) => acc + p.fromRemote, 0),
     addedFromLocal: parts.reduce((acc, p) => acc + p.fromLocal, 0),
-    updatedFromRemote: parts.reduce((acc, p) => acc + p.updatedRemote, 0),
+    updatedFromRemote: parts.reduce((acc, p) => acc + p.updatedRemote, 0) + alarmsRemovedByTombstone,
     totalRecords:
       workouts.merged.length +
       cardio.merged.length +
@@ -149,7 +170,8 @@ export function mergeSyncPayloads(
       glucose.merged.length +
       measurements.merged.length +
       photos.merged.length +
-      templates.merged.length,
+      templates.merged.length +
+      filteredAlarms.length,
   };
 
   return { payload, summary };

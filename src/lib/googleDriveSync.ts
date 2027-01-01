@@ -6,6 +6,7 @@ import type {
   PedometerEntry,
   PhotoFolder,
   ProgressPhoto,
+  SmartAlarm,
   UserProfile,
   WeightEntry,
   WorkoutSession,
@@ -13,7 +14,13 @@ import type {
 } from '../types';
 
 import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
+import type { CardioAlarmPrefs } from './cardioAlarm';
 import { getImageFromDb, saveImageToDb } from './photoDb';
+
+export interface SyncedSettings {
+  cardioAlarmPrefs?: CardioAlarmPrefs;
+  glucoseAutoDetect?: boolean;
+}
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -39,7 +46,10 @@ export interface DriveSyncPayload {
   photoFileMap?: Record<string, string>; // local imageKey -> Drive fileId
   exerciseLastPerformed: Record<string, string>;
   templates?: WorkoutTemplate[];
+  alarms?: SmartAlarm[];
+  deletedAlarmIds?: Record<string, string>;
   dashboardLayout?: DashboardLayoutState;
+  settings?: SyncedSettings;
 }
 
 export interface DriveFileMeta {
@@ -547,7 +557,10 @@ export function buildSyncPayload(state: {
   photoFolders?: PhotoFolder[];
   exercises: Exercise[];
   templates?: WorkoutTemplate[];
+  alarms?: SmartAlarm[];
+  deletedAlarmIds?: Record<string, string>;
   dashboardLayout?: DashboardLayoutState;
+  settings?: SyncedSettings;
   photoFileMap?: Record<string, string>;
 }): DriveSyncPayload {
   const customExercises = state.exercises.filter((e) => e.isCustom);
@@ -579,6 +592,11 @@ export function buildSyncPayload(state: {
     photoFileMap: state.photoFileMap ?? {},
     exerciseLastPerformed,
     templates: state.templates ?? [],
+    alarms: state.alarms ?? [],
+    ...(state.deletedAlarmIds && Object.keys(state.deletedAlarmIds).length > 0
+      ? { deletedAlarmIds: state.deletedAlarmIds }
+      : {}),
     ...(state.dashboardLayout ? { dashboardLayout: state.dashboardLayout } : {}),
+    ...(state.settings ? { settings: state.settings } : {}),
   };
 }

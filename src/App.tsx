@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlarmClock,
   AlertTriangle,
   Bluetooth,
   Camera,
@@ -21,6 +22,7 @@ import type {
   PedometerEntry,
   PhotoFolder,
   ProgressPhoto,
+  SmartAlarm,
   UserProfile,
   WeightEntry,
   WorkoutExerciseLog,
@@ -28,8 +30,10 @@ import type {
   WorkoutTemplate,
 } from './types';
 import {
+  loadAlarms,
   loadBookmarks,
   loadCardio,
+  loadDeletedAlarmIds,
   loadExercises,
   loadGlucose,
   loadMeasurements,
@@ -41,8 +45,10 @@ import {
   loadWeights,
   loadWorkouts,
   normalizeExercises,
+  saveAlarms,
   saveBookmarks,
   saveCardio,
+  saveDeletedAlarmIds,
   saveExercises,
   saveGlucose,
   saveMeasurements,
@@ -95,6 +101,40 @@ const ReleaseNotesModal = lazy(() =>
 const StartWorkoutModal = lazy(() =>
   import('./components/StartWorkoutModal').then((m) => ({ default: m.StartWorkoutModal }))
 );
+const AlarmsView = lazy(() =>
+  import('./components/AlarmsView').then((m) => ({ default: m.AlarmsView }))
+);
+const AlarmRingingModal = lazy(() =>
+  import('./components/alarms/AlarmRingingModal').then((m) => ({ default: m.AlarmRingingModal }))
+);
+import {
+  formatAlarmTimeDisplay,
+  isAlarmActiveOnDate,
+  parseHHMM,
+  toLocalYmd,
+} from './lib/alarmSchedule';
+import {
+  deleteCustomAlarmAudio,
+  fireAlarmNotification,
+  loadAlarmPrefs,
+  saveAlarmPrefs,
+  startAlarmLoop,
+  stopAlarmLoop,
+  type CardioAlarmPrefs,
+} from './lib/cardioAlarm';
+import {
+  ackNativeAlarmUpdates,
+  applyNativeAlarmUpdates,
+  getNativeAlarmStatus,
+  isNativeAndroidAlarm,
+  requestExactAlarmPermission,
+  requestFullScreenIntentPermission,
+  requestNativeAlarmBatteryOpt,
+  requestNativeAlarmNotificationPermission,
+  syncAlarmsToNative,
+  testNativeAlarm,
+  type NativeAlarmStatus,
+} from './lib/nativeAlarm';
 import {
   clearGoogleAccessToken,
   initGoogleAuth,
@@ -194,6 +234,7 @@ const NAV_ITEMS: Array<{
     iconSrc: '/assets/aistudio/t_l_chargement__1__596b8ae5.webp',
   },
   { id: 'photos', label: 'Photos', icon: Camera },
+  { id: 'alarms', label: 'Alarmes', icon: AlarmClock },
   { id: 'settings', label: 'Paramètres', shortLabel: 'Réglages', icon: Settings },
 ];
 
@@ -237,6 +278,17 @@ export default function App() {
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => loadPhotos());
   const [photoFolders, setPhotoFolders] = useState<PhotoFolder[]>(() => loadPhotoFolders());
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => loadTemplates());
+  const [alarms, setAlarms] = useState<SmartAlarm[]>(() => loadAlarms());
+  const [deletedAlarmIds, setDeletedAlarmIds] = useState<Record<string, string>>(() =>
+    loadDeletedAlarmIds()
+  );
+  const [cardioAlarmPrefs, setCardioAlarmPrefs] = useState<CardioAlarmPrefs>(() => loadAlarmPrefs());
+  const [nativeAlarmStatus, setNativeAlarmStatus] = useState<NativeAlarmStatus | null>(null);
+  const nativeAlarmAckedRef = useRef(false);
+  const [ringingAlarm, setRingingAlarm] = useState<SmartAlarm | null>(null);
+  const [ringingIsTest, setRingingIsTest] = useState(false);
+  const firedAlarmKeysRef = useRef<Set<string>>(new Set());
+  const snoozedAlarmsRef = useRef<Array<{ alarm: SmartAlarm; triggerAt: number }>>([]);
   const [exerciseSubTab, setExerciseSubTab] = useState<'catalog' | 'lists'>('catalog');
 
   // Active strength workout state
@@ -325,6 +377,46 @@ export default function App() {
     isOnBalanceTabRef.current = isOnBalanceTab;
   }, [isOnBalanceTab]);
 
+  // Keep synced cardioAlarmPrefs state aligned when CardioView updates localStorage
+  useEffect(() => {
+    const onCardioPrefsChanged = (ev: Event) => {
+      const next = (ev as CustomEvent<CardioAlarmPrefs>).detail ?? loadAlarmPrefs();
+      setCardioAlarmPrefs((prev) =>
+        JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+      );
+    };
+    window.addEventListener('kinetik:cardio-alarm-prefs-changed', onCardioPrefsChanged);
+    return () => {
+      window.removeEventListener('kinetik:cardio-alarm-prefs-changed', onCardioPrefsChanged);
+    };
+  }, []);
+
+  const syncedSettings = useMemo(
+    () => ({ cardioAlarmPrefs, glucoseAutoDetect }),
+    [cardioAlarmPrefs, glucoseAutoDetect]
+  );
+
+  const cardioAlarmPrefsRef = useRef(cardioAlarmPrefs);
+  cardioAlarmPrefsRef.current = cardioAlarmPrefs;
+
+  const applySyncedSettings = useCallback(
+    (incoming?: { cardioAlarmPrefs?: CardioAlarmPrefs; glucoseAutoDetect?: boolean }) => {
+      if (!incoming) return;
+      if (incoming.cardioAlarmPrefs) {
+        const nextPrefs = incoming.cardioAlarmPrefs;
+        if (JSON.stringify(cardioAlarmPrefsRef.current) !== JSON.stringify(nextPrefs)) {
+          setCardioAlarmPrefs(nextPrefs);
+          saveAlarmPrefs(nextPrefs);
+        }
+      }
+      if (typeof incoming.glucoseAutoDetect === 'boolean') {
+        setGlucoseAutoDetectEnabled(incoming.glucoseAutoDetect);
+        setGlucoseAutoDetect(incoming.glucoseAutoDetect);
+      }
+    },
+    []
+  );
+
   useEffect(() => saveProfile(profile), [profile]);
   useEffect(() => saveExercises(exercises), [exercises]);
   useEffect(() => saveBookmarks(bookmarks), [bookmarks]);
@@ -337,6 +429,8 @@ export default function App() {
   useEffect(() => savePhotos(photos), [photos]);
   useEffect(() => savePhotoFolders(photoFolders), [photoFolders]);
   useEffect(() => saveTemplates(templates), [templates]);
+  useEffect(() => saveAlarms(alarms), [alarms]);
+  useEffect(() => saveDeletedAlarmIds(deletedAlarmIds), [deletedAlarmIds]);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutState>(() =>
     loadDashboardLayout()
   );
@@ -391,9 +485,18 @@ export default function App() {
           setPhotoFolders(snap.photoFolders);
         }
         setTemplates(snap.templates);
+        if (Array.isArray(snap.alarms)) {
+          setAlarms(snap.alarms);
+        }
+        if (snap.deletedAlarmIds && typeof snap.deletedAlarmIds === 'object') {
+          setDeletedAlarmIds(snap.deletedAlarmIds);
+        }
         const cachedLayout = normalizeDashboardLayout(snap.dashboardLayout);
         if (cachedLayout) {
           setDashboardLayout(cachedLayout);
+        }
+        if (snap.settings) {
+          applySyncedSettings(snap.settings);
         }
       } else if (!hasSavedDashboardLayout()) {
         const cachedLayout = normalizeDashboardLayout(snap.dashboardLayout);
@@ -425,13 +528,16 @@ export default function App() {
         photos,
         photoFolders,
         templates,
+        alarms,
+        deletedAlarmIds,
         dashboardLayout,
+        settings: syncedSettings,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, alarms, deletedAlarmIds, dashboardLayout, syncedSettings]);
 
   const handleRefreshCache = useCallback(() => {
     void saveCacheSnapshot({
@@ -447,14 +553,17 @@ export default function App() {
       photos,
       photoFolders,
       templates,
+      alarms,
+      deletedAlarmIds,
       dashboardLayout,
+      settings: syncedSettings,
     }).then((meta) => {
       if (meta) {
         setCacheMeta(meta);
         notify('Cache local mis à jour.');
       }
     });
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, alarms, deletedAlarmIds, dashboardLayout, syncedSettings]);
 
   useEffect(() => {
     let active = true;
@@ -1256,6 +1365,333 @@ export default function App() {
     );
   };
 
+  // Smart alarm CRUD & global ringing/snooze scheduler
+  const handleAddAlarm = (alarm: SmartAlarm) => {
+    setAlarms((prev) => [...prev, alarm]);
+    setDeletedAlarmIds((prev) => {
+      if (!(alarm.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[alarm.id];
+      return next;
+    });
+    notify(`Alarme ajoutée (${formatAlarmTimeDisplay(alarm.time, profile.timeFormat ?? '24h')}).`);
+  };
+
+  const handleAddBatchAlarms = (batch: SmartAlarm[]) => {
+    if (batch.length === 0) return;
+    setAlarms((prev) => [...prev, ...batch]);
+    setDeletedAlarmIds((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const alarm of batch) {
+        if (alarm.id in next) {
+          delete next[alarm.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    notify(`${batch.length} alarmes alternées ajoutées.`);
+  };
+
+  const handleUpdateAlarm = (updated: SmartAlarm) => {
+    const previous = alarms.find((a) => a.id === updated.id);
+    const oldKey = previous?.customSoundKey;
+    const stillUsedByAnother =
+      oldKey &&
+      alarms.some((a) => a.id !== updated.id && a.customSoundKey === oldKey);
+    if (oldKey && oldKey !== updated.customSoundKey && !stillUsedByAnother) {
+      void deleteCustomAlarmAudio(oldKey);
+    }
+    setAlarms((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    setDeletedAlarmIds((prev) => {
+      if (!(updated.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[updated.id];
+      return next;
+    });
+    notify('Alarme mise à jour.');
+  };
+
+  const handleDeleteAlarm = (id: string) => {
+    const target = alarms.find((a) => a.id === id);
+    const deletedAt = new Date().toISOString();
+    const stillUsedByAnother =
+      target?.customSoundKey &&
+      alarms.some((a) => a.id !== id && a.customSoundKey === target.customSoundKey);
+    if (target?.customSoundKey && !stillUsedByAnother) {
+      void deleteCustomAlarmAudio(target.customSoundKey);
+    }
+    setAlarms((prev) => prev.filter((a) => a.id !== id));
+    setDeletedAlarmIds((prev) => ({ ...prev, [id]: deletedAt }));
+    snoozedAlarmsRef.current = snoozedAlarmsRef.current.filter((item) => item.alarm.id !== id);
+    if (ringingAlarm?.id === id) {
+      stopAlarmLoop();
+      setRingingAlarm(null);
+      setRingingIsTest(false);
+    }
+    notify('Alarme supprimée.');
+  };
+
+  const handleToggleAlarm = (id: string) => {
+    setAlarms((prev) =>
+      prev.map((a) =>
+        a.id === id ? { ...a, enabled: !a.enabled, updatedAt: new Date().toISOString() } : a
+      )
+    );
+  };
+
+  const handleToggleSkipAlarmDate = (id: string, ymd: string) => {
+    setAlarms((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const current = Array.isArray(a.skippedDates) ? a.skippedDates : [];
+        const has = current.includes(ymd);
+        const nextSkipped = has ? current.filter((d) => d !== ymd) : [...current, ymd];
+        notify(has ? `Alarme rétablie le ${ymd}.` : `Occurrence du ${ymd} ignorée.`);
+        return { ...a, skippedDates: nextSkipped, updatedAt: new Date().toISOString() };
+      })
+    );
+  };
+
+  const triggerRingingAlarm = useCallback(
+    (alarm: SmartAlarm, isTest = false) => {
+      setRingingAlarm(alarm);
+      setRingingIsTest(isTest);
+      const legacyCustomSoundName = !alarm.customSoundKey
+        ? loadAlarmPrefs().customSoundName
+        : null;
+      const resolvedCustomName = alarm.customSoundName ?? legacyCustomSoundName;
+      void startAlarmLoop(
+        {
+          soundId:
+            alarm.soundId === 'custom' && !resolvedCustomName ? 'classic' : alarm.soundId,
+          customSoundName: resolvedCustomName,
+          volume: alarm.volume,
+          vibrate: alarm.vibrate,
+          autoStopOnEnd: true,
+        },
+        {
+          progressiveVolume: alarm.progressiveVolume,
+          tag: `kinetik-alarm-${alarm.id}`,
+          customSoundKey: alarm.customSoundKey,
+        }
+      );
+      if (!isTest) {
+        fireAlarmNotification(
+          alarm.note || 'Alarme Kinetik',
+          `Il est ${formatAlarmTimeDisplay(alarm.time, profile.timeFormat ?? '24h')}`,
+          `kinetik-alarm-${alarm.id}`
+        );
+      }
+    },
+    [profile.timeFormat]
+  );
+
+  const handleTestAlarm = (alarm: SmartAlarm) => {
+    if (isNativeAndroidAlarm()) {
+      void testNativeAlarm(alarm).then((started) => {
+        if (!started) {
+          triggerRingingAlarm(alarm, true);
+        } else {
+          notify('Test de l’alarme native lancé.');
+        }
+      });
+      return;
+    }
+    triggerRingingAlarm(alarm, true);
+  };
+
+  const handleSnoozeAlarm = (alarm: SmartAlarm, minutes: number) => {
+    stopAlarmLoop();
+    setRingingAlarm(null);
+    if (!ringingIsTest) {
+      snoozedAlarmsRef.current.push({
+        alarm,
+        triggerAt: Date.now() + minutes * 60_000,
+      });
+      notify(`Alarme répétée dans ${minutes} min.`);
+    } else {
+      notify(`Aperçu : répétition simulée (+${minutes} min).`);
+    }
+    setRingingIsTest(false);
+  };
+
+  const handleDismissAlarm = (alarm: SmartAlarm) => {
+    stopAlarmLoop();
+    const wasTest = ringingIsTest;
+    setRingingAlarm(null);
+    setRingingIsTest(false);
+    if (wasTest) return;
+
+    const todayYmd = toLocalYmd(new Date());
+    const willAutoDelete = alarmsRef.current.some(
+      (a) => a.id === alarm.id && a.autoDeleteAfterUse
+    );
+    if (willAutoDelete) {
+      const deletedAt = new Date().toISOString();
+      setDeletedAlarmIds((prev) => ({ ...prev, [alarm.id]: deletedAt }));
+    }
+    setAlarms((prev) =>
+      prev
+        .map((a) => {
+          if (a.id !== alarm.id) return a;
+          if (a.autoDeleteAfterUse) return null;
+          const nextCount = (a.firedCount || 0) + 1;
+          const reachedCountLimit =
+            a.recurrencePreset === 'advanced' &&
+            a.advancedRecurrence.endType === 'count' &&
+            typeof a.advancedRecurrence.endCount === 'number' &&
+            a.advancedRecurrence.endCount > 0 &&
+            nextCount >= a.advancedRecurrence.endCount;
+          const shouldDisable = a.recurrencePreset === 'once' || reachedCountLimit;
+          return {
+            ...a,
+            firedCount: nextCount,
+            lastFiredDate: todayYmd,
+            enabled: shouldDisable ? false : a.enabled,
+            updatedAt: new Date().toISOString(),
+          };
+        })
+        .filter((a): a is SmartAlarm => a !== null)
+    );
+  };
+
+  const alarmsRef = useRef(alarms);
+  alarmsRef.current = alarms;
+  const ringingAlarmRef = useRef(ringingAlarm);
+  ringingAlarmRef.current = ringingAlarm;
+
+  // Native Android AlarmManager bridge: pull pending updates BEFORE pushing local state
+  // so fired counts / auto-deletes recorded while the app was closed are never overwritten.
+  useEffect(() => {
+    if (!isNativeAndroidAlarm()) return;
+    let active = true;
+
+    const reconcileNativeAlarms = async (shouldSyncAfterAck: boolean) => {
+      const updates = await ackNativeAlarmUpdates();
+      if (!active) return;
+      let effectiveAlarms = alarmsRef.current;
+      if (updates.length > 0) {
+        const applied = applyNativeAlarmUpdates(effectiveAlarms, updates);
+        const deletedFromNative = updates.filter((u) => u.action === 'delete' && u.id);
+        if (deletedFromNative.length > 0) {
+          const nowIso = new Date().toISOString();
+          setDeletedAlarmIds((prev) => {
+            const next = { ...prev };
+            for (const upd of deletedFromNative) {
+              next[upd.id] = nowIso;
+            }
+            return next;
+          });
+        }
+        if (applied.changed) {
+          effectiveAlarms = applied.alarms;
+          setAlarms(applied.alarms);
+        }
+      }
+      nativeAlarmAckedRef.current = true;
+      if (shouldSyncAfterAck) {
+        const status = await syncAlarmsToNative(effectiveAlarms);
+        if (active && status) setNativeAlarmStatus(status);
+      } else {
+        const status = await getNativeAlarmStatus();
+        if (active && status) setNativeAlarmStatus(status);
+      }
+    };
+
+    void reconcileNativeAlarms(true);
+
+    const onResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      void reconcileNativeAlarms(false);
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAndroidAlarm() || !nativeAlarmAckedRef.current) return;
+    void syncAlarmsToNative(alarms).then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, [alarms]);
+
+  const handleRequestExactAlarm = useCallback(() => {
+    void requestExactAlarmPermission().then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, []);
+
+  const handleRequestNativeAlarmNotifications = useCallback(() => {
+    void requestNativeAlarmNotificationPermission().then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, []);
+
+  const handleRequestNativeAlarmBatteryOpt = useCallback(() => {
+    void requestNativeAlarmBatteryOpt().then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, []);
+
+  const handleRequestFullScreenIntent = useCallback(() => {
+    void requestFullScreenIntentPermission().then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, []);
+
+  // JS foreground scheduler (web/PWA/desktop only — Android APK uses native AlarmManager)
+  useEffect(() => {
+    if (isNativeAndroidAlarm()) return;
+
+    const checkDueAlarms = () => {
+      if (ringingAlarmRef.current) return;
+      const now = new Date();
+      const nowMs = now.getTime();
+
+      // 1) Check due snoozed alarms first
+      const dueSnoozeIdx = snoozedAlarmsRef.current.findIndex((item) => nowMs >= item.triggerAt);
+      if (dueSnoozeIdx >= 0) {
+        const [due] = snoozedAlarmsRef.current.splice(dueSnoozeIdx, 1);
+        triggerRingingAlarm(due.alarm, false);
+        return;
+      }
+
+      // 2) Check scheduled alarms matching the current local date + minute
+      const todayYmd = toLocalYmd(now);
+      const curHour = now.getHours();
+      const curMin = now.getMinutes();
+      const minuteKeyPrefix = `${todayYmd}T${String(curHour).padStart(2, '0')}:${String(curMin).padStart(2, '0')}`;
+
+      for (const alarm of alarmsRef.current) {
+        if (!alarm.enabled) continue;
+        const { hour, minute } = parseHHMM(alarm.time);
+        if (hour !== curHour || minute !== curMin) continue;
+        if (!isAlarmActiveOnDate(alarm, todayYmd)) continue;
+        const fireKey = `${alarm.id}::${minuteKeyPrefix}`;
+        if (firedAlarmKeysRef.current.has(fireKey)) continue;
+        firedAlarmKeysRef.current.add(fireKey);
+        triggerRingingAlarm(alarm, false);
+        break;
+      }
+    };
+
+    const interval = window.setInterval(checkDueAlarms, 5_000);
+    document.addEventListener('visibilitychange', checkDueAlarms);
+    window.addEventListener('focus', checkDueAlarms);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', checkDueAlarms);
+      window.removeEventListener('focus', checkDueAlarms);
+    };
+  }, [triggerRingingAlarm]);
+
   const handleDeleteWorkoutSets = (
     targets: Array<{ workoutId: string; logId: string; setId: string }>
   ) => {
@@ -1374,7 +1810,10 @@ export default function App() {
           photoFolders,
           exercises,
           templates,
+          alarms,
+          deletedAlarmIds,
           dashboardLayout,
+          settings: syncedSettings,
           photoFileMap: mediaResult.photoFileMap,
         });
         const targetFileId =
@@ -1391,9 +1830,30 @@ export default function App() {
               // Save a rolling safety snapshot before merging/overwriting
               void uploadSafetyBackup(token, remotePayload);
               const { payload: merged, summary } = mergeSyncPayloads(payload, remotePayload);
-              if (summary.addedFromRemote > 0 || summary.updatedFromRemote > 0) {
+              const mergedLayout =
+                normalizeDashboardLayout(merged.dashboardLayout) ?? dashboardLayout;
+              const mergedProfileChanged =
+                JSON.stringify(merged.profile) !== JSON.stringify(profile);
+              const mergedLayoutChanged =
+                JSON.stringify(mergedLayout) !== JSON.stringify(dashboardLayout);
+              const mergedSettingsChanged =
+                JSON.stringify(merged.settings ?? {}) !== JSON.stringify(syncedSettings);
+              const mergedDeletedChanged =
+                JSON.stringify(merged.deletedAlarmIds ?? {}) !== JSON.stringify(deletedAlarmIds);
+              if (
+                summary.addedFromRemote > 0 ||
+                summary.updatedFromRemote > 0 ||
+                mergedProfileChanged ||
+                mergedLayoutChanged ||
+                mergedSettingsChanged ||
+                mergedDeletedChanged
+              ) {
                 payloadToUpload = merged;
                 skipAutoSyncRef.current = true;
+                if (mergedProfileChanged) setProfile(merged.profile);
+                if (mergedLayoutChanged) setDashboardLayout(mergedLayout);
+                if (mergedSettingsChanged) applySyncedSettings(merged.settings);
+                if (mergedDeletedChanged) setDeletedAlarmIds(merged.deletedAlarmIds ?? {});
                 setWorkouts(merged.workouts);
                 setCardio(merged.cardio);
                 setPedometer(merged.pedometer ?? []);
@@ -1403,8 +1863,12 @@ export default function App() {
                 setPhotos(merged.photos);
                 setPhotoFolders(merged.photoFolders ?? []);
                 setTemplates(merged.templates ?? []);
+                if (Array.isArray(merged.alarms)) setAlarms(merged.alarms);
                 setBookmarks(merged.bookmarks);
-                mergeNote = ` · fusion intelligente (${summary.addedFromRemote} ajout${summary.addedFromRemote > 1 ? 's' : ''})`;
+                mergeNote =
+                  summary.addedFromRemote > 0
+                    ? ` · fusion intelligente (${summary.addedFromRemote} ajout${summary.addedFromRemote > 1 ? 's' : ''})`
+                    : ' · fusion intelligente';
               }
             }
           } catch {
@@ -1414,19 +1878,23 @@ export default function App() {
 
         const meta = await uploadSyncPayload(token, payloadToUpload, targetFileId);
         const cacheSnapMeta = await saveCacheSnapshot({
-          profile,
+          profile: payloadToUpload.profile,
           exercises,
-          bookmarks,
-          workouts,
-          cardio,
-          pedometer,
-          weights,
-          glucose,
-          measurements,
-          photos,
-          photoFolders,
-          templates,
-          dashboardLayout,
+          bookmarks: payloadToUpload.bookmarks,
+          workouts: payloadToUpload.workouts,
+          cardio: payloadToUpload.cardio,
+          pedometer: payloadToUpload.pedometer ?? [],
+          weights: payloadToUpload.weights,
+          glucose: payloadToUpload.glucose ?? [],
+          measurements: payloadToUpload.measurements ?? [],
+          photos: payloadToUpload.photos,
+          photoFolders: payloadToUpload.photoFolders ?? [],
+          templates: payloadToUpload.templates ?? [],
+          alarms: payloadToUpload.alarms ?? [],
+          deletedAlarmIds: payloadToUpload.deletedAlarmIds ?? deletedAlarmIds,
+          dashboardLayout:
+            normalizeDashboardLayout(payloadToUpload.dashboardLayout) ?? dashboardLayout,
+          settings: payloadToUpload.settings ?? syncedSettings,
         });
         if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
         setDriveRemoteFile(meta);
@@ -1497,7 +1965,11 @@ export default function App() {
       photoFolders,
       exercises,
       templates,
+      alarms,
+      deletedAlarmIds,
       dashboardLayout,
+      syncedSettings,
+      applySyncedSettings,
       driveRemoteFile,
       handleDriveError,
     ]
@@ -1537,7 +2009,10 @@ export default function App() {
           photoFolders,
           exercises,
           templates,
+          alarms,
+          deletedAlarmIds,
           dashboardLayout,
+          settings: syncedSettings,
         });
         // Use the last real sync timestamp when there are no unsynced local edits
         // so newer remote profile/layout/image settings win safely.
@@ -1571,6 +2046,11 @@ export default function App() {
           merged.bookmarks.some((id, idx) => id !== bookmarks[idx]);
         const layoutChanged =
           JSON.stringify(nextDashboardLayout) !== JSON.stringify(dashboardLayout);
+        const settingsChanged =
+          Boolean(merged.settings) &&
+          JSON.stringify(merged.settings) !== JSON.stringify(syncedSettings);
+        const deletedChanged =
+          JSON.stringify(merged.deletedAlarmIds ?? {}) !== JSON.stringify(deletedAlarmIds);
         const exercisesChanged =
           nextExercises.length !== exercises.length ||
           nextExercises.some(
@@ -1585,12 +2065,18 @@ export default function App() {
           profileChanged ||
           bookmarksChanged ||
           layoutChanged ||
+          settingsChanged ||
+          deletedChanged ||
           exercisesChanged;
 
         if (hasAnyDataChange) {
           skipAutoSyncRef.current = true;
           if (profileChanged) setProfile(merged.profile);
           if (bookmarksChanged) setBookmarks(merged.bookmarks);
+          if (deletedChanged) setDeletedAlarmIds(merged.deletedAlarmIds ?? {});
+          if (recordsChanged || deletedChanged) {
+            if (Array.isArray(merged.alarms)) setAlarms(merged.alarms);
+          }
           if (recordsChanged) {
             setWorkouts(merged.workouts);
             setCardio(merged.cardio);
@@ -1603,6 +2089,7 @@ export default function App() {
             setTemplates(merged.templates ?? []);
           }
           if (layoutChanged) setDashboardLayout(nextDashboardLayout);
+          if (settingsChanged) applySyncedSettings(merged.settings);
           if (exercisesChanged) setExercises(nextExercises);
         }
 
@@ -1619,7 +2106,10 @@ export default function App() {
           photos: recordsChanged ? merged.photos : photos,
           photoFolders: recordsChanged ? (merged.photoFolders ?? []) : photoFolders,
           templates: recordsChanged ? (merged.templates ?? []) : templates,
+          alarms: recordsChanged || deletedChanged ? (merged.alarms ?? []) : alarms,
+          deletedAlarmIds: deletedChanged ? (merged.deletedAlarmIds ?? {}) : deletedAlarmIds,
           dashboardLayout: layoutChanged ? nextDashboardLayout : dashboardLayout,
+          settings: settingsChanged ? merged.settings : syncedSettings,
         });
         if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
 
@@ -1692,7 +2182,11 @@ export default function App() {
       photoFolders,
       exercises,
       templates,
+      alarms,
+      deletedAlarmIds,
       dashboardLayout,
+      syncedSettings,
+      applySyncedSettings,
       handleDriveError,
     ]
   );
@@ -1752,7 +2246,10 @@ export default function App() {
         photos,
         photoFolders,
         templates,
+        alarms,
+        deletedAlarmIds,
         dashboardLayout,
+        settings: syncedSettings,
       }).then((meta) => {
         if (meta) setCacheMeta(meta);
       });
@@ -1803,6 +2300,11 @@ export default function App() {
         ? payload.photoFolders
         : photoFolders;
       const nextTemplates = Array.isArray(payload.templates) ? payload.templates : templates;
+      const nextAlarms = Array.isArray(payload.alarms) ? payload.alarms : alarms;
+      const nextDeletedAlarmIds =
+        payload.deletedAlarmIds && typeof payload.deletedAlarmIds === 'object'
+          ? payload.deletedAlarmIds
+          : {};
       const nextDashboardLayout =
         normalizeDashboardLayout(payload.dashboardLayout) ?? dashboardLayout;
 
@@ -1828,8 +2330,15 @@ export default function App() {
       if (Array.isArray(payload.templates)) {
         setTemplates(nextTemplates);
       }
+      if (Array.isArray(payload.alarms)) {
+        setAlarms(nextAlarms);
+      }
+      setDeletedAlarmIds(nextDeletedAlarmIds);
       if (payload.dashboardLayout) {
         setDashboardLayout(nextDashboardLayout);
+      }
+      if (payload.settings) {
+        applySyncedSettings(payload.settings);
       }
       const lastPerf = payload.exerciseLastPerformed || {};
       const customImages = payload.customExerciseImages || {};
@@ -1860,7 +2369,10 @@ export default function App() {
         photos: nextPhotos,
         photoFolders: nextPhotoFolders,
         templates: nextTemplates,
+        alarms: nextAlarms,
+        deletedAlarmIds: nextDeletedAlarmIds,
         dashboardLayout: nextDashboardLayout,
+        settings: payload.settings ?? syncedSettings,
       });
       if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
 
@@ -1916,7 +2428,10 @@ export default function App() {
       photos,
       photoFolders,
       templates,
+      alarms,
+      deletedAlarmIds,
       dashboardLayout,
+      settings: syncedSettings,
     });
     downloadLocalBackup(backup);
     notify('Sauvegarde JSON téléchargée.');
@@ -1943,7 +2458,10 @@ export default function App() {
         customExerciseImages: {},
         exerciseLastPerformed: {},
         templates,
+        alarms,
+        deletedAlarmIds,
         dashboardLayout,
+        settings: syncedSettings,
       };
       const incomingAsPayload: DriveSyncPayload = {
         schemaVersion: 1,
@@ -1962,7 +2480,10 @@ export default function App() {
         customExerciseImages: parsed.customExerciseImages,
         exerciseLastPerformed: parsed.exerciseLastPerformed,
         templates: parsed.templates,
+        alarms: parsed.alarms,
+        deletedAlarmIds: parsed.deletedAlarmIds,
         dashboardLayout: parsed.dashboardLayout,
+        settings: parsed.settings,
       };
       const { payload: merged, summary } = mergeSyncPayloads(localAsPayload, incomingAsPayload);
       skipAutoSyncRef.current = true;
@@ -1977,9 +2498,14 @@ export default function App() {
       setPhotos(merged.photos);
       setPhotoFolders(merged.photoFolders ?? []);
       setTemplates(merged.templates ?? []);
+      if (Array.isArray(merged.alarms)) setAlarms(merged.alarms);
+      setDeletedAlarmIds(merged.deletedAlarmIds ?? {});
       if (merged.dashboardLayout) {
         const nextLayout = normalizeDashboardLayout(merged.dashboardLayout);
         if (nextLayout) setDashboardLayout(nextLayout);
+      }
+      if (merged.settings) {
+        applySyncedSettings(merged.settings);
       }
       const lastPerf = merged.exerciseLastPerformed || {};
       const customImages = merged.customExerciseImages || {};
@@ -2035,7 +2561,7 @@ export default function App() {
     }, 1800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, dashboardLayout]);
+  }, [profile, exercises, bookmarks, workouts, cardio, pedometer, weights, glucose, measurements, photos, photoFolders, templates, alarms, deletedAlarmIds, dashboardLayout, syncedSettings]);
 
   // Flush queued local-cache changes as soon as Wi-Fi / mobile data returns & Drive is ready
   useEffect(() => {
@@ -2074,7 +2600,7 @@ export default function App() {
           {/* Zone 2: Clean single-line typography nav links (desktop) */}
           <nav
             aria-label="Navigation principale"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-5 lg:gap-7 text-sm font-medium"
           >
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -2297,6 +2823,25 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'alarms' && (
+              <AlarmsView
+                alarms={alarms}
+                timeFormat={profile.timeFormat ?? '24h'}
+                nativeStatus={nativeAlarmStatus}
+                onRequestExactAlarm={handleRequestExactAlarm}
+                onRequestNativeNotifications={handleRequestNativeAlarmNotifications}
+                onRequestBatteryOpt={handleRequestNativeAlarmBatteryOpt}
+                onRequestFullScreenIntent={handleRequestFullScreenIntent}
+                onAddAlarm={handleAddAlarm}
+                onUpdateAlarm={handleUpdateAlarm}
+                onDeleteAlarm={handleDeleteAlarm}
+                onToggleAlarm={handleToggleAlarm}
+                onToggleSkipDate={handleToggleSkipAlarmDate}
+                onAddBatchAlarms={handleAddBatchAlarms}
+                onTestAlarm={handleTestAlarm}
+              />
+            )}
+
             {activeTab === 'settings' && (
               <SettingsView
                 profile={profile}
@@ -2359,6 +2904,7 @@ export default function App() {
                     glucose: glucose.length,
                     measurements: measurements.length,
                     photos: photos.length,
+                    alarms: alarms.length,
                     bookmarks: bookmarks.length,
                     customExercises: exercises.filter((e) => e.isCustom).length,
                   },
@@ -2382,7 +2928,7 @@ export default function App() {
       {/* Mobile Bottom Tab Bar (60px height + 56px header = 116px <= 15% cap) */}
       <nav
         aria-label="Navigation mobile"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-safe bg-white/95 backdrop-blur-md border-t border-[#E5E9F0] grid grid-cols-6 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-safe bg-white/95 backdrop-blur-md border-t border-[#E5E9F0] grid grid-cols-7 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -2469,6 +3015,16 @@ export default function App() {
             isOpen={releaseNotesOpen}
             onClose={() => setReleaseNotesOpen(false)}
             currentVersion={__APP_VERSION__}
+          />
+        )}
+
+        {ringingAlarm && (
+          <AlarmRingingModal
+            alarm={ringingAlarm}
+            isTest={ringingIsTest}
+            timeFormat={profile.timeFormat ?? '24h'}
+            onSnooze={handleSnoozeAlarm}
+            onDismiss={handleDismissAlarm}
           />
         )}
       </Suspense>

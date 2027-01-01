@@ -6,12 +6,14 @@ import type {
   PedometerEntry,
   PhotoFolder,
   ProgressPhoto,
+  SmartAlarm,
   UserProfile,
   WeightEntry,
   WorkoutSession,
   WorkoutTemplate,
 } from '../types';
 import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
+import type { SyncedSettings } from './googleDriveSync';
 
 export interface LocalBackupFile {
   app: 'Kinetik';
@@ -31,7 +33,10 @@ export interface LocalBackupFile {
   customExerciseImages: Record<string, string>;
   exerciseLastPerformed: Record<string, string>;
   templates: WorkoutTemplate[];
+  alarms?: SmartAlarm[];
+  deletedAlarmIds?: Record<string, string>;
   dashboardLayout?: DashboardLayoutState;
+  settings?: SyncedSettings;
 }
 
 export function buildLocalBackup(state: {
@@ -47,7 +52,10 @@ export function buildLocalBackup(state: {
   photos: ProgressPhoto[];
   photoFolders: PhotoFolder[];
   templates: WorkoutTemplate[];
+  alarms?: SmartAlarm[];
+  deletedAlarmIds?: Record<string, string>;
   dashboardLayout?: DashboardLayoutState;
+  settings?: SyncedSettings;
 }): LocalBackupFile {
   const customExercises = state.exercises.filter((e) => e.isCustom);
   const customExerciseImages: Record<string, string> = {};
@@ -78,7 +86,12 @@ export function buildLocalBackup(state: {
     customExerciseImages,
     exerciseLastPerformed,
     templates: state.templates,
+    alarms: state.alarms ?? [],
+    ...(state.deletedAlarmIds && Object.keys(state.deletedAlarmIds).length > 0
+      ? { deletedAlarmIds: state.deletedAlarmIds }
+      : {}),
     ...(state.dashboardLayout ? { dashboardLayout: state.dashboardLayout } : {}),
+    ...(state.settings ? { settings: state.settings } : {}),
   };
 }
 
@@ -103,7 +116,8 @@ export function parseLocalBackup(rawJson: string): LocalBackupFile {
     !Array.isArray(obj.workouts) &&
     !Array.isArray(obj.cardio) &&
     !Array.isArray(obj.weights) &&
-    !Array.isArray(obj.glucose)
+    !Array.isArray(obj.glucose) &&
+    !Array.isArray(obj.alarms)
   ) {
     throw new Error('Aucune donnée Kinetik reconnue dans ce fichier.');
   }
@@ -132,7 +146,13 @@ export function parseLocalBackup(rawJson: string): LocalBackupFile {
         ? obj.exerciseLastPerformed
         : {},
     templates: Array.isArray(obj.templates) ? obj.templates : [],
+    alarms: Array.isArray(obj.alarms) ? obj.alarms : [],
+    deletedAlarmIds:
+      obj.deletedAlarmIds && typeof obj.deletedAlarmIds === 'object' && !Array.isArray(obj.deletedAlarmIds)
+        ? obj.deletedAlarmIds
+        : undefined,
     dashboardLayout: obj.dashboardLayout,
+    settings: obj.settings && typeof obj.settings === 'object' ? obj.settings : undefined,
   };
 }
 
