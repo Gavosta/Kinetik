@@ -3,13 +3,14 @@ package com.kinetik.app;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.PowerManager;
 
 import org.json.JSONObject;
 
 /**
- * Receives exact triggers from AlarmManager.setAlarmClock().
- * Fires even when the app is completely closed, then launches AlarmForegroundService
- * and immediately schedules the next recurrence occurrence so future alarms never miss.
+ * Backward-compatibility receiver for any pre-update broadcast alarms.
+ * New alarms are scheduled directly as AlarmRingingActivity PendingIntents via
+ * AlarmManager.setAlarmClock(). Never posts a notification.
  */
 public class AlarmTriggerReceiver extends BroadcastReceiver {
     @Override
@@ -19,18 +20,28 @@ public class AlarmTriggerReceiver extends BroadcastReceiver {
         boolean isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false);
         if (alarmId == null || alarmId.isEmpty()) return;
 
-        JSONObject alarm = AlarmScheduler.findAlarmById(context, alarmId);
-        if (alarm == null) return;
-        if (!isSnooze && !alarm.optBoolean("enabled", false)) return;
-
-        // Immediately schedule the next recurrence for repeating alarms before starting playback
-        if (!isSnooze) {
-            AlarmScheduler.rescheduleAll(context);
-        }
-
+        PowerManager.WakeLock wakeLock = null;
         try {
-            AlarmScheduler.startAlarmService(context, alarm, false);
+            PowerManager pm = (PowerManager) context.getApplicationContext().getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kinetik:alarm_trigger_wl");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire(10_000L);
+            }
+
+            JSONObject alarm = AlarmScheduler.findAlarmById(context, alarmId);
+            if (alarm == null) return;
+            if (!isSnooze && !alarm.optBoolean("enabled", false)) return;
+
+            AlarmScheduler.launchAlarmRinging(context, alarm, false, isSnooze);
         } catch (Exception ignored) {
+        } finally {
+            if (wakeLock != null) {
+                try {
+                    if (wakeLock.isHeld()) wakeLock.release();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 }

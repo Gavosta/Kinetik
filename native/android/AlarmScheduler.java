@@ -5,11 +5,10 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.util.Base64;
-
-import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,8 +33,11 @@ public final class AlarmScheduler {
     public static final String PREFS_NAME = "kinetik_native_alarms_v1";
     private static final String AUDIO_DIR_NAME = "alarm_audio";
     private static final String KEY_ALARMS_JSON = "alarms_json";
+    private static final String KEY_SNOOZES_JSON = "snoozes_json";
     private static final String KEY_PENDING_UPDATES = "pending_updates_json";
     private static final String KEY_SCHEDULED_IDS = "scheduled_request_codes";
+    private static final String KEY_SCHEDULED_KEYS = "scheduled_alarm_keys";
+    public static final String ACTION_ALARM_TRIGGER = "com.kinetik.app.ACTION_ALARM_TRIGGER";
     public static final String EXTRA_ALARM_ID = "alarm_id";
     public static final String EXTRA_ALARM_JSON = "alarm_json";
     public static final String EXTRA_IS_SNOOZE = "is_snooze";
@@ -200,7 +202,7 @@ public final class AlarmScheduler {
     }
 
     public static void saveAlarms(Context context, JSONArray alarms) {
-        getPrefs(context).edit().putString(KEY_ALARMS_JSON, alarms.toString()).apply();
+        getPrefs(context).edit().putString(KEY_ALARMS_JSON, alarms.toString()).commit();
     }
 
     public static JSONObject findAlarmById(Context context, String alarmId) {
@@ -224,13 +226,13 @@ public final class AlarmScheduler {
             list = new JSONArray();
         }
         list.put(update);
-        prefs.edit().putString(KEY_PENDING_UPDATES, list.toString()).apply();
+        prefs.edit().putString(KEY_PENDING_UPDATES, list.toString()).commit();
     }
 
     public static JSONArray consumePendingUpdates(Context context) {
         SharedPreferences prefs = getPrefs(context);
         String raw = prefs.getString(KEY_PENDING_UPDATES, "[]");
-        prefs.edit().putString(KEY_PENDING_UPDATES, "[]").apply();
+        prefs.edit().putString(KEY_PENDING_UPDATES, "[]").commit();
         try {
             return new JSONArray(raw);
         } catch (Exception e) {
@@ -256,11 +258,51 @@ public final class AlarmScheduler {
         return isSnooze ? (positive | 0x40000000) : positive;
     }
 
-    private static PendingIntent buildTriggerPendingIntent(Context context, String alarmId, boolean isSnooze, int flags) {
-        Intent intent = new Intent(context, AlarmTriggerReceiver.class);
-        intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
+    private static Uri buildAlarmDataUri(String alarmId, boolean isSnooze) {
+        String safeId = Uri.encode(alarmId == null ? "alarm" : alarmId);
+        return Uri.parse("kinetik://alarm/" + safeId + (isSnooze ? "/snooze" : ""));
+    }
+
+    private static String scheduledEntryKey(String alarmId, boolean isSnooze) {
+        return (isSnooze ? "S:" : "A:") + (alarmId == null ? "" : alarmId);
+    }
+
+    private static PendingIntent buildActivityTriggerPendingIntent(
+            Context context,
+            JSONObject alarm,
+            String alarmId,
+            boolean isSnooze,
+            int flags
+    ) {
+        Intent intent = new Intent(context, AlarmRingingActivity.class);
+        intent.setAction(ACTION_ALARM_TRIGGER);
+        intent.setData(buildAlarmDataUri(alarmId, isSnooze));
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+        );
         intent.putExtra(EXTRA_ALARM_ID, alarmId);
         intent.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+        if (alarm != null) {
+            intent.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+        }
+        int reqCode = requestCodeForAlarm(alarmId, isSnooze);
+        int piFlags = flags;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(context, reqCode, intent, piFlags);
+    }
+
+    private static PendingIntent buildLegacyBroadcastPendingIntent(Context context, String alarmId, boolean isSnooze, int flags) {
+        Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+        intent.setAction(ACTION_ALARM_TRIGGER);
+        if (alarmId != null) {
+            intent.putExtra(EXTRA_ALARM_ID, alarmId);
+            intent.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+        }
         int reqCode = requestCodeForAlarm(alarmId, isSnooze);
         int piFlags = flags;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -279,76 +321,110 @@ public final class AlarmScheduler {
         return PendingIntent.getActivity(context, requestCodeForAlarm(alarmId, false), showIntent, piFlags);
     }
 
-    public static void cancelAlarm(Context context, String alarmId) {
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null || alarmId == null) return;
-        PendingIntent pi = buildTriggerPendingIntent(context, alarmId, false, PendingIntent.FLAG_NO_CREATE);
-        if (pi != null) {
-            am.cancel(pi);
-            pi.cancel();
+    private static void cancelSingleScheduledEntry(AlarmManager am, Context context, String alarmId, boolean isSnooze) {
+        if (am == null || alarmId == null || alarmId.isEmpty()) return;
+        try {
+            PendingIntent actPi = buildActivityTriggerPendingIntent(context, null, alarmId, isSnooze, PendingIntent.FLAG_NO_CREATE);
+            if (actPi != null) {
+                am.cancel(actPi);
+                actPi.cancel();
+            }
+        } catch (Exception ignored) {
         }
-        PendingIntent snoozePi = buildTriggerPendingIntent(context, alarmId, true, PendingIntent.FLAG_NO_CREATE);
-        if (snoozePi != null) {
-            am.cancel(snoozePi);
-            snoozePi.cancel();
+        try {
+            PendingIntent legacyPi = buildLegacyBroadcastPendingIntent(context, alarmId, isSnooze, PendingIntent.FLAG_NO_CREATE);
+            if (legacyPi != null) {
+                am.cancel(legacyPi);
+                legacyPi.cancel();
+            }
+        } catch (Exception ignored) {
         }
     }
 
-    private static void cancelNonSnoozeScheduled(Context context) {
+    private static JSONObject loadSnoozes(Context context) {
+        String raw = getPrefs(context).getString(KEY_SNOOZES_JSON, "{}");
+        try {
+            return new JSONObject(raw);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static void saveSnoozes(Context context, JSONObject snoozes) {
+        getPrefs(context).edit().putString(KEY_SNOOZES_JSON, snoozes.toString()).commit();
+    }
+
+    public static void clearSnooze(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.isEmpty()) return;
+        JSONObject snoozes = loadSnoozes(context);
+        if (snoozes.has(alarmId)) {
+            snoozes.remove(alarmId);
+            saveSnoozes(context, snoozes);
+        }
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            cancelSingleScheduledEntry(am, context, alarmId, true);
+        }
+    }
+
+    public static void cancelAlarm(Context context, String alarmId) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null || alarmId == null) return;
+        cancelSingleScheduledEntry(am, context, alarmId, false);
+        clearSnooze(context, alarmId);
+    }
+
+    private static void cancelLegacyBroadcasts(AlarmManager am, Context context) {
+        if (am == null) return;
         SharedPreferences prefs = getPrefs(context);
         Set<String> prevIds = prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet());
-        Set<String> retainedSnoozes = new HashSet<>();
-        if (am != null && prevIds != null) {
-            for (String codeStr : prevIds) {
-                try {
-                    int reqCode = Integer.parseInt(codeStr);
-                    if ((reqCode & 0x40000000) != 0) {
-                        retainedSnoozes.add(codeStr);
-                        continue;
-                    }
-                    Intent intent = new Intent(context, AlarmTriggerReceiver.class);
-                    intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
-                    int piFlags = PendingIntent.FLAG_NO_CREATE;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        piFlags |= PendingIntent.FLAG_IMMUTABLE;
-                    }
-                    PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
-                    if (pi != null) {
-                        am.cancel(pi);
-                        pi.cancel();
-                    }
-                } catch (Exception ignored) {
+        if (prevIds == null || prevIds.isEmpty()) return;
+        for (String codeStr : prevIds) {
+            try {
+                int reqCode = Integer.parseInt(codeStr);
+                Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+                intent.setAction(ACTION_ALARM_TRIGGER);
+                int piFlags = PendingIntent.FLAG_NO_CREATE;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
                 }
+                PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
+                if (pi != null) {
+                    am.cancel(pi);
+                    pi.cancel();
+                }
+            } catch (Exception ignored) {
             }
         }
-        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, retainedSnoozes).apply();
+        prefs.edit().remove(KEY_SCHEDULED_IDS).commit();
+    }
+
+    private static void cancelPreviousScheduledKeys(AlarmManager am, Context context, boolean includeSnoozes) {
+        SharedPreferences prefs = getPrefs(context);
+        Set<String> prevKeys = prefs.getStringSet(KEY_SCHEDULED_KEYS, Collections.emptySet());
+        Set<String> retained = new HashSet<>();
+        if (am != null && prevKeys != null) {
+            for (String entry : prevKeys) {
+                if (entry == null || entry.length() < 3) continue;
+                boolean isSnooze = entry.startsWith("S:");
+                String alarmId = entry.substring(2);
+                if (isSnooze && !includeSnoozes) {
+                    retained.add(entry);
+                    continue;
+                }
+                cancelSingleScheduledEntry(am, context, alarmId, isSnooze);
+            }
+        }
+        prefs.edit().putStringSet(KEY_SCHEDULED_KEYS, retained).commit();
     }
 
     public static void cancelAllScheduled(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        SharedPreferences prefs = getPrefs(context);
-        Set<String> prevIds = prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet());
-        if (am != null && prevIds != null) {
-            for (String codeStr : prevIds) {
-                try {
-                    int reqCode = Integer.parseInt(codeStr);
-                    Intent intent = new Intent(context, AlarmTriggerReceiver.class);
-                    intent.setAction("com.kinetik.app.ACTION_ALARM_TRIGGER");
-                    int piFlags = PendingIntent.FLAG_NO_CREATE;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        piFlags |= PendingIntent.FLAG_IMMUTABLE;
-                    }
-                    PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
-                    if (pi != null) {
-                        am.cancel(pi);
-                        pi.cancel();
-                    }
-                } catch (Exception ignored) {
-                }
-            }
+        if (am != null) {
+            cancelLegacyBroadcasts(am, context);
+            cancelPreviousScheduledKeys(am, context, true);
         }
-        prefs.edit().remove(KEY_SCHEDULED_IDS).apply();
+        saveSnoozes(context, new JSONObject());
     }
 
     public static void scheduleSnooze(Context context, JSONObject alarm, int minutes) {
@@ -358,16 +434,23 @@ public final class AlarmScheduler {
         if (alarmId.isEmpty()) return;
 
         long triggerAtMs = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
-        PendingIntent pi = buildTriggerPendingIntent(context, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent pi = buildActivityTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
         scheduleExactClock(context, am, triggerAtMs, alarmId, pi);
-        saveScheduledCode(context, requestCodeForAlarm(alarmId, true));
+
+        JSONObject snoozes = loadSnoozes(context);
+        try {
+            snoozes.put(alarmId, triggerAtMs);
+            saveSnoozes(context, snoozes);
+        } catch (Exception ignored) {
+        }
+        saveScheduledKey(context, scheduledEntryKey(alarmId, true));
     }
 
-    private static void saveScheduledCode(Context context, int code) {
+    private static void saveScheduledKey(Context context, String key) {
         SharedPreferences prefs = getPrefs(context);
-        Set<String> current = new HashSet<>(prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet()));
-        current.add(String.valueOf(code));
-        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, current).apply();
+        Set<String> current = new HashSet<>(prefs.getStringSet(KEY_SCHEDULED_KEYS, Collections.emptySet()));
+        current.add(key);
+        prefs.edit().putStringSet(KEY_SCHEDULED_KEYS, current).commit();
     }
 
     private static void scheduleExactClock(
@@ -398,16 +481,21 @@ public final class AlarmScheduler {
         }
     }
 
-    /** Reconciles all enabled alarms in AlarmManager (safe to call on sync, boot, update, or time change). */
+    /**
+     * Reconciles all enabled alarms AND unexpired persisted snoozes in AlarmManager
+     * (safe to call on sync, reboot, Direct Boot, unlock, update, or clock change).
+     */
     public static int rescheduleAll(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return 0;
 
-        cancelNonSnoozeScheduled(context);
+        // Clean up any pre-update broadcast alarms and prior activity schedules
+        cancelLegacyBroadcasts(am, context);
+        cancelPreviousScheduledKeys(am, context, true);
+
         JSONArray alarms = loadAlarms(context);
         long nowMs = System.currentTimeMillis();
-        SharedPreferences prefs = getPrefs(context);
-        Set<String> nextCodes = new HashSet<>(prefs.getStringSet(KEY_SCHEDULED_IDS, Collections.emptySet()));
+        Set<String> nextKeys = new HashSet<>();
         int scheduledCount = 0;
 
         for (int i = 0; i < alarms.length(); i++) {
@@ -419,13 +507,35 @@ public final class AlarmScheduler {
             long nextTriggerMs = computeNextTriggerMs(alarm, nowMs);
             if (nextTriggerMs <= nowMs) continue;
 
-            PendingIntent pi = buildTriggerPendingIntent(context, id, false, PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent pi = buildActivityTriggerPendingIntent(context, alarm, id, false, PendingIntent.FLAG_UPDATE_CURRENT);
             scheduleExactClock(context, am, nextTriggerMs, id, pi);
-            nextCodes.add(String.valueOf(requestCodeForAlarm(id, false)));
+            nextKeys.add(scheduledEntryKey(id, false));
             scheduledCount++;
         }
 
-        prefs.edit().putStringSet(KEY_SCHEDULED_IDS, nextCodes).apply();
+        // Re-register any persisted snoozes that haven't fired yet (survives device reboot!)
+        JSONObject snoozes = loadSnoozes(context);
+        JSONObject retainedSnoozes = new JSONObject();
+        JSONArray snoozeNames = snoozes.names();
+        if (snoozeNames != null) {
+            for (int i = 0; i < snoozeNames.length(); i++) {
+                String alarmId = snoozeNames.optString(i, null);
+                if (alarmId == null || alarmId.isEmpty()) continue;
+                long triggerAtMs = snoozes.optLong(alarmId, -1L);
+                if (triggerAtMs <= nowMs) continue;
+                JSONObject alarm = findAlarmById(context, alarmId);
+                if (alarm == null) continue;
+                PendingIntent snoozePi = buildActivityTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
+                scheduleExactClock(context, am, triggerAtMs, alarmId, snoozePi);
+                nextKeys.add(scheduledEntryKey(alarmId, true));
+                try {
+                    retainedSnoozes.put(alarmId, triggerAtMs);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        saveSnoozes(context, retainedSnoozes);
+        getPrefs(context).edit().putStringSet(KEY_SCHEDULED_KEYS, nextKeys).commit();
         return scheduledCount;
     }
 
@@ -441,11 +551,25 @@ public final class AlarmScheduler {
                 best = trigger;
             }
         }
+        JSONObject snoozes = loadSnoozes(context);
+        JSONArray snoozeNames = snoozes.names();
+        if (snoozeNames != null) {
+            for (int i = 0; i < snoozeNames.length(); i++) {
+                String alarmId = snoozeNames.optString(i, null);
+                if (alarmId == null || alarmId.isEmpty()) continue;
+                long trigger = snoozes.optLong(alarmId, -1L);
+                if (trigger > nowMs && (best < 0 || trigger < best)) {
+                    best = trigger;
+                }
+            }
+        }
         return best;
     }
 
     public static void handleAlarmDismissed(Context context, String alarmId) {
         if (alarmId == null || alarmId.isEmpty()) return;
+        clearSnooze(context, alarmId);
+
         JSONArray alarms = loadAlarms(context);
         JSONArray nextList = new JSONArray();
         String todayYmd = formatLocalYmd(Calendar.getInstance());
@@ -505,21 +629,50 @@ public final class AlarmScheduler {
         rescheduleAll(context);
     }
 
+    /**
+     * Wakes the screen and opens AlarmRingingActivity directly with zero notification.
+     * Audio and vibration are started inside AlarmPlayer.
+     */
+    public static void launchAlarmRinging(Context context, JSONObject alarm, boolean isTest, boolean isSnooze) {
+        if (context == null || alarm == null) return;
+        AlarmPlayer.cancelLegacyNotification(context);
+        if (!isTest) {
+            String alarmId = alarm.optString("id", "");
+            if (isSnooze) {
+                clearSnooze(context, alarmId);
+            } else {
+                rescheduleAll(context);
+            }
+        }
+        AlarmPlayer.wakeScreen(context);
+        AlarmPlayer.start(context, alarm);
+        try {
+            Intent fullScreen = new Intent(context, AlarmRingingActivity.class);
+            fullScreen.setAction(ACTION_ALARM_TRIGGER);
+            fullScreen.setData(buildAlarmDataUri(alarm.optString("id", isTest ? "test" : "alarm"), isSnooze));
+            fullScreen.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            );
+            fullScreen.putExtra(EXTRA_ALARM_ID, alarm.optString("id", isTest ? "test" : "alarm"));
+            fullScreen.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+            fullScreen.putExtra(EXTRA_IS_TEST, isTest);
+            fullScreen.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+            context.startActivity(fullScreen);
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void startAlarmService(Context context, JSONObject alarm, boolean isTest) {
-        Intent serviceIntent = new Intent(context, AlarmForegroundService.class);
-        serviceIntent.setAction(AlarmForegroundService.ACTION_START);
-        serviceIntent.putExtra(EXTRA_ALARM_ID, alarm.optString("id", "test"));
-        serviceIntent.putExtra(EXTRA_ALARM_JSON, alarm.toString());
-        serviceIntent.putExtra(EXTRA_IS_TEST, isTest);
-        ContextCompat.startForegroundService(context, serviceIntent);
+        launchAlarmRinging(context, alarm, isTest, false);
     }
 
     public static void stopAlarmService(Context context) {
-        Intent serviceIntent = new Intent(context, AlarmForegroundService.class);
-        serviceIntent.setAction(AlarmForegroundService.ACTION_STOP);
-        try {
-            context.startService(serviceIntent);
-        } catch (Exception ignored) {
+        AlarmPlayer.stop();
+        if (context != null) {
+            AlarmPlayer.cancelLegacyNotification(context);
         }
     }
 

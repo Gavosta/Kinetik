@@ -1,8 +1,6 @@
 package com.kinetik.app;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
-import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,7 +13,6 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -29,21 +26,33 @@ import java.util.Random;
 
 /**
  * Native full-screen lock-screen alarm UI built programmatically (zero XML layout dependency).
- * Works even when the WebView/Capacitor main app process was closed by the user or system.
+ * Turns the screen on directly over the lock screen without posting any notification and
+ * allows immediate Snooze or Dismiss without unlocking the phone first.
  */
 public class AlarmRingingActivity extends Activity {
     private JSONObject alarm;
     private boolean isTest = false;
+    private boolean isSnooze = false;
+    private boolean handledAction = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable holdTick;
     private long holdStartMs = 0L;
     private int mathResult = 0;
 
+    private final AlarmPlayer.AutoStopListener autoStopListener = () -> {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        closeActivityCleanly();
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureLockScreenWindow();
-        parseAlarmIntent(getIntent());
+        AlarmPlayer.setAutoStopListener(autoStopListener);
+        if (!handleIncomingAlarmIntent(getIntent())) {
+            closeActivityCleanly();
+            return;
+        }
         buildUi();
     }
 
@@ -51,13 +60,40 @@ public class AlarmRingingActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        parseAlarmIntent(intent);
+        configureLockScreenWindow();
+        handledAction = false;
+        if (!handleIncomingAlarmIntent(intent)) {
+            closeActivityCleanly();
+            return;
+        }
         buildUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        configureLockScreenWindow();
+        if (alarm != null && !handledAction) {
+            AlarmPlayer.wakeScreen(this);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        // Keep the ringing screen visible until the user explicitly taps Snooze or Dismiss
     }
 
     @Override
     protected void onDestroy() {
         cancelHoldTimer();
+        AlarmPlayer.clearAutoStopListener(autoStopListener);
+        if (isFinishing() && !handledAction && alarm != null) {
+            String myId = alarm.optString("id", "alarm");
+            if (myId.equals(AlarmPlayer.getActiveAlarmId())) {
+                AlarmPlayer.stop();
+            }
+        }
         super.onDestroy();
     }
 
@@ -66,31 +102,64 @@ public class AlarmRingingActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
-        } else {
-            getWindow().addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                            | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            );
         }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            if (km != null) {
-                try {
-                    km.requestDismissKeyguard(this, null);
-                } catch (Exception ignored) {
-                }
-            }
-        }
+        // Keep both legacy flags and keep-screen-on so every OEM turns the display on over lock screen
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        );
+        AlarmPlayer.wakeScreen(this);
     }
 
-    private void parseAlarmIntent(Intent intent) {
-        isTest = intent != null && intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false);
-        String raw = intent != null ? intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_JSON) : null;
-        try {
-            alarm = raw != null ? new JSONObject(raw) : new JSONObject();
-        } catch (Exception e) {
-            alarm = new JSONObject();
+    private boolean handleIncomingAlarmIntent(Intent intent) {
+        if (intent == null) return false;
+        isTest = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false);
+        isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false);
+        String alarmId = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID);
+        String raw = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_JSON);
+
+        JSONObject resolved = null;
+        if (!isTest && alarmId != null && !alarmId.isEmpty()) {
+            resolved = AlarmScheduler.findAlarmById(this, alarmId);
+        }
+        if (resolved == null && raw != null) {
+            try {
+                resolved = new JSONObject(raw);
+            } catch (Exception ignored) {
+            }
+        }
+        if (resolved == null) return false;
+
+        // If a non-snooze alarm was disabled or deleted before firing, exit quietly
+        if (!isTest && !isSnooze && !resolved.optBoolean("enabled", false)) {
+            return false;
+        }
+
+        alarm = resolved;
+        AlarmPlayer.cancelLegacyNotification(this);
+
+        if (!isTest) {
+            String resolvedId = alarm.optString("id", "");
+            if (isSnooze) {
+                AlarmScheduler.clearSnooze(this, resolvedId);
+            } else {
+                // Immediately schedule next recurrence so repeating alarms never miss
+                AlarmScheduler.rescheduleAll(this);
+            }
+        }
+
+        AlarmPlayer.start(this, alarm);
+        return true;
+    }
+
+    private void closeActivityCleanly() {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask();
+        } else {
+            finish();
         }
     }
 
@@ -331,20 +400,22 @@ public class AlarmRingingActivity extends Activity {
     }
 
     private void handleSnooze(int minutes) {
+        handledAction = true;
         cancelHoldTimer();
         AlarmScheduler.stopAlarmService(this);
-        if (!isTest) {
+        if (!isTest && alarm != null) {
             AlarmScheduler.scheduleSnooze(this, alarm, minutes);
         }
-        finish();
+        closeActivityCleanly();
     }
 
     private void handleDismiss() {
+        handledAction = true;
         cancelHoldTimer();
         AlarmScheduler.stopAlarmService(this);
-        if (!isTest) {
+        if (!isTest && alarm != null) {
             AlarmScheduler.handleAlarmDismissed(this, alarm.optString("id"));
         }
-        finish();
+        closeActivityCleanly();
     }
 }

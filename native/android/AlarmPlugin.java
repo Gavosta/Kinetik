@@ -43,6 +43,7 @@ public class AlarmPlugin extends Plugin {
         Context ctx = getContext();
         if (ctx != null) {
             try {
+                AlarmPlayer.cancelLegacyNotification(ctx);
                 AlarmScheduler.rescheduleAll(ctx);
             } catch (Exception ignored) {
             }
@@ -70,7 +71,7 @@ public class AlarmPlugin extends Plugin {
         out.put("fullScreenIntentAllowed", canUseFullScreenIntent(ctx));
         out.put("scheduledCount", scheduledCount);
         out.put("nextTriggerMs", AlarmScheduler.getSoonestTriggerMs(ctx));
-        out.put("ringing", AlarmForegroundService.isRunning());
+        out.put("ringing", AlarmPlayer.isRunning());
         return out;
     }
 
@@ -200,7 +201,7 @@ public class AlarmPlugin extends Plugin {
             call.reject("Paramètre alarm manquant");
             return;
         }
-        AlarmScheduler.startAlarmService(ctx, alarmObj, true);
+        AlarmScheduler.launchAlarmRinging(ctx, alarmObj, true, false);
         call.resolve(buildStatusObject(ctx, AlarmScheduler.rescheduleAll(ctx)));
     }
 
