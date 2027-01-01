@@ -114,11 +114,16 @@ import {
   toLocalYmd,
 } from './lib/alarmSchedule';
 import {
+  acquireAlarmWakeLock,
   deleteCustomAlarmAudio,
+  fireAlarmNotification,
+  installAlarmAudioAutoUnlock,
   loadAlarmPrefs,
+  releaseAlarmWakeLock,
   saveAlarmPrefs,
   startAlarmLoop,
   stopAlarmLoop,
+  unlockAlarmAudio,
   type CardioAlarmPrefs,
 } from './lib/cardioAlarm';
 import {
@@ -288,8 +293,21 @@ export default function App() {
   const nativeAlarmAckedRef = useRef(false);
   const [ringingAlarm, setRingingAlarm] = useState<SmartAlarm | null>(null);
   const [ringingIsTest, setRingingIsTest] = useState(false);
+  const [ringingAudioBlocked, setRingingAudioBlocked] = useState(false);
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
-  const snoozedAlarmsRef = useRef<Array<{ alarm: SmartAlarm; triggerAt: number }>>([]);
+  const snoozedAlarmsRef = useRef<Array<{ alarm: SmartAlarm; triggerAt: number }>>((() => {
+    try {
+      const raw = window.localStorage.getItem('kinetik_web_snoozes_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as Array<{ alarm: SmartAlarm; triggerAt: number }>;
+      const nowMs = Date.now();
+      return Array.isArray(parsed)
+        ? parsed.filter((x) => x && x.alarm && typeof x.triggerAt === 'number' && x.triggerAt > nowMs - 600_000)
+        : [];
+    } catch {
+      return [];
+    }
+  })());
   const [exerciseSubTab, setExerciseSubTab] = useState<'catalog' | 'lists'>('catalog');
 
   // Active strength workout state
@@ -1428,10 +1446,17 @@ export default function App() {
     setAlarms((prev) => prev.filter((a) => a.id !== id));
     setDeletedAlarmIds((prev) => ({ ...prev, [id]: deletedAt }));
     snoozedAlarmsRef.current = snoozedAlarmsRef.current.filter((item) => item.alarm.id !== id);
+    try {
+      window.localStorage.setItem('kinetik_web_snoozes_v1', JSON.stringify(snoozedAlarmsRef.current));
+    } catch {
+      // ignore storage errors
+    }
     if (ringingAlarm?.id === id) {
       stopAlarmLoop();
+      releaseAlarmWakeLock();
       setRingingAlarm(null);
       setRingingIsTest(false);
+      setRingingAudioBlocked(false);
     }
     notify('Alarme supprimée.');
   };
@@ -1457,32 +1482,58 @@ export default function App() {
     );
   };
 
+  const startAlarmSoundFor = useCallback(async (alarm: SmartAlarm): Promise<boolean> => {
+    const legacyCustomSoundName = !alarm.customSoundKey
+      ? loadAlarmPrefs().customSoundName
+      : null;
+    const resolvedCustomName = alarm.customSoundName ?? legacyCustomSoundName;
+    return startAlarmLoop(
+      {
+        soundId:
+          alarm.soundId === 'custom' && !resolvedCustomName ? 'classic' : alarm.soundId,
+        customSoundName: resolvedCustomName,
+        volume: alarm.volume,
+        vibrate: alarm.vibrate,
+        autoStopOnEnd: true,
+      },
+      {
+        progressiveVolume: alarm.progressiveVolume,
+        tag: `kinetik-alarm-${alarm.id}`,
+        customSoundKey: alarm.customSoundKey,
+      }
+    );
+  }, []);
+
   const triggerRingingAlarm = useCallback(
     (alarm: SmartAlarm, isTest = false) => {
       setRingingAlarm(alarm);
       setRingingIsTest(isTest);
-      const legacyCustomSoundName = !alarm.customSoundKey
-        ? loadAlarmPrefs().customSoundName
-        : null;
-      const resolvedCustomName = alarm.customSoundName ?? legacyCustomSoundName;
-      void startAlarmLoop(
-        {
-          soundId:
-            alarm.soundId === 'custom' && !resolvedCustomName ? 'classic' : alarm.soundId,
-          customSoundName: resolvedCustomName,
-          volume: alarm.volume,
-          vibrate: alarm.vibrate,
-          autoStopOnEnd: true,
-        },
-        {
-          progressiveVolume: alarm.progressiveVolume,
-          tag: `kinetik-alarm-${alarm.id}`,
-          customSoundKey: alarm.customSoundKey,
+      setRingingAudioBlocked(false);
+      void acquireAlarmWakeLock();
+      if (!isTest && !isNativeAndroidAlarm() && typeof document !== 'undefined' && document.hidden) {
+        fireAlarmNotification(
+          alarm.note?.trim() || 'Alarme Kinetik',
+          `${alarm.time} — Ouvrez Kinetik pour arrêter ou répéter.`,
+          `kinetik-alarm-${alarm.id}`
+        );
+      }
+      void startAlarmSoundFor(alarm).then((started) => {
+        if (!started && ringingAlarmRef.current?.id === alarm.id) {
+          setRingingAudioBlocked(true);
         }
-      );
+      });
     },
-    []
+    [startAlarmSoundFor]
   );
+
+  const handleEnableRingingAudio = useCallback(() => {
+    unlockAlarmAudio();
+    const current = ringingAlarmRef.current;
+    if (!current) return;
+    void startAlarmSoundFor(current).then((started) => {
+      setRingingAudioBlocked(!started);
+    });
+  }, [startAlarmSoundFor]);
 
   const handleTestAlarm = (alarm: SmartAlarm) => {
     if (isNativeAndroidAlarm()) {
@@ -1492,6 +1543,7 @@ export default function App() {
         }
         const started = await testNativeAlarm(alarm);
         if (!started) {
+          unlockAlarmAudio();
           triggerRingingAlarm(alarm, true);
         } else {
           notify('Test de l’alarme native lancé.');
@@ -1499,17 +1551,29 @@ export default function App() {
       })();
       return;
     }
+    unlockAlarmAudio();
     triggerRingingAlarm(alarm, true);
+  };
+
+  const persistWebSnoozes = () => {
+    try {
+      window.localStorage.setItem('kinetik_web_snoozes_v1', JSON.stringify(snoozedAlarmsRef.current));
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const handleSnoozeAlarm = (alarm: SmartAlarm, minutes: number) => {
     stopAlarmLoop();
+    releaseAlarmWakeLock();
     setRingingAlarm(null);
+    setRingingAudioBlocked(false);
     if (!ringingIsTest) {
       snoozedAlarmsRef.current.push({
         alarm,
         triggerAt: Date.now() + minutes * 60_000,
       });
+      persistWebSnoozes();
       notify(`Alarme répétée dans ${minutes} min.`);
     } else {
       notify(`Aperçu : répétition simulée (+${minutes} min).`);
@@ -1519,9 +1583,11 @@ export default function App() {
 
   const handleDismissAlarm = (alarm: SmartAlarm) => {
     stopAlarmLoop();
+    releaseAlarmWakeLock();
     const wasTest = ringingIsTest;
     setRingingAlarm(null);
     setRingingIsTest(false);
+    setRingingAudioBlocked(false);
     if (wasTest) return;
 
     const todayYmd = toLocalYmd(new Date());
@@ -1655,35 +1721,51 @@ export default function App() {
     });
   }, []);
 
-  // JS foreground scheduler (web/PWA/desktop only — Android APK uses native AlarmManager)
+  // JS foreground scheduler (web/iOS/PWA/desktop only — Android APK uses native AlarmManager)
   useEffect(() => {
     if (isNativeAndroidAlarm()) return;
+    const uninstallAutoUnlock = installAlarmAudioAutoUnlock();
 
     const checkDueAlarms = () => {
       if (ringingAlarmRef.current) return;
       const now = new Date();
       const nowMs = now.getTime();
 
-      // 1) Check due snoozed alarms first
+      // 1) Check due persisted snoozed alarms first
       const dueSnoozeIdx = snoozedAlarmsRef.current.findIndex((item) => nowMs >= item.triggerAt);
       if (dueSnoozeIdx >= 0) {
         const [due] = snoozedAlarmsRef.current.splice(dueSnoozeIdx, 1);
+        persistWebSnoozes();
         triggerRingingAlarm(due.alarm, false);
         return;
       }
 
-      // 2) Check scheduled alarms matching the current local date + minute
+      // 2) Check scheduled alarms matching today (exact minute OR 10-min catch-up if iOS throttled timer)
       const todayYmd = toLocalYmd(now);
-      const curHour = now.getHours();
-      const curMin = now.getMinutes();
-      const minuteKeyPrefix = `${todayYmd}T${String(curHour).padStart(2, '0')}:${String(curMin).padStart(2, '0')}`;
+      const curTotalMin = now.getHours() * 60 + now.getMinutes();
 
       for (const alarm of alarmsRef.current) {
         if (!alarm.enabled) continue;
-        const { hour, minute } = parseHHMM(alarm.time);
-        if (hour !== curHour || minute !== curMin) continue;
         if (!isAlarmActiveOnDate(alarm, todayYmd)) continue;
-        const fireKey = `${alarm.id}::${minuteKeyPrefix}`;
+        const { hour, minute } = parseHHMM(alarm.time);
+        const alarmTotalMin = hour * 60 + minute;
+        const diffMin = curTotalMin - alarmTotalMin;
+        if (diffMin < 0 || diffMin > 10) continue;
+        if (diffMin > 0) {
+          if (alarm.lastFiredDate === todayYmd) continue;
+          const scheduledMs = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate(),
+            hour,
+            minute,
+            0,
+            0
+          ).getTime();
+          const updatedMs = alarm.updatedAt ? Date.parse(alarm.updatedAt) : 0;
+          if (Number.isFinite(updatedMs) && updatedMs >= scheduledMs) continue;
+        }
+        const fireKey = `${alarm.id}::${todayYmd}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
         if (firedAlarmKeysRef.current.has(fireKey)) continue;
         firedAlarmKeysRef.current.add(fireKey);
         triggerRingingAlarm(alarm, false);
@@ -1691,10 +1773,12 @@ export default function App() {
       }
     };
 
-    const interval = window.setInterval(checkDueAlarms, 5_000);
+    checkDueAlarms();
+    const interval = window.setInterval(checkDueAlarms, 2_000);
     document.addEventListener('visibilitychange', checkDueAlarms);
     window.addEventListener('focus', checkDueAlarms);
     return () => {
+      uninstallAutoUnlock();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', checkDueAlarms);
       window.removeEventListener('focus', checkDueAlarms);
@@ -3031,6 +3115,8 @@ export default function App() {
           <AlarmRingingModal
             alarm={ringingAlarm}
             isTest={ringingIsTest}
+            audioBlocked={ringingAudioBlocked}
+            onEnableAudio={handleEnableRingingAudio}
             timeFormat={profile.timeFormat ?? '24h'}
             onSnooze={handleSnoozeAlarm}
             onDismiss={handleDismissAlarm}

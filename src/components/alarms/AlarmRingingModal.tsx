@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BellOff, Clock } from 'lucide-react';
+import { BellOff, Clock, Volume2 } from 'lucide-react';
 import type { SmartAlarm, TimeFormat } from '../../types';
 import { formatAlarmTimeDisplay } from '../../lib/alarmSchedule';
 import { AlarmIconTile } from './AlarmIcon';
@@ -7,6 +7,8 @@ import { AlarmIconTile } from './AlarmIcon';
 interface AlarmRingingModalProps {
   alarm: SmartAlarm | null;
   isTest?: boolean;
+  audioBlocked?: boolean;
+  onEnableAudio?: () => void;
   timeFormat: TimeFormat;
   onSnooze: (alarm: SmartAlarm, minutes: number) => void;
   onDismiss: (alarm: SmartAlarm) => void;
@@ -15,6 +17,8 @@ interface AlarmRingingModalProps {
 export function AlarmRingingModal({
   alarm,
   isTest = false,
+  audioBlocked = false,
+  onEnableAudio,
   timeFormat,
   onSnooze,
   onDismiss,
@@ -108,6 +112,17 @@ export function AlarmRingingModal({
             </p>
           </div>
         </div>
+
+        {audioBlocked && onEnableAudio && (
+          <button
+            type="button"
+            onClick={onEnableAudio}
+            className="w-full min-h-[48px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <Volume2 className="w-4 h-4" />
+            Activer le son de l’alarme
+          </button>
+        )}
 
         {/* Snooze actions */}
         <div className="space-y-2.5">

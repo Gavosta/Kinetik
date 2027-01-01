@@ -3,8 +3,12 @@ package com.kinetik.app;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.Ringtone;
 import android.media.RingtoneManager;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -20,7 +24,8 @@ import java.io.FileInputStream;
 
 /**
  * Plays alarm audio/vibration and wakes the screen directly without posting
- * any foreground-service notification.
+ * any foreground-service notification. Uses a 4-stage audio fallback chain:
+ * custom audio -> MediaPlayer (ALARM/RINGTONE/NOTIFICATION) -> Ringtone -> ToneGenerator.
  */
 public final class AlarmPlayer {
     public static final String LEGACY_CHANNEL_ID = "kinetik_native_alarms";
@@ -38,7 +43,12 @@ public final class AlarmPlayer {
 
     private static volatile boolean running = false;
     private static volatile String activeAlarmId = null;
+    private static AudioManager audioManager;
+    private static AudioFocusRequest audioFocusRequest;
     private static MediaPlayer mediaPlayer;
+    private static Ringtone ringtone;
+    private static ToneGenerator toneGenerator;
+    private static Runnable toneRunnable;
     private static Vibrator vibrator;
     private static PowerManager.WakeLock partialWakeLock;
     private static PowerManager.WakeLock screenWakeLock;
@@ -133,7 +143,8 @@ public final class AlarmPlayer {
 
         synchronized (LOCK) {
             String alarmId = alarm.optString("id", "alarm");
-            if (running && alarmId.equals(activeAlarmId) && mediaPlayer != null) {
+            boolean alreadyPlayingSound = mediaPlayer != null || ringtone != null || toneRunnable != null;
+            if (running && alarmId.equals(activeAlarmId) && alreadyPlayingSound) {
                 wakeScreen(appCtx);
                 return;
             }
@@ -146,6 +157,7 @@ public final class AlarmPlayer {
             boolean vibrateEnabled = alarm.optBoolean("vibrate", true);
 
             wakeScreen(appCtx);
+            requestAlarmAudioFocusLocked(appCtx);
             startSoundLocked(appCtx, alarm);
             if (vibrateEnabled) {
                 startVibrationLocked(appCtx);
@@ -160,11 +172,127 @@ public final class AlarmPlayer {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private static void requestAlarmAudioFocusLocked(Context context) {
+        try {
+            audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .build();
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(
+                        null,
+                        AudioManager.STREAM_ALARM,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                );
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void abandonAlarmAudioFocusLocked() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else {
+                audioManager.abandonAudioFocus(null);
+            }
+        } catch (Exception ignored) {
+        }
+        audioManager = null;
+    }
+
+    private static boolean tryPlayUriWithMediaPlayerLocked(Context context, Uri uri, int contentType) {
+        if (uri == null) return false;
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(
+                        new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(contentType)
+                                .build()
+                );
+            } else {
+                mp.setAudioStreamType(AudioManager.STREAM_ALARM);
+            }
+            mp.setDataSource(context, uri);
+            mp.setLooping(true);
+            float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
+            mp.setVolume(initialVol, initialVol);
+            mp.prepare();
+            mp.start();
+            mediaPlayer = mp;
+            return true;
+        } catch (Exception ignored) {
+            stopSoundLocked();
+            return false;
+        }
+    }
+
+    private static boolean tryPlayUriWithRingtoneLocked(Context context, Uri uri) {
+        if (uri == null) return false;
+        try {
+            Ringtone r = RingtoneManager.getRingtone(context, uri);
+            if (r == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                r.setAudioAttributes(
+                        new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                );
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                r.setLooping(true);
+            }
+            r.play();
+            ringtone = r;
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static void startToneGeneratorFallbackLocked() {
+        try {
+            int volPct = Math.max(25, Math.min(100, Math.round(targetVolume * 100f)));
+            toneGenerator = new ToneGenerator(AudioManager.STREAM_ALARM, volPct);
+            toneRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (LOCK) {
+                        if (!running || toneGenerator == null) return;
+                        try {
+                            toneGenerator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 420);
+                        } catch (Exception ignored) {
+                        }
+                        HANDLER.postDelayed(this, 850L);
+                    }
+                }
+            };
+            HANDLER.post(toneRunnable);
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void startSoundLocked(Context context, JSONObject alarm) {
         stopSoundLocked();
-        boolean playedCustom = false;
+        boolean started = false;
         String soundId = alarm.optString("soundId", "classic");
 
+        // 1) Custom audio saved in Device Protected Storage
         if ("custom".equals(soundId)) {
             String customKey = alarm.optString("customSoundKey", "").trim();
             String lookupKey = customKey.isEmpty() ? "custom_alarm" : customKey;
@@ -189,7 +317,7 @@ public final class AlarmPlayer {
                     mp.prepare();
                     mp.start();
                     mediaPlayer = mp;
-                    playedCustom = true;
+                    started = true;
                 } catch (Exception ignored) {
                     stopSoundLocked();
                 } finally {
@@ -203,34 +331,44 @@ public final class AlarmPlayer {
             }
         }
 
-        if (!playedCustom) {
-            try {
-                Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                if (alarmUri == null) {
-                    alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        // 2) MediaPlayer with system ALARM -> RINGTONE -> NOTIFICATION URIs
+        int[] uriTypes = new int[]{
+                RingtoneManager.TYPE_ALARM,
+                RingtoneManager.TYPE_RINGTONE,
+                RingtoneManager.TYPE_NOTIFICATION
+        };
+        if (!started) {
+            for (int type : uriTypes) {
+                Uri uri = null;
+                try {
+                    uri = RingtoneManager.getDefaultUri(type);
+                } catch (Exception ignored) {
                 }
-                if (alarmUri == null) return;
-
-                MediaPlayer mp = new MediaPlayer();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    mp.setAudioAttributes(
-                            new AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                    );
+                if (tryPlayUriWithMediaPlayerLocked(context, uri, AudioAttributes.CONTENT_TYPE_SONIFICATION)) {
+                    started = true;
+                    break;
                 }
-                mp.setDataSource(context, alarmUri);
-                mp.setLooping(true);
-                float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
-                mp.setVolume(initialVol, initialVol);
-                mp.prepare();
-                mp.start();
-                mediaPlayer = mp;
-            } catch (Exception ignored) {
-                stopSoundLocked();
-                return;
             }
+        }
+
+        // 3) Android Ringtone API fallback
+        if (!started) {
+            for (int type : uriTypes) {
+                Uri uri = null;
+                try {
+                    uri = RingtoneManager.getDefaultUri(type);
+                } catch (Exception ignored) {
+                }
+                if (tryPlayUriWithRingtoneLocked(context, uri)) {
+                    started = true;
+                    break;
+                }
+            }
+        }
+
+        // 4) Guaranteed ToneGenerator beep fallback (works in Direct Boot with zero ringtone URI)
+        if (!started) {
+            startToneGeneratorFallbackLocked();
         }
 
         if (progressiveVolume && mediaPlayer != null) {
@@ -261,6 +399,25 @@ public final class AlarmPlayer {
             HANDLER.removeCallbacks(rampRunnable);
             rampRunnable = null;
         }
+        if (toneRunnable != null) {
+            HANDLER.removeCallbacks(toneRunnable);
+            toneRunnable = null;
+        }
+        if (toneGenerator != null) {
+            try {
+                toneGenerator.stopTone();
+                toneGenerator.release();
+            } catch (Exception ignored) {
+            }
+            toneGenerator = null;
+        }
+        if (ringtone != null) {
+            try {
+                if (ringtone.isPlaying()) ringtone.stop();
+            } catch (Exception ignored) {
+            }
+            ringtone = null;
+        }
         if (mediaPlayer != null) {
             try {
                 if (mediaPlayer.isPlaying()) mediaPlayer.stop();
@@ -281,8 +438,17 @@ public final class AlarmPlayer {
             vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator == null || !vibrator.hasVibrator()) return;
             long[] pattern = new long[]{0, 450, 250, 450, 800};
+            AudioAttributes alarmAttrs = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                alarmAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), alarmAttrs);
+            } else if (alarmAttrs != null) {
+                vibrator.vibrate(pattern, 0, alarmAttrs);
             } else {
                 vibrator.vibrate(pattern, 0);
             }
@@ -326,6 +492,7 @@ public final class AlarmPlayer {
         }
         stopSoundLocked();
         stopVibrationLocked();
+        abandonAlarmAudioFocusLocked();
         if (screenWakeLock != null) {
             try {
                 if (screenWakeLock.isHeld()) screenWakeLock.release();

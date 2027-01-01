@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import type { SmartAlarm, TimeFormat } from '../types';
 import {
@@ -28,7 +29,13 @@ import { AlarmIconTile } from './alarms/AlarmIcon';
 import { AlarmEditorModal } from './alarms/AlarmEditorModal';
 import { SkipAlarmDateModal } from './alarms/SkipAlarmDateModal';
 import { generateId } from '../lib/utils';
-import { copyCustomAlarmAudio, unlockAlarmAudio } from '../lib/cardioAlarm';
+import {
+  copyCustomAlarmAudio,
+  isAlarmAudioUnlocked,
+  isIOSDevice,
+  onAlarmAudioUnlockChange,
+  unlockAlarmAudio,
+} from '../lib/cardioAlarm';
 import {
   isNativeAndroidAlarm,
   syncCustomAudioKeyToNative,
@@ -71,6 +78,8 @@ export function AlarmsView({
   onTestAlarm,
 }: AlarmsViewProps) {
   const isNativeAndroid = isNativeAndroidAlarm();
+  const isIOS = useMemo(() => !isNativeAndroid && isIOSDevice(), [isNativeAndroid]);
+  const [iosAudioUnlocked, setIosAudioUnlocked] = useState(() => isAlarmAudioUnlocked());
   const [now, setNow] = useState(() => new Date());
   const [filter, setFilter] = useState<FilterMode>('all');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -78,6 +87,12 @@ export function AlarmsView({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [skipModalAlarmId, setSkipModalAlarmId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isIOS) return;
+    setIosAudioUnlocked(isAlarmAudioUnlocked());
+    return onAlarmAudioUnlockChange((unlocked) => setIosAudioUnlocked(unlocked));
+  }, [isIOS]);
 
   // Keep relative next-occurrence labels fresh every 15s
   useEffect(() => {
@@ -295,6 +310,36 @@ export function AlarmsView({
               </button>
             )}
           </div>
+        </section>
+      )}
+
+      {/* iOS Safari / PWA alarm note & one-tap audio unlock */}
+      {isIOS && (
+        <section className="rounded-2xl bg-white border border-[#E5E9F0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                iosAudioUnlocked
+                  ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400'
+                  : 'bg-[#FFFBEB] text-[#B45309]'
+              }`}
+            >
+              <Volume2 className="w-4 h-4" />
+            </div>
+            <p className="text-xs sm:text-[13px] text-[#374151] leading-relaxed">
+              Sur iPhone/iPad (Safari / PWA), Apple empêche les alarmes web de sonner si l’app est
+              fermée ou l’écran verrouillé. Gardez Kinetik ouverte pour déclencher le son.
+            </p>
+          </div>
+          {!iosAudioUnlocked && (
+            <button
+              type="button"
+              onClick={() => unlockAlarmAudio()}
+              className="min-h-[40px] px-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              Activer le son
+            </button>
+          )}
         </section>
       )}
 
