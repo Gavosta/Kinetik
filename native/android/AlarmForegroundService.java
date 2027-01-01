@@ -24,6 +24,9 @@ import androidx.core.app.NotificationCompat;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+
 /**
  * Native foreground alarm playback service. Plays the Android alarm sound stream,
  * supports progressive volume fade-in, vibration, wake lock, and full-screen lock-screen launch.
@@ -31,7 +34,8 @@ import org.json.JSONObject;
 public class AlarmForegroundService extends Service {
     public static final String ACTION_START = "com.kinetik.app.ALARM_START";
     public static final String ACTION_STOP = "com.kinetik.app.ALARM_STOP";
-    private static final String CHANNEL_ID = "kinetik_native_alarms";
+    private static final String LEGACY_CHANNEL_ID = "kinetik_native_alarms";
+    private static final String CHANNEL_ID = "kinetik_native_alarms_silent";
     private static final int NOTIFICATION_ID = 42001;
     private static final long MAX_RING_DURATION_MS = 180_000L; // 3 min safety cap
 
@@ -106,7 +110,7 @@ public class AlarmForegroundService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        startSound();
+        startSound(alarm);
         if (vibrateEnabled) startVibration();
         scheduleAutoStop();
 
@@ -131,15 +135,22 @@ public class AlarmForegroundService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        // Remove the old high-importance channel so Android stops showing popup banners
+        try {
+            nm.deleteNotificationChannel(LEGACY_CHANNEL_ID);
+        } catch (Exception ignored) {
+        }
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "Alarmes Kinetik",
-                NotificationManager.IMPORTANCE_HIGH
+                "Alarmes Kinetik (silencieux)",
+                NotificationManager.IMPORTANCE_MIN
         );
-        channel.setDescription("Déclenchement des alarmes programmées Kinetik");
-        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        channel.enableVibration(false); // Managed directly by Vibrator for exact repeat control
-        channel.setSound(null, null); // Managed directly by MediaPlayer on USAGE_ALARM stream
+        channel.setDescription("Service interne requis par Android pour jouer l’alarme sans bannière");
+        channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        channel.setShowBadge(false);
+        channel.enableVibration(false);
+        channel.enableLights(false);
+        channel.setSound(null, null);
         nm.createNotificationChannel(channel);
     }
 
@@ -164,12 +175,12 @@ public class AlarmForegroundService extends Service {
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setOngoing(true)
                 .setAutoCancel(false)
-                .setFullScreenIntent(fullPi, true)
                 .setContentIntent(fullPi)
                 .build();
     }
@@ -189,51 +200,94 @@ public class AlarmForegroundService extends Service {
         }
     }
 
-    private void startSound() {
+    private void startSound(JSONObject alarm) {
         stopSound();
-        try {
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (alarmUri == null) {
-                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            }
-            if (alarmUri == null) return;
-
-            mediaPlayer = new MediaPlayer();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                mediaPlayer.setAudioAttributes(
-                        new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                );
-            }
-            mediaPlayer.setDataSource(this, alarmUri);
-            mediaPlayer.setLooping(true);
-            float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
-            mediaPlayer.setVolume(initialVol, initialVol);
-            mediaPlayer.prepare();
-            mediaPlayer.start();
-
-            if (progressiveVolume) {
-                ringStartMs = System.currentTimeMillis();
-                rampRunnable = new Runnable() {
-                    @Override
-                    public void run() {
-                        if (mediaPlayer == null) return;
-                        float progress = Math.min(1f, (System.currentTimeMillis() - ringStartMs) / 25_000f);
-                        float vol = 0.12f + (targetVolume - 0.12f) * progress;
+        boolean playedCustom = false;
+        String soundId = alarm != null ? alarm.optString("soundId", "classic") : "classic";
+        if ("custom".equals(soundId)) {
+            String customKey = alarm.optString("customSoundKey", "").trim();
+            String lookupKey = customKey.isEmpty() ? "custom_alarm" : customKey;
+            File customFile = AlarmScheduler.findCustomAudioFile(this, lookupKey);
+            if (customFile != null && customFile.exists() && customFile.length() > 0) {
+                FileInputStream fis = null;
+                try {
+                    mediaPlayer = new MediaPlayer();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        mediaPlayer.setAudioAttributes(
+                                new AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ALARM)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .build()
+                        );
+                    }
+                    fis = new FileInputStream(customFile);
+                    mediaPlayer.setDataSource(fis.getFD());
+                    mediaPlayer.setLooping(true);
+                    float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
+                    mediaPlayer.setVolume(initialVol, initialVol);
+                    mediaPlayer.prepare();
+                    mediaPlayer.start();
+                    playedCustom = true;
+                } catch (Exception ignored) {
+                    stopSound();
+                } finally {
+                    if (fis != null) {
                         try {
-                            mediaPlayer.setVolume(vol, vol);
+                            fis.close();
                         } catch (Exception ignored) {
                         }
-                        if (progress < 1f) {
-                            handler.postDelayed(this, 1_000L);
-                        }
                     }
-                };
-                handler.postDelayed(rampRunnable, 1_000L);
+                }
             }
-        } catch (Exception ignored) {
+        }
+
+        if (!playedCustom) {
+            try {
+                Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                if (alarmUri == null) {
+                    alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                }
+                if (alarmUri == null) return;
+
+                mediaPlayer = new MediaPlayer();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    mediaPlayer.setAudioAttributes(
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                    );
+                }
+                mediaPlayer.setDataSource(this, alarmUri);
+                mediaPlayer.setLooping(true);
+                float initialVol = progressiveVolume ? Math.min(0.15f, targetVolume) : targetVolume;
+                mediaPlayer.setVolume(initialVol, initialVol);
+                mediaPlayer.prepare();
+                mediaPlayer.start();
+            } catch (Exception ignored) {
+                stopSound();
+                return;
+            }
+        }
+
+        if (progressiveVolume && mediaPlayer != null) {
+            ringStartMs = System.currentTimeMillis();
+            rampRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    if (mediaPlayer == null) return;
+                    float progress = Math.min(1f, (System.currentTimeMillis() - ringStartMs) / 25_000f);
+                    float vol = 0.12f + (targetVolume - 0.12f) * progress;
+                    try {
+                        mediaPlayer.setVolume(vol, vol);
+                    } catch (Exception ignored) {
+                    }
+                    if (progress < 1f) {
+                        handler.postDelayed(this, 1_000L);
+                    }
+                }
+            };
+            handler.postDelayed(rampRunnable, 1_000L);
         }
     }
 

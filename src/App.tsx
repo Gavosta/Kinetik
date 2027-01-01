@@ -115,7 +115,6 @@ import {
 } from './lib/alarmSchedule';
 import {
   deleteCustomAlarmAudio,
-  fireAlarmNotification,
   loadAlarmPrefs,
   saveAlarmPrefs,
   startAlarmLoop,
@@ -125,6 +124,7 @@ import {
 import {
   ackNativeAlarmUpdates,
   applyNativeAlarmUpdates,
+  deleteNativeAlarmAudio,
   getNativeAlarmStatus,
   isNativeAndroidAlarm,
   requestExactAlarmPermission,
@@ -132,6 +132,7 @@ import {
   requestNativeAlarmBatteryOpt,
   requestNativeAlarmNotificationPermission,
   syncAlarmsToNative,
+  syncCustomAudioKeyToNative,
   testNativeAlarm,
   type NativeAlarmStatus,
 } from './lib/nativeAlarm';
@@ -1402,6 +1403,7 @@ export default function App() {
       alarms.some((a) => a.id !== updated.id && a.customSoundKey === oldKey);
     if (oldKey && oldKey !== updated.customSoundKey && !stillUsedByAnother) {
       void deleteCustomAlarmAudio(oldKey);
+      void deleteNativeAlarmAudio(oldKey);
     }
     setAlarms((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     setDeletedAlarmIds((prev) => {
@@ -1421,6 +1423,7 @@ export default function App() {
       alarms.some((a) => a.id !== id && a.customSoundKey === target.customSoundKey);
     if (target?.customSoundKey && !stillUsedByAnother) {
       void deleteCustomAlarmAudio(target.customSoundKey);
+      void deleteNativeAlarmAudio(target.customSoundKey);
     }
     setAlarms((prev) => prev.filter((a) => a.id !== id));
     setDeletedAlarmIds((prev) => ({ ...prev, [id]: deletedAt }));
@@ -1477,26 +1480,23 @@ export default function App() {
           customSoundKey: alarm.customSoundKey,
         }
       );
-      if (!isTest) {
-        fireAlarmNotification(
-          alarm.note || 'Alarme Kinetik',
-          `Il est ${formatAlarmTimeDisplay(alarm.time, profile.timeFormat ?? '24h')}`,
-          `kinetik-alarm-${alarm.id}`
-        );
-      }
     },
-    [profile.timeFormat]
+    []
   );
 
   const handleTestAlarm = (alarm: SmartAlarm) => {
     if (isNativeAndroidAlarm()) {
-      void testNativeAlarm(alarm).then((started) => {
+      void (async () => {
+        if (alarm.soundId === 'custom') {
+          await syncCustomAudioKeyToNative(alarm.customSoundKey ?? 'custom_alarm', false);
+        }
+        const started = await testNativeAlarm(alarm);
         if (!started) {
           triggerRingingAlarm(alarm, true);
         } else {
           notify('Test de l’alarme native lancé.');
         }
-      });
+      })();
       return;
     }
     triggerRingingAlarm(alarm, true);
@@ -1617,6 +1617,15 @@ export default function App() {
 
   useEffect(() => {
     if (!isNativeAndroidAlarm() || !nativeAlarmAckedRef.current) return;
+    const customKeys = new Set<string>();
+    for (const alarm of alarms) {
+      if (alarm.soundId === 'custom') {
+        customKeys.add(alarm.customSoundKey || 'custom_alarm');
+      }
+    }
+    customKeys.forEach((key) => {
+      void syncCustomAudioKeyToNative(key, false);
+    });
     void syncAlarmsToNative(alarms).then((status) => {
       if (status) setNativeAlarmStatus(status);
     });

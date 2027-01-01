@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlarmClock,
   AlertTriangle,
-  Bell,
   CalendarOff,
   Copy,
   MoreVertical,
@@ -30,7 +29,11 @@ import { AlarmEditorModal } from './alarms/AlarmEditorModal';
 import { SkipAlarmDateModal } from './alarms/SkipAlarmDateModal';
 import { generateId } from '../lib/utils';
 import { copyCustomAlarmAudio, unlockAlarmAudio } from '../lib/cardioAlarm';
-import { isNativeAndroidAlarm, type NativeAlarmStatus } from '../lib/nativeAlarm';
+import {
+  isNativeAndroidAlarm,
+  syncCustomAudioKeyToNative,
+  type NativeAlarmStatus,
+} from '../lib/nativeAlarm';
 
 interface AlarmsViewProps {
   alarms: SmartAlarm[];
@@ -75,9 +78,6 @@ export function AlarmsView({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [skipModalAlarmId, setSkipModalAlarmId] = useState<string | null>(null);
-  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
-    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
-  );
 
   // Keep relative next-occurrence labels fresh every 15s
   useEffect(() => {
@@ -131,20 +131,8 @@ export function AlarmsView({
     isNativeAndroid &&
       nativeStatus &&
       (!nativeStatus.canScheduleExactAlarms ||
-        !nativeStatus.notificationPermissionGranted ||
-        !nativeStatus.batteryOptimizationIgnored ||
-        !nativeStatus.fullScreenIntentAllowed)
+        !nativeStatus.batteryOptimizationIgnored)
   );
-
-  const handleRequestNotifications = async () => {
-    if (typeof Notification === 'undefined') return;
-    try {
-      const res = await Notification.requestPermission();
-      setNotifPermission(res);
-    } catch {
-      // ignore permission errors
-    }
-  };
 
   const handleOpenNew = () => {
     unlockAlarmAudio();
@@ -172,6 +160,7 @@ export function AlarmsView({
       const ok = await copyCustomAlarmAudio(alarm.customSoundKey, copiedKey);
       if (ok) {
         nextSoundKey = copiedKey;
+        void syncCustomAudioKeyToNative(copiedKey, true);
       } else {
         nextSoundKey = undefined;
         nextSoundName = null;
@@ -260,16 +249,6 @@ export function AlarmsView({
         )}
 
         <div className="flex items-center gap-2 shrink-0">
-          {!isNativeAndroid && notifPermission === 'default' && (
-            <button
-              type="button"
-              onClick={() => void handleRequestNotifications()}
-              className="min-h-[42px] px-3.5 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Bell className="w-4 h-4" />
-              Notifications
-            </button>
-          )}
           <button
             type="button"
             onClick={handleOpenNew}
@@ -305,16 +284,6 @@ export function AlarmsView({
                 <span className="font-semibold shrink-0">Configurer</span>
               </button>
             )}
-            {!nativeStatus.notificationPermissionGranted && onRequestNativeNotifications && (
-              <button
-                type="button"
-                onClick={onRequestNativeNotifications}
-                className="min-h-[44px] px-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#92400E] text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
-              >
-                <span>Autoriser les notifications</span>
-                <span className="font-semibold shrink-0">Autoriser</span>
-              </button>
-            )}
             {!nativeStatus.batteryOptimizationIgnored && onRequestBatteryOpt && (
               <button
                 type="button"
@@ -323,16 +292,6 @@ export function AlarmsView({
               >
                 <span>Batterie sans restriction</span>
                 <span className="font-semibold shrink-0">Optimiser</span>
-              </button>
-            )}
-            {!nativeStatus.fullScreenIntentAllowed && onRequestFullScreenIntent && (
-              <button
-                type="button"
-                onClick={onRequestFullScreenIntent}
-                className="min-h-[44px] px-3.5 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] hover:bg-[#EEF2F6] text-[#374151] text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
-              >
-                <span>Affichage écran verrouillé</span>
-                <span className="font-semibold shrink-0">Autoriser</span>
               </button>
             )}
           </div>

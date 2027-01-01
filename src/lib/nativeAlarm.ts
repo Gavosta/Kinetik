@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { SmartAlarm } from '../types';
+import { getCustomAlarmAudioBase64 } from './cardioAlarm';
 
 export interface NativeAlarmStatus {
   isNative: boolean;
@@ -31,6 +32,14 @@ interface KinetikAlarmPlugin {
   requestIgnoreBatteryOptimizations(): Promise<NativeAlarmStatus>;
   testNativeAlarm(payload: { alarm: SmartAlarm }): Promise<NativeAlarmStatus>;
   stopRinging(): Promise<NativeAlarmStatus>;
+  saveCustomAudio(payload: {
+    key: string;
+    fileName: string;
+    mimeType: string;
+    base64: string;
+  }): Promise<{ saved: boolean }>;
+  deleteCustomAudio(payload: { key: string }): Promise<{ deleted: boolean }>;
+  hasCustomAudio(payload: { key: string }): Promise<{ exists: boolean }>;
 }
 
 const nativeAlarmPlugin = registerPlugin<KinetikAlarmPlugin>('KinetikAlarm');
@@ -123,6 +132,59 @@ export async function stopNativeAlarm(): Promise<void> {
     await nativeAlarmPlugin.stopRinging();
   } catch {
     // ignore
+  }
+}
+
+export async function saveNativeAlarmAudio(
+  key: string,
+  fileName: string,
+  mimeType: string,
+  base64: string
+): Promise<boolean> {
+  if (!isNativeAndroidAlarm() || !key || !base64) return false;
+  try {
+    const res = await nativeAlarmPlugin.saveCustomAudio({ key, fileName, mimeType, base64 });
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteNativeAlarmAudio(key: string): Promise<void> {
+  if (!isNativeAndroidAlarm() || !key) return;
+  try {
+    await nativeAlarmPlugin.deleteCustomAudio({ key });
+  } catch {
+    // ignore
+  }
+}
+
+export async function hasNativeAlarmAudio(key: string): Promise<boolean> {
+  if (!isNativeAndroidAlarm() || !key) return false;
+  try {
+    const res = await nativeAlarmPlugin.hasCustomAudio({ key });
+    return Boolean(res?.exists);
+  } catch {
+    return false;
+  }
+}
+
+/** Ensures a custom audio stored in IndexedDB is mirrored to native Android Device Protected Storage. */
+export async function syncCustomAudioKeyToNative(
+  storageKey: string = 'custom_alarm',
+  force = false
+): Promise<boolean> {
+  if (!isNativeAndroidAlarm() || !storageKey) return false;
+  try {
+    if (!force) {
+      const exists = await hasNativeAlarmAudio(storageKey);
+      if (exists) return true;
+    }
+    const payload = await getCustomAlarmAudioBase64(storageKey);
+    if (!payload) return false;
+    return await saveNativeAlarmAudio(storageKey, payload.name, payload.mimeType, payload.base64);
+  } catch {
+    return false;
   }
 }
 

@@ -7,12 +7,15 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.PowerManager;
+import android.util.Base64;
 
 import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
@@ -29,6 +32,7 @@ import java.util.TimeZone;
  */
 public final class AlarmScheduler {
     public static final String PREFS_NAME = "kinetik_native_alarms_v1";
+    private static final String AUDIO_DIR_NAME = "alarm_audio";
     private static final String KEY_ALARMS_JSON = "alarms_json";
     private static final String KEY_PENDING_UPDATES = "pending_updates_json";
     private static final String KEY_SCHEDULED_IDS = "scheduled_request_codes";
@@ -50,6 +54,140 @@ public final class AlarmScheduler {
             }
         }
         return storageCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static File getAudioDir(Context context) {
+        Context storageCtx = context.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Context dpCtx = storageCtx.createDeviceProtectedStorageContext();
+            if (dpCtx != null) {
+                storageCtx = dpCtx;
+            }
+        }
+        File dir = new File(storageCtx.getFilesDir(), AUDIO_DIR_NAME);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static String sanitizeAudioKey(String key) {
+        if (key == null) return "";
+        String cleaned = key.trim().replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (cleaned.length() > 96) cleaned = cleaned.substring(0, 96);
+        return cleaned;
+    }
+
+    private static String extensionForAudio(String fileName, String mimeType) {
+        String lowerName = fileName == null ? "" : fileName.toLowerCase(Locale.US);
+        String[] allowed = new String[]{".mp3", ".wav", ".m4a", ".ogg", ".aac", ".flac", ".opus", ".webm"};
+        for (String ext : allowed) {
+            if (lowerName.endsWith(ext)) return ext;
+        }
+        String lowerMime = mimeType == null ? "" : mimeType.toLowerCase(Locale.US);
+        if (lowerMime.contains("wav")) return ".wav";
+        if (lowerMime.contains("ogg")) return ".ogg";
+        if (lowerMime.contains("mp4") || lowerMime.contains("m4a")) return ".m4a";
+        if (lowerMime.contains("aac")) return ".aac";
+        if (lowerMime.contains("flac")) return ".flac";
+        if (lowerMime.contains("webm")) return ".webm";
+        if (lowerMime.contains("opus")) return ".opus";
+        return ".mp3";
+    }
+
+    public static boolean saveCustomAudioFile(
+            Context context,
+            String key,
+            String fileName,
+            String mimeType,
+            String base64Data
+    ) {
+        String safeKey = sanitizeAudioKey(key);
+        if (safeKey.isEmpty() || base64Data == null || base64Data.isEmpty()) return false;
+        File tempFile = null;
+        try {
+            String cleanB64 = base64Data;
+            int commaIdx = cleanB64.indexOf(',');
+            if (cleanB64.startsWith("data:") && commaIdx >= 0) {
+                cleanB64 = cleanB64.substring(commaIdx + 1);
+            }
+            byte[] bytes = Base64.decode(cleanB64, Base64.DEFAULT);
+            if (bytes == null || bytes.length == 0) return false;
+
+            File dir = getAudioDir(context);
+            deleteCustomAudioFile(context, safeKey);
+            String ext = extensionForAudio(fileName, mimeType);
+            File target = new File(dir, safeKey + ext);
+            tempFile = new File(dir, safeKey + ext + ".tmp");
+
+            FileOutputStream fos = new FileOutputStream(tempFile);
+            try {
+                fos.write(bytes);
+                fos.flush();
+            } finally {
+                fos.close();
+            }
+            if (!tempFile.renameTo(target)) {
+                FileOutputStream directOut = new FileOutputStream(target);
+                try {
+                    directOut.write(bytes);
+                    directOut.flush();
+                } finally {
+                    directOut.close();
+                }
+                tempFile.delete();
+            }
+            return target.exists() && target.length() > 0;
+        } catch (Exception ignored) {
+            if (tempFile != null && tempFile.exists()) {
+                tempFile.delete();
+            }
+            return false;
+        }
+    }
+
+    public static File findCustomAudioFile(Context context, String key) {
+        String safeKey = sanitizeAudioKey(key);
+        if (safeKey.isEmpty()) return null;
+        try {
+            File dir = getAudioDir(context);
+            File[] files = dir.listFiles();
+            if (files == null) return null;
+            String prefix = safeKey + ".";
+            for (File f : files) {
+                if (f != null && f.isFile() && f.length() > 0
+                        && f.getName().startsWith(prefix)
+                        && !f.getName().endsWith(".tmp")) {
+                    return f;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static boolean hasCustomAudioFile(Context context, String key) {
+        return findCustomAudioFile(context, key) != null;
+    }
+
+    public static boolean deleteCustomAudioFile(Context context, String key) {
+        String safeKey = sanitizeAudioKey(key);
+        if (safeKey.isEmpty()) return false;
+        boolean deletedAny = false;
+        try {
+            File dir = getAudioDir(context);
+            File[] files = dir.listFiles();
+            if (files != null) {
+                String prefix = safeKey + ".";
+                for (File f : files) {
+                    if (f != null && f.getName().startsWith(prefix)) {
+                        if (f.delete()) deletedAny = true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return deletedAny;
     }
 
     public static JSONArray loadAlarms(Context context) {

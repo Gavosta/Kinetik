@@ -150,6 +150,29 @@ async function getCustomAlarmAudio(
   }
 }
 
+export async function getCustomAlarmAudioBase64(
+  storageKey: string = CUSTOM_SOUND_KEY
+): Promise<{ name: string; mimeType: string; base64: string } | null> {
+  const rec = await getCustomAlarmAudio(storageKey);
+  if (!rec) return null;
+  try {
+    const buffer = await rec.blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return {
+      name: rec.name,
+      mimeType: rec.mimeType || 'audio/mpeg',
+      base64: btoa(binary),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function copyCustomAlarmAudio(fromKey: string, toKey: string): Promise<boolean> {
   if (!fromKey || !toKey || fromKey === toKey) return false;
   const existing = await getCustomAlarmAudio(fromKey);

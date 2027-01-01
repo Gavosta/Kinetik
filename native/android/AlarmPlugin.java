@@ -210,4 +210,45 @@ public class AlarmPlugin extends Plugin {
         AlarmScheduler.stopAlarmService(ctx);
         call.resolve(buildStatusObject(ctx, AlarmScheduler.rescheduleAll(ctx)));
     }
+
+    @PluginMethod
+    public void saveCustomAudio(PluginCall call) {
+        Context ctx = getContext();
+        String key = call.getString("key", "");
+        String fileName = call.getString("fileName", "alarm.mp3");
+        String mimeType = call.getString("mimeType", "audio/mpeg");
+        String base64 = call.getString("base64", "");
+        if (key == null || key.trim().isEmpty() || base64 == null || base64.isEmpty()) {
+            JSObject out = new JSObject();
+            out.put("saved", false);
+            call.resolve(out);
+            return;
+        }
+        new Thread(() -> {
+            boolean saved = AlarmScheduler.saveCustomAudioFile(ctx, key, fileName, mimeType, base64);
+            JSObject out = new JSObject();
+            out.put("saved", saved);
+            call.resolve(out);
+        }).start();
+    }
+
+    @PluginMethod
+    public void deleteCustomAudio(PluginCall call) {
+        Context ctx = getContext();
+        String key = call.getString("key", "");
+        boolean deleted = AlarmScheduler.deleteCustomAudioFile(ctx, key);
+        JSObject out = new JSObject();
+        out.put("deleted", deleted);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void hasCustomAudio(PluginCall call) {
+        Context ctx = getContext();
+        String key = call.getString("key", "");
+        boolean exists = AlarmScheduler.hasCustomAudioFile(ctx, key);
+        JSObject out = new JSObject();
+        out.put("exists", exists);
+        call.resolve(out);
+    }
 }

@@ -32,6 +32,7 @@ import {
   stopAlarmLoop,
   updateActiveAlarmVolume,
 } from '../../lib/cardioAlarm';
+import { deleteNativeAlarmAudio, syncCustomAudioKeyToNative } from '../../lib/nativeAlarm';
 import { generateId } from '../../lib/utils';
 import { ALARM_COLOR_OPTIONS, ALARM_ICON_OPTIONS, AlarmIconTile } from './AlarmIcon';
 import { AdvancedRecurrenceModal } from './AdvancedRecurrenceModal';
@@ -88,6 +89,7 @@ export function AlarmEditorModal({
     uploadedTempKeysRef.current = [];
     for (const key of toDelete) {
       void deleteCustomAlarmAudio(key);
+      void deleteNativeAlarmAudio(key);
     }
   };
 
@@ -243,6 +245,7 @@ export function AlarmEditorModal({
       const uniqueKey = `alarm_${generateId('snd')}`;
       const saved = await saveCustomAlarmAudio(file, uniqueKey);
       uploadedTempKeysRef.current.push(saved.key);
+      void syncCustomAudioKeyToNative(saved.key, true);
       const nextDraft: SmartAlarm = {
         ...draft,
         soundId: 'custom',
@@ -340,8 +343,8 @@ export function AlarmEditorModal({
               </h2>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {isEditing && onDelete && (
+            {isEditing && onDelete && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setConfirmDelete((prev) => !prev)}
@@ -351,16 +354,8 @@ export function AlarmEditorModal({
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handleSave}
-                className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                Enregistrer
-              </button>
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Scrollable Body */}
