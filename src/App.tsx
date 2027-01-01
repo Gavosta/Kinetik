@@ -274,6 +274,7 @@ export default function App() {
   const inFlightSyncRef = useRef(false);
   const pendingResyncRef = useRef(false);
   const pendingSyncAfterSignInRef = useRef(false);
+  const hasAutoPulledOnLaunchRef = useRef(false);
   const latestUploadRef = useRef<
     (opts?: {
       silent?: boolean;
@@ -281,6 +282,13 @@ export default function App() {
       tokenOverride?: string;
       remoteFileOverride?: DriveFileMeta | null;
     }) => Promise<void>
+  >(async () => {});
+  const latestAutoPullRef = useRef<
+    (
+      token: string,
+      remoteFile: DriveFileMeta,
+      opts?: { notifyOnChange?: boolean; enableAutoSync?: boolean }
+    ) => Promise<void>
   >(async () => {});
 
   // Global Bluetooth glucose meter auto-detection state
@@ -450,10 +458,25 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    const syncRemoteAfterAuth = (token: string) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void findSyncFile(token)
+        .then((meta) => {
+          if (!active) return;
+          setDriveRemoteFile(meta);
+          if (meta && !hasAutoPulledOnLaunchRef.current) {
+            hasAutoPulledOnLaunchRef.current = true;
+            void latestAutoPullRef.current(token, meta, { notifyOnChange: true });
+          }
+        })
+        .catch(() => undefined);
+    };
+
     const unsubscribe = initGoogleAuth(
       (signedInUser, token) => {
         setGoogleUser(signedInUser);
         setGoogleToken(token);
+        syncRemoteAfterAuth(token);
       },
       (maybeUser) => {
         setGoogleUser(maybeUser);
@@ -463,11 +486,7 @@ export default function App() {
             if (!active || !restored) return;
             setGoogleUser(restored.user);
             setGoogleToken(restored.accessToken);
-            void findSyncFile(restored.accessToken)
-              .then((meta) => {
-                if (active) setDriveRemoteFile(meta);
-              })
-              .catch(() => undefined);
+            syncRemoteAfterAuth(restored.accessToken);
           });
         }
       }
@@ -1488,9 +1507,205 @@ export default function App() {
     latestUploadRef.current = handleUploadToDrive;
   }, [handleUploadToDrive]);
 
+  const handleAutoPullFromDrive = useCallback(
+    async (
+      token: string,
+      remoteFile: DriveFileMeta,
+      opts?: { notifyOnChange?: boolean; enableAutoSync?: boolean }
+    ) => {
+      if (!token || !remoteFile) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (inFlightSyncRef.current) return;
+
+      inFlightSyncRef.current = true;
+      const hadLocalPending = drivePrefs.pendingSync;
+      setDriveBusy(true);
+      setDriveSyncState('syncing');
+      setDriveError(null);
+      try {
+        const remotePayload = await downloadSyncPayload(token, remoteFile.id);
+        const localPayload = buildSyncPayload({
+          profile,
+          bookmarks,
+          workouts,
+          cardio,
+          pedometer,
+          weights,
+          glucose,
+          measurements,
+          photos,
+          photoFolders,
+          exercises,
+          templates,
+          dashboardLayout,
+        });
+        // Use the last real sync timestamp when there are no unsynced local edits
+        // so newer remote profile/layout/image settings win safely.
+        localPayload.updatedAt = hadLocalPending
+          ? new Date().toISOString()
+          : (drivePrefs.lastSyncedAt ?? '');
+
+        const { payload: merged, summary } = mergeSyncPayloads(localPayload, remotePayload);
+        const mediaRestore = await restoreMediaFromDrive(token, merged);
+
+        const lastPerf = merged.exerciseLastPerformed || {};
+        const customImages = merged.customExerciseImages || {};
+        const customList = Array.isArray(merged.customExercises) ? merged.customExercises : [];
+        const mergedBuiltIns = INITIAL_EXERCISES.map((ex) => {
+          let next = ex;
+          if (lastPerf[ex.id]) next = { ...next, lastPerformedAt: lastPerf[ex.id] };
+          if (customImages[ex.id]) next = { ...next, imageUrl: customImages[ex.id] };
+          return next;
+        });
+        const existingIds = new Set(mergedBuiltIns.map((e) => e.id));
+        const mergedCustom = customList
+          .filter((e) => !existingIds.has(e.id))
+          .map((e) => (lastPerf[e.id] ? { ...e, lastPerformedAt: lastPerf[e.id] } : e));
+        const nextExercises = [...mergedCustom, ...mergedBuiltIns];
+        const nextDashboardLayout =
+          normalizeDashboardLayout(merged.dashboardLayout) ?? dashboardLayout;
+
+        const profileChanged = JSON.stringify(merged.profile) !== JSON.stringify(profile);
+        const bookmarksChanged =
+          merged.bookmarks.length !== bookmarks.length ||
+          merged.bookmarks.some((id, idx) => id !== bookmarks[idx]);
+        const layoutChanged =
+          JSON.stringify(nextDashboardLayout) !== JSON.stringify(dashboardLayout);
+        const exercisesChanged =
+          nextExercises.length !== exercises.length ||
+          nextExercises.some(
+            (ex, idx) =>
+              ex.id !== exercises[idx]?.id ||
+              ex.imageUrl !== exercises[idx]?.imageUrl ||
+              ex.lastPerformedAt !== exercises[idx]?.lastPerformedAt
+          );
+        const recordsChanged = summary.addedFromRemote > 0 || summary.updatedFromRemote > 0;
+        const hasAnyDataChange =
+          recordsChanged ||
+          profileChanged ||
+          bookmarksChanged ||
+          layoutChanged ||
+          exercisesChanged;
+
+        if (hasAnyDataChange) {
+          skipAutoSyncRef.current = true;
+          if (profileChanged) setProfile(merged.profile);
+          if (bookmarksChanged) setBookmarks(merged.bookmarks);
+          if (recordsChanged) {
+            setWorkouts(merged.workouts);
+            setCardio(merged.cardio);
+            setPedometer(merged.pedometer ?? []);
+            setWeights(merged.weights);
+            setGlucose(merged.glucose ?? []);
+            setMeasurements(merged.measurements ?? []);
+            setPhotos(merged.photos);
+            setPhotoFolders(merged.photoFolders ?? []);
+            setTemplates(merged.templates ?? []);
+          }
+          if (layoutChanged) setDashboardLayout(nextDashboardLayout);
+          if (exercisesChanged) setExercises(nextExercises);
+        }
+
+        const cacheSnapMeta = await saveCacheSnapshot({
+          profile: profileChanged ? merged.profile : profile,
+          exercises: exercisesChanged ? nextExercises : exercises,
+          bookmarks: bookmarksChanged ? merged.bookmarks : bookmarks,
+          workouts: recordsChanged ? merged.workouts : workouts,
+          cardio: recordsChanged ? merged.cardio : cardio,
+          pedometer: recordsChanged ? (merged.pedometer ?? []) : pedometer,
+          weights: recordsChanged ? merged.weights : weights,
+          glucose: recordsChanged ? (merged.glucose ?? []) : glucose,
+          measurements: recordsChanged ? (merged.measurements ?? []) : measurements,
+          photos: recordsChanged ? merged.photos : photos,
+          photoFolders: recordsChanged ? (merged.photoFolders ?? []) : photoFolders,
+          templates: recordsChanged ? (merged.templates ?? []) : templates,
+          dashboardLayout: layoutChanged ? nextDashboardLayout : dashboardLayout,
+        });
+        if (cacheSnapMeta) setCacheMeta(cacheSnapMeta);
+
+        setDrivePrefs((prev) => ({
+          ...prev,
+          lastSyncedAt: new Date().toISOString(),
+          autoSync: opts?.enableAutoSync ? true : prev.autoSync,
+          pendingSync: hadLocalPending ? true : false,
+        }));
+        setDriveSyncState('synced');
+
+        if (opts?.notifyOnChange) {
+          const details: string[] = [];
+          if (summary.addedFromRemote > 0) {
+            details.push(
+              `${summary.addedFromRemote} ajout${summary.addedFromRemote > 1 ? 's' : ''}`
+            );
+          }
+          if (summary.updatedFromRemote > 0) {
+            details.push(
+              `${summary.updatedFromRemote} mise${summary.updatedFromRemote > 1 ? 's' : ''} à jour`
+            );
+          }
+          if (mediaRestore.downloaded > 0) {
+            details.push(
+              `${mediaRestore.downloaded} photo${mediaRestore.downloaded > 1 ? 's' : ''}`
+            );
+          }
+          if (details.length > 0) {
+            notify(`Données mises à jour automatiquement depuis Google Drive (${details.join(', ')}).`);
+          } else if (hasAnyDataChange) {
+            notify('Données mises à jour automatiquement depuis Google Drive.');
+          } else {
+            notify('Connecté à Google Drive — vos données sont déjà à jour.');
+          }
+        }
+      } catch (err) {
+        const offlineFailure =
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          err instanceof TypeError;
+        if (offlineFailure) {
+          setDriveSyncState('idle');
+        } else {
+          setDriveSyncState('error');
+          handleDriveError(err);
+        }
+      } finally {
+        inFlightSyncRef.current = false;
+        setDriveBusy(false);
+        if (pendingResyncRef.current) {
+          pendingResyncRef.current = false;
+          window.setTimeout(() => {
+            void latestUploadRef.current({ silent: true });
+          }, 500);
+        }
+      }
+    },
+    [
+      drivePrefs.pendingSync,
+      drivePrefs.lastSyncedAt,
+      profile,
+      bookmarks,
+      workouts,
+      cardio,
+      pedometer,
+      weights,
+      glucose,
+      measurements,
+      photos,
+      photoFolders,
+      exercises,
+      templates,
+      dashboardLayout,
+      handleDriveError,
+    ]
+  );
+
+  useEffect(() => {
+    latestAutoPullRef.current = handleAutoPullFromDrive;
+  }, [handleAutoPullFromDrive]);
+
   const handleDriveSignIn = async () => {
     setDriveSigningIn(true);
     setDriveError(null);
+    const wasPendingSync = pendingSyncAfterSignInRef.current;
+    pendingSyncAfterSignInRef.current = false;
     try {
       const { user, accessToken } = await signInWithGoogleDrive({
         hintEmail: googleUser?.email,
@@ -1499,22 +1714,22 @@ export default function App() {
       setGoogleToken(accessToken);
       const found = await findSyncFile(accessToken);
       setDriveRemoteFile(found);
-      if (pendingSyncAfterSignInRef.current) {
-        pendingSyncAfterSignInRef.current = false;
-        if (!found) {
-          await handleUploadToDrive({
-            enableAutoSync: true,
-            tokenOverride: accessToken,
-            remoteFileOverride: null,
-          });
-          return;
-        }
-        notify('Compte Google Drive connecté. Confirmez pour synchroniser ou restaurer.');
+      hasAutoPulledOnLaunchRef.current = true;
+      if (found) {
+        await handleAutoPullFromDrive(accessToken, found, {
+          notifyOnChange: true,
+          enableAutoSync: wasPendingSync,
+        });
+      } else if (wasPendingSync) {
+        await handleUploadToDrive({
+          enableAutoSync: true,
+          tokenOverride: accessToken,
+          remoteFileOverride: null,
+        });
       } else {
         notify('Connecté à Google Drive.');
       }
     } catch (err) {
-      pendingSyncAfterSignInRef.current = false;
       handleDriveError(err);
     } finally {
       setDriveSigningIn(false);
@@ -1556,6 +1771,7 @@ export default function App() {
 
   const handleDriveSignOut = async () => {
     await signOutGoogleDrive();
+    hasAutoPulledOnLaunchRef.current = false;
     setGoogleUser(null);
     setGoogleToken(null);
     setDriveRemoteFile(null);

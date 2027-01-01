@@ -149,10 +149,22 @@ export default defineConfig(() => {
           manualChunks(id) {
             if (id.includes('src/data/exercises')) return 'data-exercises';
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
-            if (id.includes('firebase')) return 'vendor-firebase';
-            if (id.includes('lucide-react')) return 'vendor-icons';
-            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            if (
+              /\/node_modules\/(react|react-dom|react-is|scheduler)\//.test(id)
+            ) {
+              return 'vendor-react';
+            }
+            if (
+              id.includes('/node_modules/recharts/') ||
+              id.includes('/node_modules/d3-') ||
+              id.includes('/node_modules/victory-vendor/')
+            ) {
+              return 'vendor-charts';
+            }
+            if (id.includes('/node_modules/firebase/') || id.includes('/node_modules/@firebase/')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
             return undefined;
           },
         },

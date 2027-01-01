@@ -56,6 +56,7 @@ let localServer = null;
 let localOrigin = null;
 let isQuitting = false;
 let hasShownTrayNotice = false;
+let hasShownMainWindowOnce = false;
 let updateTimer = null;
 
 let currentPrefs = { ...DEFAULT_PREFS };
@@ -110,18 +111,22 @@ function applyLoginItemSettings(prefs) {
   if (process.platform !== 'win32' && process.platform !== 'darwin') {
     return;
   }
+  if (!app.isPackaged) {
+    return;
+  }
   try {
-    const args = [];
-    if (prefs.launchAtStartup && prefs.startMinimized && prefs.minimizeToTray) {
-      args.push('--hidden');
-    }
+    const enabled = Boolean(prefs.launchAtStartup);
+    const args =
+      enabled && prefs.startMinimized && prefs.minimizeToTray ? ['--hidden'] : [];
     app.setLoginItemSettings({
-      openAtLogin: Boolean(prefs.launchAtStartup),
+      openAtLogin: enabled,
+      enabled,
+      name: APP_ID,
       path: process.execPath,
       args,
     });
   } catch {
-    // ignore OS login item errors in non-packaged dev mode
+    // ignore OS login item errors if blocked by policy
   }
 }
 
@@ -206,14 +211,17 @@ function showMainWindow() {
     createMainWindow(false);
     return;
   }
+  if (!hasShownMainWindowOnce) {
+    hasShownMainWindowOnce = true;
+    if (currentPrefs.maximizeOnStart && !mainWindow.isMaximized()) {
+      mainWindow.maximize();
+    }
+  }
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
   if (!mainWindow.isVisible()) {
     mainWindow.show();
-  }
-  if (currentPrefs.maximizeOnStart && !mainWindow.isMaximized()) {
-    mainWindow.maximize();
   }
   mainWindow.focus();
 }
@@ -263,17 +271,21 @@ function rebuildTrayMenu() {
 
 function setupTray() {
   if (tray) return;
-  tray = new Tray(createTrayImage());
-  tray.setToolTip('Kinetik — Musculation, Cardio & Santé');
-  tray.on('click', () => {
-    if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused()) {
-      mainWindow.hide();
-    } else {
-      showMainWindow();
-    }
-  });
-  tray.on('double-click', () => showMainWindow());
-  rebuildTrayMenu();
+  try {
+    tray = new Tray(createTrayImage());
+    tray.setToolTip('Kinetik — Musculation, Cardio & Santé');
+    tray.on('click', () => {
+      if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused()) {
+        mainWindow.hide();
+      } else {
+        showMainWindow();
+      }
+    });
+    tray.on('double-click', () => showMainWindow());
+    rebuildTrayMenu();
+  } catch {
+    tray = null;
+  }
 }
 
 function startStaticServer(distDir) {
@@ -534,20 +546,29 @@ function createMainWindow(startHidden) {
     }
   });
 
+  win.on('session-end', () => {
+    isQuitting = true;
+  });
+
   win.on('close', (event) => {
     if (!isQuitting && currentPrefs.minimizeToTray) {
       event.preventDefault();
-      win.hide();
-      if (tray && !hasShownTrayNotice && process.platform === 'win32') {
-        hasShownTrayNotice = true;
-        try {
-          tray.displayBalloon({
-            title: 'Kinetik reste actif',
-            content: 'L’application est réduite dans la zone de notification. Double-cliquez sur l’icône pour la rouvrir.',
-          });
-        } catch {
-          // ignore unsupported balloon errors
+      if (tray) {
+        win.hide();
+        if (!hasShownTrayNotice && process.platform === 'win32') {
+          hasShownTrayNotice = true;
+          try {
+            tray.displayBalloon({
+              title: 'Kinetik reste actif',
+              content:
+                'L’application est réduite dans la zone de notification. Double-cliquez sur l’icône pour la rouvrir.',
+            });
+          } catch {
+            // ignore unsupported balloon errors
+          }
         }
+      } else {
+        win.minimize();
       }
     }
   });
@@ -559,12 +580,15 @@ function createMainWindow(startHidden) {
   });
 
   win.once('ready-to-show', () => {
+    if (startHidden && tray) {
+      win.hide();
+      return;
+    }
+    hasShownMainWindowOnce = true;
     if (currentPrefs.maximizeOnStart) {
       win.maximize();
     }
-    if (!startHidden) {
-      win.show();
-    }
+    win.show();
   });
 
   if (localOrigin) {
@@ -681,7 +705,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (!currentPrefs.minimizeToTray || isQuitting) {
+  if (!currentPrefs.minimizeToTray || !tray || isQuitting) {
     app.quit();
   }
 });

@@ -25,7 +25,7 @@ export function HealthReportPrint({
 }: HealthReportPrintProps) {
   const unit = profile.unit;
   const glucoseUnit = profile.glucoseUnit ?? 'mmol/L';
-  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
 
   const recentWorkouts = [...workouts]
     .filter((w) => new Date(w.endedAt).getTime() >= cutoff)
@@ -56,7 +56,7 @@ export function HealthReportPrint({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Kinetik — Rapport Santé & Entraînement</h1>
           <p className="text-sm text-[#4B5563] mt-1">
-            Profil : {profile.name} · Taille : {profile.heightCm} cm · Période : 30 derniers jours
+            Profil : {profile.name} · Taille : {profile.heightCm} cm · Période : 90 derniers jours
           </p>
         </div>
         <p className="text-xs font-mono text-[#6B7280]">

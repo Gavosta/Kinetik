@@ -100,30 +100,30 @@ export function GoogleDriveSyncPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
           {!isOnline && (
-            <div className="p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] flex items-start gap-2">
-              <CloudOff className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="px-3 py-2 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] flex items-start gap-2">
+              <CloudOff className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <p>
-                Aucune connexion Wi-Fi ou mobile détectée. Vos ajouts, modifications, suppressions et photos sont conservés en <span className="font-semibold">cache local</span> et seront synchronisés automatiquement dès le retour du réseau.
+                Hors ligne — vos données sont conservées en <span className="font-semibold">cache local</span> et seront synchronisées dès le retour du réseau.
               </p>
             </div>
           )}
 
           {isOnline && pendingSync && (
-            <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs text-[#1E3A8A] flex items-start gap-2">
-              <Cloud className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="px-3 py-2 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-xs text-[#1E3A8A] flex items-start gap-2">
+              <Cloud className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <p>
                 {isConnected
-                  ? 'Des modifications locales sont en attente de synchronisation vers Google Drive.'
-                  : 'Des données sont sauvegardées en cache local en attendant la configuration de Google Drive.'}
+                  ? 'Modifications locales en attente de synchronisation.'
+                  : 'Données en cache local en attendant Google Drive.'}
               </p>
             </div>
           )}
 
           {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2 min-w-0 overflow-hidden">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="px-3 py-2 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2 min-w-0 overflow-hidden">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div className="space-y-1 min-w-0 flex-1">
                 <p className="break-words [overflow-wrap:anywhere]">{error}</p>
               </div>
@@ -131,15 +131,9 @@ export function GoogleDriveSyncPanel({
           )}
 
           {!isConnected ? (
-            <div className="space-y-4">
-              <p className="text-sm text-[#374151] leading-relaxed">
-                Connectez votre compte Google pour sauvegarder et synchroniser automatiquement toutes vos données
-                (<span className="font-medium">profil, séances, cardio, podomètre, poids, glycémie, photos, favoris et exercices personnalisés</span>)
-                dans votre dossier <span className="font-medium">Kinetik</span> sur Google Drive.
-              </p>
-
-              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E9F0] p-3 text-xs text-[#4B5563] space-y-1">
-                <p className="font-medium text-[#111827]">Données locales actuelles</p>
+            <div className="space-y-2.5">
+              <div className="rounded-lg bg-[#F8FAFC] border border-[#E5E9F0] px-3 py-2 text-xs text-[#4B5563] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <p className="font-medium text-[#111827] shrink-0">Données locales</p>
                 <p className="tabular-nums">
                   {localSummary.workouts} séance{localSummary.workouts > 1 ? 's' : ''} ·{' '}
                   {localSummary.cardio} cardio · {localSummary.pedometer ?? 0} podomètre ·{' '}
@@ -151,84 +145,86 @@ export function GoogleDriveSyncPanel({
               </div>
 
               {user && (
-                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0]">
+                <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E5E9F0]">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#111827] truncate">
+                    <p className="text-xs sm:text-sm font-semibold text-[#111827] truncate leading-tight">
                       {user.displayName || 'Compte Google'}
                     </p>
-                    <p className="text-xs text-[#6B7280] truncate">{user.email}</p>
+                    <p className="text-[11px] text-[#6B7280] truncate">{user.email}</p>
                   </div>
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    className="h-7 px-2.5 rounded-md border border-[#E5E9F0] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <LogOut className="w-3 h-3" />
                     Déconnecter
                   </button>
                 </div>
               )}
 
-              {/* Official-style Sign in with Google button */}
-              <button
-                type="button"
-                disabled={isSigningIn}
-                onClick={onSignIn}
-                className="w-full h-11 px-4 rounded-xl bg-white hover:bg-[#F8FAFC] border border-[#D1D5DB] text-[#1F2937] text-sm font-medium shadow-xs transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
-              >
-                {isSigningIn ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#4B5563]" />
-                ) : (
-                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                  </svg>
-                )}
-                <span>{user ? 'Réactiver Google Drive' : 'Se connecter avec Google'}</span>
-              </button>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <p className="text-[11px] text-[#6B7280] leading-snug">
+                  {user
+                    ? 'Compte mémorisé — sur navigateur web, Google exige une réautorisation après ~1 h.'
+                    : 'Accès limité uniquement aux fichiers créés par Kinetik dans votre Google Drive.'}
+                </p>
 
-              <p className="text-[11px] text-[#6B7280] text-center">
-                {user
-                  ? 'Votre compte reste mémorisé. Sur navigateur web, Google exige une réautorisation après ~1 h d’inactivité.'
-                  : 'L’application accède uniquement aux fichiers créés par Kinetik dans votre Google Drive, avec votre autorisation.'}
-              </p>
+                {/* Official-style Sign in with Google button */}
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={onSignIn}
+                  className="w-full sm:w-auto h-9 px-4 rounded-lg bg-white hover:bg-[#F8FAFC] border border-[#D1D5DB] text-[#1F2937] text-xs sm:text-sm font-medium shadow-xs transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+                >
+                  {isSigningIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#4B5563]" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      />
+                    </svg>
+                  )}
+                  <span>{user ? 'Réactiver Google Drive' : 'Se connecter avec Google'}</span>
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {/* Connected account info */}
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F8FAFC] border border-[#E5E9F0]">
+              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E5E9F0]">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#111827] truncate">
+                  <p className="text-xs sm:text-sm font-semibold text-[#111827] truncate leading-tight">
                     {user?.displayName || 'Compte Google'}
                   </p>
-                  <p className="text-xs text-[#6B7280] truncate">{user?.email}</p>
+                  <p className="text-[11px] text-[#6B7280] truncate">{user?.email}</p>
                 </div>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="h-8 px-2.5 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="h-7 px-2.5 rounded-md border border-[#E5E9F0] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <LogOut className="w-3 h-3" />
                   Déconnecter
                 </button>
               </div>
 
               {/* Remote backup status */}
-              <div className="rounded-xl border border-[#E5E9F0] p-3.5 space-y-2">
+              <div className="rounded-lg border border-[#E5E9F0] px-3 py-2 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#111827]">
                     Sauvegarde Drive (<span className="font-mono">Kinetik/kinetik-sync.json</span>)
@@ -243,37 +239,39 @@ export function GoogleDriveSyncPanel({
                     <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
-                {remoteFile ? (
-                  <div className="flex items-center gap-2 text-xs text-[#15803D]">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Modifiée le {formatDateTime(remoteFile.modifiedTime, timeFormat)}</span>
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#6B7280]">
-                    Aucune sauvegarde trouvée sur Google Drive pour le moment.
-                  </p>
-                )}
-                {lastSyncedAt && (
-                  <p className="text-[11px] text-[#6B7280]">
-                    Dernière synchronisation locale : {formatDateTime(lastSyncedAt, timeFormat)}
-                  </p>
-                )}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+                  {remoteFile ? (
+                    <span className="inline-flex items-center gap-1.5 text-[#15803D]">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      Modifiée le {formatDateTime(remoteFile.modifiedTime, timeFormat)}
+                    </span>
+                  ) : (
+                    <span className="text-[#6B7280]">
+                      Aucune sauvegarde sur Google Drive pour le moment.
+                    </span>
+                  )}
+                  {lastSyncedAt && (
+                    <span className="text-[#6B7280]">
+                      · Synchro locale : {formatDateTime(lastSyncedAt, timeFormat)}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Actions */}
               {confirmAction ? (
-                <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 space-y-3">
-                  <p className="text-xs font-medium text-[#92400E] leading-relaxed">
+                <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2.5 space-y-2">
+                  <p className="text-xs font-medium text-[#92400E] leading-snug">
                     {confirmAction === 'restore-local' &&
-                      'Restaurer la sauvegarde Google Drive ? Cela remplacera vos données locales actuelles (profil, séances, cardio, poids et favoris).'}
+                      'Restaurer la sauvegarde Google Drive ? Cela remplacera vos données locales actuelles.'}
                     {confirmAction === 'delete-drive' &&
                       'Supprimer définitivement le fichier Kinetik/kinetik-sync.json de votre Google Drive ?'}
                   </p>
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex items-center justify-end gap-1.5">
                     <button
                       type="button"
                       onClick={() => setConfirmAction(null)}
-                      className="h-8 px-3 rounded-lg border border-[#D1D5DB] bg-white text-xs font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+                      className="h-7 px-2.5 rounded-md border border-[#D1D5DB] bg-white text-xs font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
                     >
                       Annuler
                     </button>
@@ -281,7 +279,7 @@ export function GoogleDriveSyncPanel({
                       type="button"
                       disabled={isBusy}
                       onClick={handleConfirm}
-                      className={`h-8 px-3 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-60 ${
+                      className={`h-7 px-2.5 rounded-md text-xs font-medium text-white cursor-pointer disabled:opacity-60 ${
                         confirmAction === 'delete-drive'
                           ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
                           : 'bg-[#111827] hover:bg-[#1F2937]'
@@ -292,28 +290,28 @@ export function GoogleDriveSyncPanel({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={isBusy}
                     onClick={() => void onUploadToDrive()}
-                    className="w-full h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    className="h-8 px-3.5 rounded-lg bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
                     {isBusy ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <CloudUpload className="w-4 h-4" />
+                      <CloudUpload className="w-3.5 h-3.5" />
                     )}
-                    {remoteFile ? 'Synchroniser vers Google Drive' : 'Créer la sauvegarde Google Drive'}
+                    {remoteFile ? 'Synchroniser' : 'Créer la sauvegarde'}
                   </button>
 
                   {remoteFile && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <>
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => setConfirmAction('restore-local')}
-                        className="h-9 px-3 rounded-xl border border-[#D1D5DB] bg-white hover:bg-[#F9FAFB] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        className="h-8 px-3 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F9FAFB] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                       >
                         <CloudDownload className="w-3.5 h-3.5" />
                         Restaurer
@@ -322,24 +320,24 @@ export function GoogleDriveSyncPanel({
                         type="button"
                         disabled={isBusy}
                         onClick={() => setConfirmAction('delete-drive')}
-                        className="h-9 px-3 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-xs font-medium text-[#B91C1C] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        className="h-8 px-3 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-xs font-medium text-[#B91C1C] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Supprimer Drive
                       </button>
-                    </div>
+                    </>
                   )}
                 </div>
               )}
 
               {/* Auto-sync toggle */}
-              <label className="flex items-center justify-between gap-3 pt-2 border-t border-[#E5E9F0] cursor-pointer">
+              <label className="flex items-center justify-between gap-3 pt-2 border-t border-[#F1F4F8] cursor-pointer">
                 <div>
                   <p className="text-xs font-medium text-[#111827]">
                     Synchronisation automatique
                   </p>
                   <p className="text-[11px] text-[#6B7280]">
-                    Synchronise automatiquement chaque modification, ajout, suppression et photo (dossier <span className="font-mono">Kinetik/photos</span>).
+                    Sauvegarde chaque modification et photo (<span className="font-mono">Kinetik/photos</span>).
                   </p>
                 </div>
                 <input

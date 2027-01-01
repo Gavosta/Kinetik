@@ -417,48 +417,52 @@ export function GlucoseSection({
       </div>
 
       {/* Bluetooth Glucose Meter Panel */}
-      <div className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
+      <div className="bg-white rounded-2xl border border-[#E5E9F0] divide-y divide-[#F1F4F8] overflow-hidden">
+        <div className="px-3.5 sm:px-4 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                isConnected ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#FEF2F2] text-[#DC3B2A]'
+              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                isConnected
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : btStatus.blockedByPolicy
+                  ? 'bg-[#FFFBEB] text-[#B45309]'
+                  : 'bg-[#FEF2F2] text-[#DC3B2A]'
               }`}
             >
               {isConnected ? (
-                <Bluetooth className="w-6 h-6" />
+                <Bluetooth className="w-3.5 h-3.5" />
               ) : btStatus.supported ? (
-                <Droplet className="w-6 h-6" />
+                <Droplet className="w-3.5 h-3.5" />
               ) : (
-                <BluetoothOff className="w-6 h-6" />
+                <BluetoothOff className="w-3.5 h-3.5" />
               )}
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
+            <div className="min-w-0">
+              <h2 className="text-xs sm:text-sm font-semibold text-[#111827] leading-tight">
                 {isConnected
                   ? `Connecté : ${btStatus.deviceName}`
-                  : 'Appairer un lecteur de glycémie Bluetooth'}
+                  : 'Lecteur de glycémie Bluetooth'}
               </h2>
-              <p className="text-sm text-[#6B7280] mt-0.5 max-w-2xl">
+              <p className="text-xs text-[#6B7280] leading-snug max-w-xl">
                 {btStatus.message ||
                   (btStatus.blockedByPolicy
-                    ? 'Le Bluetooth est désactivé dans cette fenêtre d’aperçu. Ouvrez Kinetik directement dans un onglet Chrome (ou utilisez l’APK Android) pour connecter votre lecteur sanguin, ou importez un fichier CSV.'
+                    ? 'Bluetooth désactivé dans l’aperçu — ouvrez Kinetik dans Chrome, sur Android, ou importez un CSV.'
                     : btStatus.supported
-                    ? 'Compatible avec les lecteurs Bluetooth SIG (0x1808) : Accu-Chek, Contour, OneTouch Verio, CareSens, Beurer. Allumez votre lecteur puis lancez la connexion.'
-                    : 'Bluetooth non disponible sur ce navigateur. Utilisez Chrome en HTTPS, l’APK Android, l’import CSV ou la saisie manuelle avec date et heure.')}
+                    ? 'Compatible Bluetooth SIG (0x1808) : Accu-Chek, Contour, OneTouch, CareSens, Beurer.'
+                    : 'Bluetooth indisponible ici — utilisez Chrome HTTPS, l’APK Android, l’import CSV ou la saisie manuelle.')}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto min-w-0 max-w-full shrink-0">
             {/* Unit switch */}
-            <div className="flex items-center gap-0.5 p-1 bg-[#F3F4F6] rounded-xl">
+            <div className="flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg">
               {(['mmol/L', 'mg/dL'] as GlucoseUnit[]).map((u) => (
                 <button
                   key={u}
                   type="button"
                   onClick={() => onChangeUnit(u)}
-                  className={`px-2.5 h-8 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  className={`px-2.5 h-7 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                     unit === u ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
                   }`}
                 >
@@ -473,18 +477,18 @@ export function GlucoseSection({
                   type="button"
                   onClick={handleRequestAllRecords}
                   disabled={btStatus.state === 'reading'}
-                  className="h-11 px-3.5 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <RefreshCw className={`w-4 h-4 ${btStatus.state === 'reading' ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 ${btStatus.state === 'reading' ? 'animate-spin' : ''}`} />
                   {btStatus.state === 'reading' ? 'Lecture…' : 'Lire l’historique'}
                 </button>
                 <button
                   type="button"
                   onClick={onRequestLatestRecord}
                   disabled={btStatus.state === 'reading'}
-                  className="h-11 px-3.5 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Droplet className="w-4 h-4 text-[#DC3B2A]" />
+                  <Droplet className="w-3.5 h-3.5 text-[#DC3B2A]" />
                   Dernière mesure
                 </button>
               </>
@@ -495,9 +499,9 @@ export function GlucoseSection({
                 href={typeof window !== 'undefined' ? window.location.href : '/'}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="h-11 px-4 rounded-xl bg-[#111827] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap hover:bg-[#1F2937] transition-colors"
+                className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-[#1F2937] transition-colors"
               >
-                <ExternalLink className="w-4 h-4" />
+                <ExternalLink className="w-3.5 h-3.5" />
                 Ouvrir dans Chrome
               </a>
             ) : (
@@ -505,13 +509,13 @@ export function GlucoseSection({
                 type="button"
                 onClick={handleConnect}
                 disabled={btStatus.state === 'scanning'}
-                className={`h-11 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   isConnected
                     ? 'border border-[#E5E9F0] text-[#DC3B2A] hover:bg-[#FEF2F2]'
                     : 'bg-[#111827] text-white hover:bg-[#1F2937]'
                 }`}
               >
-                <Bluetooth className="w-4 h-4" />
+                <Bluetooth className="w-3.5 h-3.5" />
                 {btStatus.state === 'scanning'
                   ? 'Recherche…'
                   : isConnected
@@ -523,9 +527,9 @@ export function GlucoseSection({
             <button
               type="button"
               onClick={() => csvRef.current?.click()}
-              className="h-11 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#6B7280]" />
               Importer CSV
             </button>
             <button
@@ -533,9 +537,9 @@ export function GlucoseSection({
               onClick={() => void handleExportCsv()}
               disabled={entries.length === 0}
               title="Exporter toutes les mesures de glycémie détaillées en CSV"
-              className="h-11 px-4 rounded-xl border border-[#E5E9F0] bg-white text-sm font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white text-xs font-medium text-[#111827] hover:bg-[#F7F8FA] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-3.5 h-3.5 text-[#6B7280]" />
               Exporter détaillé
             </button>
             <input
@@ -549,28 +553,28 @@ export function GlucoseSection({
         </div>
 
         {/* Auto-detect & paired device strip */}
-        <div className="pt-3 border-t border-[#F1F4F8] flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+        <div className="px-3.5 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
             <button
               type="button"
               role="switch"
               aria-checked={autoDetectEnabled}
               onClick={() => onToggleAutoDetect(!autoDetectEnabled)}
-              className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${
+              className={`relative w-8 h-[18px] rounded-full transition-colors cursor-pointer shrink-0 ${
                 autoDetectEnabled ? 'bg-[#15803D]' : 'bg-[#D1D5DB]'
               }`}
             >
               <span
-                className={`block w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${
-                  autoDetectEnabled ? 'translate-x-5' : 'translate-x-1'
+                className={`block w-3.5 h-3.5 bg-white rounded-full shadow-xs transition-transform ${
+                  autoDetectEnabled ? 'translate-x-[15px]' : 'translate-x-0.5'
                 }`}
               />
             </button>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#374151]">
               {isListeningAuto && (
                 <span
                   aria-hidden="true"
-                  className="w-2 h-2 rounded-full bg-[#15803D] animate-pulse shrink-0"
+                  className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-pulse shrink-0"
                 />
               )}
               Détection automatique dès que l’appareil s’allume
@@ -578,7 +582,7 @@ export function GlucoseSection({
           </label>
 
           {pairedDeviceName && (
-            <div className="flex items-center gap-2 text-xs text-[#6B7280]">
+            <div className="flex items-center gap-2 text-[11px] text-[#6B7280]">
               <span>
                 Appareil lié : <strong className="text-[#111827]">{pairedDeviceName}</strong>
               </span>
@@ -594,7 +598,7 @@ export function GlucoseSection({
         </div>
 
         {liveReading && (
-          <div className="p-4 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-4 py-2.5 bg-[#F0FDF4] flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-[#166534]">
                 Dernière lecture reçue de {liveReading.deviceName} · {formatDateTimeFr(liveReading.date)}

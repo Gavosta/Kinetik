@@ -2,9 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
-  Cloud,
-  CloudOff,
-  CloudUpload,
   Database,
   Download,
   FileText,
@@ -13,6 +10,7 @@ import {
   Loader2,
   Monitor,
   Moon,
+  MoveHorizontal,
   Power,
   RefreshCw,
   Ruler,
@@ -115,7 +113,6 @@ export function SettingsView({
   const [desktopUpdateState, setDesktopUpdateState] = useState<DesktopUpdateState | null>(null);
   const [savingDesktopPref, setSavingDesktopPref] = useState(false);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
-  const isDriveConnected = Boolean(driveProps.user && driveProps.hasActiveToken);
   const distanceUnit: DistanceUnit = profile.distanceUnit ?? 'm';
   const lengthUnit: LengthUnit = profile.lengthUnit ?? 'cm';
   const timeFormat: TimeFormat = profile.timeFormat ?? '24h';
@@ -264,54 +261,94 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-8 w-full">
+    <div className="space-y-5 w-full">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827]">
           Paramètres
         </h1>
-        <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5">
-          Préférences d’affichage, unités, synchronisation Google Drive et mises à jour de vos applications.
-        </p>
       </div>
 
       {/* Section 1: Display & Units */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <h2 className="text-sm font-semibold text-[#374151]">
           Affichage et unités
         </h2>
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
-        {/* Theme Card: Light / Dark / System */}
-        {onChangeTheme && (
-          <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-                {theme === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] divide-y divide-[#F1F4F8] overflow-hidden">
+          {/* Theme Row: Light / Dark / System */}
+          {onChangeTheme && (
+            <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                  {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[#111827] leading-tight">Apparence</h3>
+                  <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                    Thème clair, sombre ou automatique selon l’appareil
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-base font-semibold text-[#111827]">Apparence</h2>
-                <p className="text-sm text-[#6B7280] mt-0.5">
-                  Choisissez le thème clair, sombre (confortable en salle) ou automatique selon l’appareil.
+
+              <div
+                role="group"
+                aria-label="Thème de l’application"
+                className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg shrink-0 self-start sm:self-center"
+              >
+                {([
+                  ['light', 'Clair'],
+                  ['dark', 'Sombre'],
+                  ['system', 'Système'],
+                ] as const).map(([value, label]) => {
+                  const active = theme === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => onChangeTheme(value)}
+                      className={`h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#111827] text-white shadow-xs'
+                          : 'text-[#4B5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Units Row: kg / lbs */}
+          <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                <Scale className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#111827] leading-tight">Unité de poids</h3>
+                <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                  Balance, séances, tableau de bord et photos
                 </p>
               </div>
             </div>
 
             <div
               role="group"
-              aria-label="Thème de l’application"
-              className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
+              aria-label="Unité de poids"
+              className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg shrink-0 self-start sm:self-center"
             >
               {([
-                ['light', 'Clair'],
-                ['dark', 'Sombre'],
-                ['system', 'Système'],
+                ['kg', 'Kilogrammes (kg)'],
+                ['lbs', 'Livres (lbs)'],
               ] as const).map(([value, label]) => {
-                const active = theme === value;
+                const active = profile.unit === value;
                 return (
                   <button
                     key={value}
                     type="button"
-                    onClick={() => onChangeTheme(value)}
-                    className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    onClick={() => onChangeUnit(value)}
+                    className={`h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-[#111827] text-white shadow-xs'
                         : 'text-[#4B5563] hover:text-[#111827]'
@@ -322,217 +359,172 @@ export function SettingsView({
                 );
               })}
             </div>
-          </section>
-        )}
+          </div>
 
-        {/* Units Card: kg / lbs */}
-        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-              <Scale className="w-5 h-5" />
+          {/* Units Row: m / pied */}
+          <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                <MoveHorizontal className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#111827] leading-tight">Unité de distance</h3>
+                <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                  Distance lors de la calibration de la foulée
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">Unité de poids</h2>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                Appliquée à la balance, aux séances de musculation, au tableau de bord et aux photos.
-              </p>
+
+            <div
+              role="group"
+              aria-label="Unité de distance"
+              className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg shrink-0 self-start sm:self-center"
+            >
+              {([
+                ['m', 'Mètres (m)'],
+                ['ft', 'Pieds (pi)'],
+              ] as const).map(([value, label]) => {
+                const active = distanceUnit === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => onChangeDistanceUnit(value)}
+                    className={`h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#111827] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div
-            role="group"
-            aria-label="Unité de poids"
-            className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
-          >
-            {([
-              ['kg', 'Kilogrammes (kg)'],
-              ['lbs', 'Livres (lbs)'],
-            ] as const).map(([value, label]) => {
-              const active = profile.unit === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => onChangeUnit(value)}
-                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#111827] text-white shadow-xs'
-                      : 'text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
+          {/* Units Row: cm / pouces */}
+          <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                <Ruler className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#111827] leading-tight">Unité de longueur</h3>
+                <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                  Foulée du podomètre et taille (balance / IMC)
+                </p>
+              </div>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Unité de longueur"
+              className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg shrink-0 self-start sm:self-center"
+            >
+              {([
+                ['cm', 'Centimètres (cm)'],
+                ['in', 'Pouces (po)'],
+              ] as const).map(([value, label]) => {
+                const active = lengthUnit === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => onChangeLengthUnit(value)}
+                    className={`h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#111827] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Time Format Row: 24h / 12h (always with AM/PM) */}
+          <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#111827] leading-tight">Format de l’heure</h3>
+                <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                  AM et PM toujours affichés (24h ou 12h)
+                </p>
+              </div>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Format de l’heure"
+              className="inline-flex items-center gap-0.5 p-0.5 bg-[#F3F4F6] border border-[#E5E9F0] rounded-lg shrink-0 self-start sm:self-center"
+            >
+              {([
+                ['24h', '24h (21:04 PM)'],
+                ['12h', '12h (09:04 PM)'],
+              ] as const).map(([value, label]) => {
+                const active = timeFormat === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => onChangeTimeFormat(value)}
+                    className={`h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#111827] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
-
-        {/* Units Card: m / pied */}
-        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-              <Ruler className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">Unité de distance</h2>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                Appliquée à la distance parcourue lors de la calibration de la foulée.
-              </p>
-            </div>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Unité de distance"
-            className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
-          >
-            {([
-              ['m', 'Mètres (m)'],
-              ['ft', 'Pieds (pi)'],
-            ] as const).map(([value, label]) => {
-              const active = distanceUnit === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => onChangeDistanceUnit(value)}
-                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#111827] text-white shadow-xs'
-                      : 'text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Units Card: cm / pouces */}
-        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-              <Ruler className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">Unité de longueur</h2>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                Appliquée à la foulée du podomètre et à la taille (balance / IMC).
-              </p>
-            </div>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Unité de longueur"
-            className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
-          >
-            {([
-              ['cm', 'Centimètres (cm)'],
-              ['in', 'Pouces (po)'],
-            ] as const).map(([value, label]) => {
-              const active = lengthUnit === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => onChangeLengthUnit(value)}
-                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#111827] text-white shadow-xs'
-                      : 'text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Time Format Card: 24h / 12h (always with AM/PM) */}
-        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-              <Clock className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">Format de l’heure</h2>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                AM et PM sont toujours affichés, que vous choisissiez le format 24h ou 12h.
-              </p>
-            </div>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Format de l’heure"
-            className="inline-flex items-center gap-1 p-1 bg-[#F3F4F6] border border-[#E5E9F0] rounded-xl shrink-0 self-start sm:self-center"
-          >
-            {([
-              ['24h', '24h (21:04 PM)'],
-              ['12h', '12h (09:04 PM)'],
-            ] as const).map(([value, label]) => {
-              const active = timeFormat === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => onChangeTimeFormat(value)}
-                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#111827] text-white shadow-xs'
-                      : 'text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Windows Desktop Settings Card moved to dedicated section below */}
-      </div>
       </div>
 
       {/* Section 2: Windows Desktop App (when running in Electron) */}
       {desktopApi && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <h2 className="text-sm font-semibold text-[#374151]">
             Application Windows
           </h2>
-          <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-                  <Monitor className="w-5 h-5" />
+          <section className="bg-white rounded-2xl border border-[#E5E9F0] px-4 sm:px-5 py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                  <Monitor className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-base font-semibold text-[#111827]">Comportement bureau</h3>
-                  <p className="text-sm text-[#6B7280] mt-0.5">
-                    Gérez la fenêtre, la réduction dans la zone de notification et le démarrage automatique.
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[#111827] leading-tight">Comportement bureau</h3>
+                  <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                    Fenêtre, zone de notification et démarrage automatique
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => void desktopApi.quitApp()}
-                className="h-9 px-3 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Power className="w-3.5 h-3.5" />
                 Quitter
               </button>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-8 divide-y divide-[#F1F4F8] xl:divide-y-0 pt-1">
-              <label className="flex items-center justify-between gap-3 py-3 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-8 divide-y divide-[#F1F4F8] xl:divide-y-0">
+              <label className="flex items-center justify-between gap-3 py-2 border-t border-[#F1F4F8] cursor-pointer">
                 <div>
-                  <p className="text-sm font-medium text-[#111827]">
+                  <p className="text-xs sm:text-sm font-medium text-[#111827]">
                     Maximiser la fenêtre au démarrage
                   </p>
-                  <p className="text-xs text-[#6B7280]">
+                  <p className="text-[11px] text-[#6B7280]">
                     Ouvre Kinetik en plein écran Windows automatiquement.
                   </p>
                 </div>
@@ -545,13 +537,13 @@ export function SettingsView({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 py-3 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
+              <label className="flex items-center justify-between gap-3 py-2 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
                 <div>
-                  <p className="text-sm font-medium text-[#111827]">
+                  <p className="text-xs sm:text-sm font-medium text-[#111827]">
                     Minimiser lors de la fermeture
                   </p>
-                  <p className="text-xs text-[#6B7280]">
-                    Le bouton fermer (X) réduit Kinetik dans la zone de notification Windows au lieu de le quitter.
+                  <p className="text-[11px] text-[#6B7280]">
+                    Fermer (X) réduit Kinetik dans la zone de notification.
                   </p>
                 </div>
                 <input
@@ -563,13 +555,13 @@ export function SettingsView({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 py-3 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
+              <label className="flex items-center justify-between gap-3 py-2 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
                 <div>
-                  <p className="text-sm font-medium text-[#111827]">
+                  <p className="text-xs sm:text-sm font-medium text-[#111827]">
                     Lancer au démarrage de Windows
                   </p>
-                  <p className="text-xs text-[#6B7280]">
-                    Démarre Kinetik automatiquement à l’ouverture de votre session Windows.
+                  <p className="text-[11px] text-[#6B7280]">
+                    Démarre Kinetik à l’ouverture de votre session.
                   </p>
                 </div>
                 <input
@@ -582,13 +574,13 @@ export function SettingsView({
               </label>
 
               {desktopPrefs.launchAtStartup && desktopPrefs.minimizeToTray && (
-                <label className="flex items-center justify-between gap-3 py-3 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
+                <label className="flex items-center justify-between gap-3 py-2 xl:border-t xl:border-[#F1F4F8] cursor-pointer">
                   <div>
-                    <p className="text-sm font-medium text-[#111827]">
+                    <p className="text-xs sm:text-sm font-medium text-[#111827]">
                       Démarrer réduit en arrière-plan
                     </p>
-                    <p className="text-xs text-[#6B7280]">
-                      Ouvre Kinetik directement dans la zone de notification au démarrage du PC.
+                    <p className="text-[11px] text-[#6B7280]">
+                      Ouvre Kinetik dans la zone de notification au démarrage.
                     </p>
                   </div>
                   <input
@@ -606,326 +598,268 @@ export function SettingsView({
       )}
 
       {/* Section 3: Sync & Backups */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <h2 className="text-sm font-semibold text-[#374151]">
           Synchronisation et sauvegardes
         </h2>
 
-      {/* Google Drive Sync Card */}
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#E5E9F0]">
-          <div className="flex items-start gap-3.5">
-            <div
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                isDriveConnected
-                  ? 'bg-[#DCFCE7] text-[#15803D]'
-                  : 'bg-[#F1F4FB] text-[#6B7280]'
-              }`}
-            >
-              {isDriveConnected ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-[#111827]">
-                  Synchronisation Google Drive
-                </h2>
-                {driveProps.isOnline === false ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
-                    Hors ligne · cache local
-                  </span>
-                ) : isDriveConnected && driveProps.autoSyncEnabled ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />
-                    {driveProps.syncState === 'syncing'
-                      ? 'Synchro…'
-                      : driveProps.pendingSync
-                      ? 'En attente de synchro'
-                      : 'Auto-sync active'}
-                  </span>
-                ) : driveProps.pendingSync ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
-                    En attente de configuration
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                Sauvegarde automatique dans <span className="font-mono text-[#111827]">Kinetik</span> dès qu’un compte et une connexion sont disponibles.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={driveProps.isBusy || driveProps.isSigningIn}
-            onClick={() =>
-              driveProps.onQuickSync ? driveProps.onQuickSync() : driveProps.onSignIn()
-            }
-            className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-center"
-          >
-            {driveProps.isBusy || driveProps.isSigningIn ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <CloudUpload className="w-4 h-4" />
-            )}
-            Synchroniser avec Google Drive
-          </button>
-        </div>
-
-        <GoogleDriveSyncPanel {...driveProps} />
-      </section>
-
-      {/* Secondary cards grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
-        {/* Local Offline Cache Card */}
-        <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 h-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-              <Database className="w-5 h-5" />
-            </div>
-            <div className="space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-[#111827]">Cache local hors ligne</h2>
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
-                  Actif
-                </span>
-                {driveProps.pendingSync && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
-                    Synchro différée
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-[#4B5563]">
-                Conservé en attente de la configuration Google Drive ou du retour du Wi-Fi / réseau mobile.
-              </p>
-              <p className="text-sm text-[#6B7280]">
-                Dernière mise en cache :{' '}
-                <span className="font-medium text-[#111827] tabular-nums">
-                  {formatCacheTime(cacheMeta?.cachedAt, timeFormat)}
-                </span>
-              </p>
-              {cacheMeta && (
-                <p className="text-xs text-[#6B7280] tabular-nums">
-                  {cacheMeta.counts.workouts} séance{cacheMeta.counts.workouts > 1 ? 's' : ''} ·{' '}
-                  {cacheMeta.counts.cardio} cardio · {cacheMeta.counts.pedometer} podomètre ·{' '}
-                  {cacheMeta.counts.weights} pesée{cacheMeta.counts.weights > 1 ? 's' : ''} ·{' '}
-                  {cacheMeta.counts.glucose} glycémie{cacheMeta.counts.glucose > 1 ? 's' : ''} ·{' '}
-                  {cacheMeta.counts.measurements ?? 0} mensuration{(cacheMeta.counts.measurements ?? 0) > 1 ? 's' : ''} ·{' '}
-                  {cacheMeta.counts.photos} photo{cacheMeta.counts.photos > 1 ? 's' : ''}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onRefreshCache}
-            className="h-10 px-3.5 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs sm:text-sm font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-          >
-            <RefreshCw className="w-4 h-4 text-[#6B7280]" />
-            Mettre à jour le cache
-          </button>
+        {/* Google Drive Sync Card */}
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] px-4 sm:px-5 py-3.5">
+          <GoogleDriveSyncPanel {...driveProps} />
         </section>
 
-        {/* Local JSON Backup & Printable Health Report */}
-        {(onExportLocalBackup || onImportLocalBackup || onPrintHealthReport) && (
-          <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 h-full flex flex-col justify-between space-y-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-                <FileText className="w-5 h-5" />
+        {/* Cache & Local Backup grouped compact card */}
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] divide-y divide-[#F1F4F8] overflow-hidden">
+          {/* Local Offline Cache Row */}
+          <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0 mt-0.5">
+                <Database className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-base font-semibold text-[#111827]">Sauvegarde locale & Rapport PDF</h2>
-                <p className="text-sm text-[#6B7280] mt-0.5">
-                  Exportez ou restaurez toutes vos données au format JSON, ou imprimez un bilan santé des 30 derniers jours.
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h3 className="text-sm font-semibold text-[#111827] leading-tight">
+                    Cache local hors ligne
+                  </h3>
+                  <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                    Actif
+                  </span>
+                  {driveProps.pendingSync && (
+                    <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
+                      Synchro différée
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#6B7280] leading-tight">
+                  Mis en cache :{' '}
+                  <span className="font-medium text-[#111827] tabular-nums">
+                    {formatCacheTime(cacheMeta?.cachedAt, timeFormat)}
+                  </span>
+                  {cacheMeta && (
+                    <span className="tabular-nums">
+                      {' '}· {cacheMeta.counts.workouts} séance{cacheMeta.counts.workouts > 1 ? 's' : ''} ·{' '}
+                      {cacheMeta.counts.cardio} cardio · {cacheMeta.counts.pedometer} podomètre ·{' '}
+                      {cacheMeta.counts.weights} pesée{cacheMeta.counts.weights > 1 ? 's' : ''} ·{' '}
+                      {cacheMeta.counts.glucose} glycémie{cacheMeta.counts.glucose > 1 ? 's' : ''} ·{' '}
+                      {cacheMeta.counts.measurements ?? 0} mensuration{(cacheMeta.counts.measurements ?? 0) > 1 ? 's' : ''} ·{' '}
+                      {cacheMeta.counts.photos} photo{cacheMeta.counts.photos > 1 ? 's' : ''}
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {onExportLocalBackup && (
-                <button
-                  type="button"
-                  onClick={onExportLocalBackup}
-                  className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-                >
-                  <HardDriveDownload className="w-4 h-4" />
-                  Exporter JSON
-                </button>
-              )}
-              {onImportLocalBackup && (
-                <>
-                  <input
-                    ref={backupInputRef}
-                    type="file"
-                    accept="application/json,.json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!file) return;
-                      setImportingBackup(true);
-                      void onImportLocalBackup(file).finally(() => setImportingBackup(false));
-                    }}
-                  />
+            <button
+              type="button"
+              onClick={onRefreshCache}
+              className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#6B7280]" />
+              Actualiser
+            </button>
+          </div>
+
+          {/* Local JSON Backup & Printable Health Report Row */}
+          {(onExportLocalBackup || onImportLocalBackup || onPrintHealthReport) && (
+            <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[#111827] leading-tight">
+                    Sauvegarde locale & Rapport PDF
+                  </h3>
+                  <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                    Export/import JSON ou bilan santé des 90 derniers jours
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-start sm:self-center">
+                {onExportLocalBackup && (
                   <button
                     type="button"
-                    disabled={importingBackup}
-                    onClick={() => backupInputRef.current?.click()}
-                    className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    onClick={onExportLocalBackup}
+                    className="h-8 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    {importingBackup ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <HardDriveUpload className="w-4 h-4 text-[#6B7280]" />
-                    )}
-                    Importer JSON
+                    <HardDriveDownload className="w-3.5 h-3.5" />
+                    Exporter JSON
                   </button>
-                </>
-              )}
-              {onPrintHealthReport && (
-                <button
-                  type="button"
-                  onClick={onPrintHealthReport}
-                  className="h-10 px-4 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-                >
-                  <FileText className="w-4 h-4 text-[#6B7280]" />
-                  Rapport santé (PDF)
-                </button>
-              )}
+                )}
+                {onImportLocalBackup && (
+                  <>
+                    <input
+                      ref={backupInputRef}
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setImportingBackup(true);
+                        void onImportLocalBackup(file).finally(() => setImportingBackup(false));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={importingBackup}
+                      onClick={() => backupInputRef.current?.click()}
+                      className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {importingBackup ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <HardDriveUpload className="w-3.5 h-3.5 text-[#6B7280]" />
+                      )}
+                      Importer JSON
+                    </button>
+                  </>
+                )}
+                {onPrintHealthReport && (
+                  <button
+                    type="button"
+                    onClick={onPrintHealthReport}
+                    className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-[#111827] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#6B7280]" />
+                    Rapport PDF
+                  </button>
+                )}
+              </div>
             </div>
-          </section>
-        )}
-      </div>
+          )}
+        </section>
       </div>
 
       {/* Section 4: Updates & Version */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <h2 className="text-sm font-semibold text-[#374151]">
           Mises à jour et version
         </h2>
-      <section className="bg-white rounded-2xl border border-[#E5E9F0] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
-              {desktopApi ? <Monitor className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
+        <section className="bg-white rounded-2xl border border-[#E5E9F0] px-4 sm:px-5 py-3.5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F1F4FB] text-[#111827] flex items-center justify-center shrink-0">
+                {desktopApi ? <Monitor className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#111827] leading-tight">
+                  {desktopApi ? 'Mises à jour automatiques Windows' : 'Mises à jour'}
+                </h3>
+                <p className="text-xs text-[#6B7280] leading-tight mt-0.5">
+                  Version installée :{' '}
+                  <span className="font-mono font-semibold text-[#111827]">v{currentVersion}</span>
+                  {desktopApi && ' · installation automatique'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                {desktopApi ? 'Mises à jour automatiques Windows' : 'Mises à jour'}
-              </h2>
-              <p className="text-sm text-[#6B7280] mt-0.5">
-                Version installée :{' '}
-                <span className="font-mono font-semibold text-[#111827]">v{currentVersion}</span>
-                {desktopApi && ' · les nouvelles versions s’installent automatiquement sans réinstallation.'}
-              </p>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-start sm:self-center">
+              <button
+                type="button"
+                disabled={updateState.status === 'checking' || desktopUpdateState?.status === 'checking' || desktopUpdateState?.status === 'downloading'}
+                onClick={() => void handleCheckUpdates()}
+                className="h-8 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {updateState.status === 'checking' || desktopUpdateState?.status === 'checking' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                Rechercher
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReleaseNotes}
+                className="h-8 px-3 rounded-lg border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs font-medium text-[#111827] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Tag className="w-3.5 h-3.5 text-[#6B7280]" />
+                Nouveautés
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={updateState.status === 'checking' || desktopUpdateState?.status === 'checking' || desktopUpdateState?.status === 'downloading'}
-              onClick={() => void handleCheckUpdates()}
-              className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-            >
-              {updateState.status === 'checking' || desktopUpdateState?.status === 'checking' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <RefreshCw className="w-4 h-4" />
-              )}
-              Rechercher une mise à jour
-            </button>
-            <button
-              type="button"
-              onClick={onOpenReleaseNotes}
-              className="h-10 px-3.5 rounded-xl border border-[#E5E9F0] bg-white hover:bg-[#F7F8FA] text-xs sm:text-sm font-medium text-[#111827] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Tag className="w-4 h-4 text-[#6B7280]" />
-              Nouveautés
-            </button>
-          </div>
-        </div>
-
-        {/* Native Windows auto-updater progress & ready states */}
-        {desktopApi && (desktopUpdateState?.status === 'available' || desktopUpdateState?.status === 'downloading') && (
-          <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs text-[#1E3A8A] font-medium">
-              <span>{desktopUpdateState.message || 'Téléchargement de la mise à jour…'}</span>
-              <span className="tabular-nums font-semibold">{desktopUpdateState.progress ?? 0}%</span>
+          {/* Native Windows auto-updater progress & ready states */}
+          {desktopApi && (desktopUpdateState?.status === 'available' || desktopUpdateState?.status === 'downloading') && (
+            <div className="px-3 py-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-[#1E3A8A] font-medium">
+                <span>{desktopUpdateState.message || 'Téléchargement de la mise à jour…'}</span>
+                <span className="tabular-nums font-semibold">{desktopUpdateState.progress ?? 0}%</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#DBEAFE] overflow-hidden">
+                <div
+                  className="h-full bg-[#1D4ED8] transition-all duration-300"
+                  style={{ width: `${Math.max(4, desktopUpdateState.progress ?? 0)}%` }}
+                />
+              </div>
             </div>
-            <div className="w-full h-2 rounded-full bg-[#DBEAFE] overflow-hidden">
-              <div
-                className="h-full bg-[#1D4ED8] transition-all duration-300"
-                style={{ width: `${Math.max(4, desktopUpdateState.progress ?? 0)}%` }}
-              />
-            </div>
-          </div>
-        )}
+          )}
 
-        {desktopApi && desktopUpdateState?.status === 'downloaded' && (
-          <div className="p-4 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="text-xs text-[#166534] space-y-0.5">
-              <p className="font-semibold">
-                {desktopUpdateState.message || `Mise à jour v${desktopUpdateState.version ?? ''} prête.`}
-              </p>
-              <p>Cliquez pour redémarrer Kinetik et appliquer la mise à jour en conservant toutes vos données.</p>
+          {desktopApi && desktopUpdateState?.status === 'downloaded' && (
+            <div className="px-3 py-2.5 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="text-xs text-[#166534] space-y-0.5">
+                <p className="font-semibold">
+                  {desktopUpdateState.message || `Mise à jour v${desktopUpdateState.version ?? ''} prête.`}
+                </p>
+                <p>Redémarrez Kinetik pour appliquer la mise à jour en conservant vos données.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void desktopApi.installUpdate()}
+                className="h-8 px-3 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Redémarrer et mettre à jour
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void desktopApi.installUpdate()}
-              className="h-9 px-3.5 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Redémarrer et mettre à jour
-            </button>
-          </div>
-        )}
+          )}
 
-        {updateState.status === 'up-to-date' && (
-          <div className="p-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{updateState.message}</span>
-          </div>
-        )}
-
-        {updateState.status === 'update-available' && (
-          <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="text-xs text-[#1E3A8A] space-y-0.5">
-              <p className="font-semibold">{updateState.message}</p>
-              <p>Téléchargez l’application Windows (.exe), l’APK Android ou consultez la release sur GitHub.</p>
+          {updateState.status === 'up-to-date' && (
+            <div className="px-3 py-2 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{updateState.message}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {updateState.exeUrl && (
+          )}
+
+          {updateState.status === 'update-available' && (
+            <div className="px-3 py-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="text-xs text-[#1E3A8A] space-y-0.5">
+                <p className="font-semibold">{updateState.message}</p>
+                <p>Téléchargez Windows (.exe), l’APK Android ou la release GitHub.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {updateState.exeUrl && (
+                  <a
+                    href={updateState.exeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-8 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    Windows v{updateState.latestVersion}
+                  </a>
+                )}
                 <a
-                  href={updateState.exeUrl}
+                  href={updateState.apkUrl || updateState.releaseUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="h-9 px-3.5 rounded-lg bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                  className="h-8 px-3 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
                 >
-                  <Monitor className="w-3.5 h-3.5" />
-                  Windows v{updateState.latestVersion}
+                  <Download className="w-3.5 h-3.5" />
+                  {updateState.apkUrl ? `APK Android v${updateState.latestVersion}` : 'Voir la release'}
                 </a>
-              )}
-              <a
-                href={updateState.apkUrl || updateState.releaseUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-9 px-3.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {updateState.apkUrl ? `APK Android v${updateState.latestVersion}` : 'Voir la release'}
-              </a>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {updateState.status === 'error' && (
-          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
-            {updateState.message}
-          </div>
-        )}
-      </section>
+          {updateState.status === 'error' && (
+            <div className="px-3 py-2 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+              {updateState.message}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
