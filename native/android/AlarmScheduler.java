@@ -9,7 +9,10 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -253,6 +256,15 @@ public final class AlarmScheduler {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
+    public static boolean canDrawOverlays(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            return Settings.canDrawOverlays(context);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static int requestCodeForAlarm(String alarmId, boolean isSnooze) {
@@ -706,7 +718,32 @@ public final class AlarmScheduler {
         AlarmPlayer.wakeScreen(context);
         AlarmPlayer.start(context, alarm);
 
-        boolean launched = false;
+        boolean launched = tryLaunchRingingActivity(context, alarm, alarmId, isSnooze, isTest);
+
+        // If Android BAL/OEM rules prevented AlarmRingingActivity from appearing within 450ms,
+        // retry launching it and show the floating overlay fallback if overlay permission is granted.
+        final Context appCtx = context.getApplicationContext();
+        final JSONObject alarmSnapshot = alarm;
+        final boolean wasLaunched = launched;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!AlarmPlayer.isRunning()) return;
+            if (AlarmRingingActivity.isVisible()) return;
+            if (!wasLaunched) {
+                tryLaunchRingingActivity(appCtx, alarmSnapshot, alarmId, isSnooze, isTest);
+            }
+            if (canDrawOverlays(appCtx)) {
+                AlarmOverlay.show(appCtx, alarmSnapshot, isTest, isSnooze);
+            }
+        }, wasLaunched ? 450L : 50L);
+    }
+
+    private static boolean tryLaunchRingingActivity(
+            Context context,
+            JSONObject alarm,
+            String alarmId,
+            boolean isSnooze,
+            boolean isTest
+    ) {
         try {
             PendingIntent activityPi = buildActivityTriggerPendingIntent(
                     context,
@@ -727,30 +764,30 @@ public final class AlarmScheduler {
             } else {
                 activityPi.send();
             }
-            launched = true;
+            return true;
         } catch (Exception ignored) {
         }
 
-        if (!launched) {
-            try {
-                Intent fullScreen = new Intent(context, AlarmRingingActivity.class);
-                fullScreen.setPackage(context.getPackageName());
-                fullScreen.setAction(ACTION_ALARM_TRIGGER);
-                fullScreen.setData(buildAlarmDataUri(alarmId, isSnooze));
-                fullScreen.addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                | Intent.FLAG_ACTIVITY_NO_USER_ACTION
-                );
-                fullScreen.putExtra(EXTRA_ALARM_ID, alarmId);
-                fullScreen.putExtra(EXTRA_ALARM_JSON, alarm.toString());
-                fullScreen.putExtra(EXTRA_IS_TEST, isTest);
-                fullScreen.putExtra(EXTRA_IS_SNOOZE, isSnooze);
-                fullScreen.putExtra(EXTRA_SCHEDULE_HANDLED, true);
-                context.startActivity(fullScreen);
-            } catch (Exception ignored) {
-            }
+        try {
+            Intent fullScreen = new Intent(context, AlarmRingingActivity.class);
+            fullScreen.setPackage(context.getPackageName());
+            fullScreen.setAction(ACTION_ALARM_TRIGGER);
+            fullScreen.setData(buildAlarmDataUri(alarmId, isSnooze));
+            fullScreen.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            );
+            fullScreen.putExtra(EXTRA_ALARM_ID, alarmId);
+            fullScreen.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+            fullScreen.putExtra(EXTRA_IS_TEST, isTest);
+            fullScreen.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+            fullScreen.putExtra(EXTRA_SCHEDULE_HANDLED, true);
+            context.startActivity(fullScreen);
+            return true;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 
@@ -760,6 +797,8 @@ public final class AlarmScheduler {
 
     public static void stopAlarmService(Context context) {
         AlarmPlayer.stop();
+        AlarmOverlay.dismiss();
+        AlarmRingingActivity.finishIfOpen();
         if (context != null) {
             AlarmPlayer.cancelLegacyNotification(context);
         }

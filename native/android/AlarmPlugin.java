@@ -69,9 +69,24 @@ public class AlarmPlugin extends Plugin {
         out.put("notificationPermissionGranted", hasNotificationPermission(ctx));
         out.put("batteryOptimizationIgnored", AlarmScheduler.isIgnoringBatteryOptimizations(ctx));
         out.put("fullScreenIntentAllowed", canUseFullScreenIntent(ctx));
+        out.put("overlayPermissionAllowed", AlarmScheduler.canDrawOverlays(ctx));
         out.put("scheduledCount", scheduledCount);
         out.put("nextTriggerMs", AlarmScheduler.getSoonestTriggerMs(ctx));
-        out.put("ringing", AlarmPlayer.isRunning());
+        boolean isRinging = AlarmPlayer.isRunning();
+        out.put("ringing", isRinging);
+        if (isRinging) {
+            String activeId = AlarmPlayer.getActiveAlarmId();
+            if (activeId != null && !activeId.isEmpty()) {
+                out.put("ringingAlarmId", activeId);
+            }
+            String activeJson = AlarmPlayer.getActiveAlarmJson();
+            if (activeJson != null && !activeJson.isEmpty()) {
+                try {
+                    out.put("ringingAlarm", new JSObject(activeJson));
+                } catch (Exception ignored) {
+                }
+            }
+        }
         return out;
     }
 
@@ -194,6 +209,30 @@ public class AlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestOverlayPermission(PluginCall call) {
+        Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !AlarmScheduler.canDrawOverlays(ctx)) {
+            try {
+                Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + ctx.getPackageName())
+                );
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    fallback.setData(Uri.parse("package:" + ctx.getPackageName()));
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(fallback);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        call.resolve(buildStatusObject(ctx, AlarmScheduler.rescheduleAll(ctx)));
+    }
+
+    @PluginMethod
     public void testNativeAlarm(PluginCall call) {
         Context ctx = getContext();
         JSObject alarmObj = call.getObject("alarm");
@@ -227,7 +266,61 @@ public class AlarmPlugin extends Plugin {
     public void stopRinging(PluginCall call) {
         Context ctx = getContext();
         AlarmScheduler.stopAlarmService(ctx);
-        call.resolve(buildStatusObject(ctx, AlarmScheduler.rescheduleAll(ctx)));
+        JSONArray alarms = AlarmScheduler.loadAlarms(ctx);
+        int active = 0;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject obj = alarms.optJSONObject(i);
+            if (obj != null && obj.optBoolean("enabled", false)) active++;
+        }
+        call.resolve(buildStatusObject(ctx, active));
+    }
+
+    @PluginMethod
+    public void snoozeAlarm(PluginCall call) {
+        Context ctx = getContext();
+        String alarmId = call.getString("alarmId", "");
+        int minutes = Math.max(1, call.getInt("minutes", 10));
+        String activeJson = AlarmPlayer.getActiveAlarmJson();
+        AlarmScheduler.stopAlarmService(ctx);
+        JSONObject alarm = (alarmId != null && !alarmId.isEmpty())
+                ? AlarmScheduler.findAlarmById(ctx, alarmId)
+                : null;
+        if (alarm == null && activeJson != null && !activeJson.isEmpty()) {
+            try {
+                alarm = new JSONObject(activeJson);
+            } catch (Exception ignored) {
+            }
+        }
+        if (alarm != null) {
+            AlarmScheduler.scheduleSnooze(ctx, alarm, minutes);
+        }
+        JSONArray alarms = AlarmScheduler.loadAlarms(ctx);
+        int active = 0;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject obj = alarms.optJSONObject(i);
+            if (obj != null && obj.optBoolean("enabled", false)) active++;
+        }
+        call.resolve(buildStatusObject(ctx, active));
+    }
+
+    @PluginMethod
+    public void dismissAlarm(PluginCall call) {
+        Context ctx = getContext();
+        String alarmId = call.getString("alarmId", "");
+        if (alarmId == null || alarmId.isEmpty()) {
+            alarmId = AlarmPlayer.getActiveAlarmId();
+        }
+        AlarmScheduler.stopAlarmService(ctx);
+        if (alarmId != null && !alarmId.isEmpty()) {
+            AlarmScheduler.handleAlarmDismissed(ctx, alarmId);
+        }
+        JSONArray alarms = AlarmScheduler.loadAlarms(ctx);
+        int active = 0;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject obj = alarms.optJSONObject(i);
+            if (obj != null && obj.optBoolean("enabled", false)) active++;
+        }
+        call.resolve(buildStatusObject(ctx, active));
     }
 
     @PluginMethod

@@ -50,6 +50,7 @@ interface AlarmsViewProps {
   onRequestNativeNotifications?: () => void;
   onRequestBatteryOpt?: () => void;
   onRequestFullScreenIntent?: () => void;
+  onRequestOverlayPermission?: () => void;
   onAddAlarm: (alarm: SmartAlarm) => void;
   onUpdateAlarm: (alarm: SmartAlarm) => void;
   onDeleteAlarm: (id: string) => void;
@@ -69,6 +70,7 @@ export function AlarmsView({
   onRequestNativeNotifications,
   onRequestBatteryOpt,
   onRequestFullScreenIntent,
+  onRequestOverlayPermission,
   onAddAlarm,
   onUpdateAlarm,
   onDeleteAlarm,
@@ -146,7 +148,8 @@ export function AlarmsView({
     isNativeAndroid &&
       nativeStatus &&
       (!nativeStatus.canScheduleExactAlarms ||
-        !nativeStatus.batteryOptimizationIgnored)
+        !nativeStatus.batteryOptimizationIgnored ||
+        nativeStatus.overlayPermissionAllowed === false)
   );
 
   const handleOpenNew = () => {
@@ -307,6 +310,16 @@ export function AlarmsView({
               >
                 <span>Batterie sans restriction</span>
                 <span className="font-semibold shrink-0">Optimiser</span>
+              </button>
+            )}
+            {nativeStatus.overlayPermissionAllowed === false && onRequestOverlayPermission && (
+              <button
+                type="button"
+                onClick={onRequestOverlayPermission}
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#92400E] text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+              >
+                <span>Afficher au-dessus des applis</span>
+                <span className="font-semibold shrink-0">Autoriser</span>
               </button>
             )}
           </div>

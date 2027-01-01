@@ -108,6 +108,7 @@ const AlarmRingingModal = lazy(() =>
   import('./components/alarms/AlarmRingingModal').then((m) => ({ default: m.AlarmRingingModal }))
 );
 import {
+  createDefaultAlarm,
   formatAlarmTimeDisplay,
   isAlarmActiveOnDate,
   parseHHMM,
@@ -130,12 +131,16 @@ import {
   ackNativeAlarmUpdates,
   applyNativeAlarmUpdates,
   deleteNativeAlarmAudio,
+  dismissNativeAlarm,
   getNativeAlarmStatus,
   isNativeAndroidAlarm,
   requestExactAlarmPermission,
   requestFullScreenIntentPermission,
   requestNativeAlarmBatteryOpt,
   requestNativeAlarmNotificationPermission,
+  requestOverlayPermission,
+  snoozeNativeAlarm,
+  stopNativeAlarm,
   syncAlarmsToNative,
   syncCustomAudioKeyToNative,
   testNativeAlarm,
@@ -295,6 +300,8 @@ export default function App() {
   const [ringingAlarm, setRingingAlarm] = useState<SmartAlarm | null>(null);
   const [ringingIsTest, setRingingIsTest] = useState(false);
   const [ringingAudioBlocked, setRingingAudioBlocked] = useState(false);
+  const ringingIsNativeRef = useRef(false);
+  const ignoreNativeRingingUntilRef = useRef(0);
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
   const snoozedAlarmsRef = useRef<Array<{ alarm: SmartAlarm; triggerAt: number }>>((() => {
     try {
@@ -1581,28 +1588,66 @@ export default function App() {
   const handleSnoozeAlarm = (alarm: SmartAlarm, minutes: number) => {
     stopAlarmLoop();
     releaseAlarmWakeLock();
+    const wasTest = ringingIsTest;
+    const wasNative = ringingIsNativeRef.current || isNativeAndroidAlarm();
+    ringingIsNativeRef.current = false;
+    ignoreNativeRingingUntilRef.current = Date.now() + 2_500;
     setRingingAlarm(null);
     setRingingAudioBlocked(false);
-    if (!ringingIsTest) {
-      snoozedAlarmsRef.current.push({
-        alarm,
-        triggerAt: Date.now() + minutes * 60_000,
-      });
+    setRingingIsTest(false);
+
+    if (wasNative) {
+      if (wasTest) {
+        void stopNativeAlarm();
+        notify(`Aperçu : répétition simulée (+${minutes} min).`);
+      } else {
+        void snoozeNativeAlarm(alarm.id, minutes).then((status) => {
+          if (status) setNativeAlarmStatus(status);
+        });
+        notify(`Alarme répétée dans ${minutes} min.`);
+      }
+      return;
+    }
+
+    if (!wasTest) {
+      snoozedAlarmsRef.current = [
+        ...snoozedAlarmsRef.current.filter((item) => item.alarm.id !== alarm.id),
+        {
+          alarm,
+          triggerAt: Date.now() + minutes * 60_000,
+        },
+      ];
       persistWebSnoozes();
       notify(`Alarme répétée dans ${minutes} min.`);
     } else {
       notify(`Aperçu : répétition simulée (+${minutes} min).`);
     }
-    setRingingIsTest(false);
   };
 
   const handleDismissAlarm = (alarm: SmartAlarm) => {
     stopAlarmLoop();
     releaseAlarmWakeLock();
     const wasTest = ringingIsTest;
+    const wasNative = ringingIsNativeRef.current || isNativeAndroidAlarm();
+    ringingIsNativeRef.current = false;
+    ignoreNativeRingingUntilRef.current = Date.now() + 2_500;
     setRingingAlarm(null);
     setRingingIsTest(false);
     setRingingAudioBlocked(false);
+
+    // Always clear any pending web snooze for this alarm
+    snoozedAlarmsRef.current = snoozedAlarmsRef.current.filter((item) => item.alarm.id !== alarm.id);
+    persistWebSnoozes();
+
+    if (wasNative) {
+      if (wasTest) {
+        void stopNativeAlarm();
+        return;
+      }
+      void dismissNativeAlarm(alarm.id).then((status) => {
+        if (status) setNativeAlarmStatus(status);
+      });
+    }
     if (wasTest) return;
 
     const todayYmd = toLocalYmd(new Date());
@@ -1649,6 +1694,36 @@ export default function App() {
     if (!isNativeAndroidAlarm()) return;
     let active = true;
 
+    const syncRingingFromNativeStatus = (status: NativeAlarmStatus | null) => {
+      if (!active || !status) return;
+      setNativeAlarmStatus(status);
+      if (status.ringing) {
+        if (Date.now() < ignoreNativeRingingUntilRef.current) return;
+        const activeId = status.ringingAlarmId || status.ringingAlarm?.id || '';
+        const matched =
+          (activeId ? alarmsRef.current.find((a) => a.id === activeId) : undefined) ||
+          status.ringingAlarm ||
+          createDefaultAlarm({
+            id: activeId || 'native-ringing',
+            time: (() => {
+              const now = new Date();
+              return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            })(),
+            note: 'Alarme Kinetik',
+            challenge: 'none',
+          });
+        ringingIsNativeRef.current = true;
+        setRingingIsTest(false);
+        setRingingAudioBlocked(false);
+        setRingingAlarm((prev) => (prev?.id === matched.id ? prev : { ...matched, challenge: 'none' }));
+      } else if (ringingIsNativeRef.current) {
+        ringingIsNativeRef.current = false;
+        setRingingAlarm(null);
+        setRingingIsTest(false);
+        setRingingAudioBlocked(false);
+      }
+    };
+
     const reconcileNativeAlarms = async (shouldSyncAfterAck: boolean) => {
       let effectiveAlarms = alarmsRef.current;
       try {
@@ -1679,14 +1754,22 @@ export default function App() {
       if (!active) return;
       if (shouldSyncAfterAck) {
         const status = await syncAlarmsToNative(effectiveAlarms);
-        if (active && status) setNativeAlarmStatus(status);
+        syncRingingFromNativeStatus(status);
       } else {
         const status = await getNativeAlarmStatus();
-        if (active && status) setNativeAlarmStatus(status);
+        syncRingingFromNativeStatus(status);
       }
     };
 
     void reconcileNativeAlarms(true);
+
+    const pollNativeRinging = () => {
+      if (document.visibilityState === 'hidden') return;
+      void getNativeAlarmStatus().then((status) => {
+        syncRingingFromNativeStatus(status);
+      });
+    };
+    const pollInterval = window.setInterval(pollNativeRinging, 1_500);
 
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -1696,6 +1779,7 @@ export default function App() {
     window.addEventListener('focus', onResume);
     return () => {
       active = false;
+      window.clearInterval(pollInterval);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
@@ -1737,6 +1821,12 @@ export default function App() {
 
   const handleRequestFullScreenIntent = useCallback(() => {
     void requestFullScreenIntentPermission().then((status) => {
+      if (status) setNativeAlarmStatus(status);
+    });
+  }, []);
+
+  const handleRequestOverlayPermission = useCallback(() => {
+    void requestOverlayPermission().then((status) => {
       if (status) setNativeAlarmStatus(status);
     });
   }, []);
@@ -1783,15 +1873,26 @@ export default function App() {
           if (alreadyHandled) return;
         }
         const status = await getNativeAlarmStatus();
-        if (status?.ringing) return;
+        if (status?.ringing) {
+          ringingIsNativeRef.current = true;
+          setRingingIsTest(false);
+          setRingingAudioBlocked(false);
+          setRingingAlarm({ ...dueAlarm, challenge: 'none' });
+          return;
+        }
 
         const { hour, minute } = parseHHMM(dueAlarm.time);
         const fireKey = `${dueAlarm.id}::${todayYmd}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
         if (firedAlarmKeysRef.current.has(fireKey)) return;
         firedAlarmKeysRef.current.add(fireKey);
 
+        ringingIsNativeRef.current = true;
+        setRingingIsTest(false);
+        setRingingAudioBlocked(false);
+        setRingingAlarm({ ...dueAlarm, challenge: 'none' });
         const started = await triggerNativeAlarm(dueAlarm);
-        if (!started && !ringingAlarmRef.current) {
+        if (!started) {
+          ringingIsNativeRef.current = false;
           triggerRingingAlarm(dueAlarm, false);
         }
       } finally {
@@ -3002,6 +3103,7 @@ export default function App() {
                 onRequestNativeNotifications={handleRequestNativeAlarmNotifications}
                 onRequestBatteryOpt={handleRequestNativeAlarmBatteryOpt}
                 onRequestFullScreenIntent={handleRequestFullScreenIntent}
+                onRequestOverlayPermission={handleRequestOverlayPermission}
                 onAddAlarm={handleAddAlarm}
                 onUpdateAlarm={handleUpdateAlarm}
                 onDeleteAlarm={handleDeleteAlarm}

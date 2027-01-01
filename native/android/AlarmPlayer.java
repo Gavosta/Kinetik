@@ -43,6 +43,7 @@ public final class AlarmPlayer {
 
     private static volatile boolean running = false;
     private static volatile String activeAlarmId = null;
+    private static volatile String activeAlarmJson = null;
     private static AudioManager audioManager;
     private static AudioFocusRequest audioFocusRequest;
     private static MediaPlayer mediaPlayer;
@@ -68,6 +69,10 @@ public final class AlarmPlayer {
 
     public static String getActiveAlarmId() {
         return activeAlarmId;
+    }
+
+    public static String getActiveAlarmJson() {
+        return activeAlarmJson;
     }
 
     public static void setAutoStopListener(AutoStopListener listener) {
@@ -151,6 +156,7 @@ public final class AlarmPlayer {
             stopLocked();
 
             activeAlarmId = alarmId;
+            activeAlarmJson = alarm.toString();
             running = true;
             targetVolume = (float) Math.max(0.05, Math.min(1.0, alarm.optDouble("volume", 0.9)));
             progressiveVolume = alarm.optBoolean("progressiveVolume", false);
@@ -486,6 +492,7 @@ public final class AlarmPlayer {
     private static void stopLocked() {
         running = false;
         activeAlarmId = null;
+        activeAlarmJson = null;
         if (capRunnable != null) {
             HANDLER.removeCallbacks(capRunnable);
             capRunnable = null;

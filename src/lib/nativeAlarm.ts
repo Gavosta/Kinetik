@@ -8,9 +8,12 @@ export interface NativeAlarmStatus {
   notificationPermissionGranted: boolean;
   batteryOptimizationIgnored: boolean;
   fullScreenIntentAllowed: boolean;
+  overlayPermissionAllowed?: boolean;
   scheduledCount: number;
   nextTriggerMs: number;
   ringing: boolean;
+  ringingAlarmId?: string | null;
+  ringingAlarm?: SmartAlarm | null;
 }
 
 export interface NativeAlarmPendingUpdate {
@@ -30,9 +33,12 @@ interface KinetikAlarmPlugin {
   requestExactAlarmPermission(): Promise<NativeAlarmStatus>;
   requestFullScreenIntentPermission(): Promise<NativeAlarmStatus>;
   requestIgnoreBatteryOptimizations(): Promise<NativeAlarmStatus>;
+  requestOverlayPermission(): Promise<NativeAlarmStatus>;
   testNativeAlarm(payload: { alarm: SmartAlarm }): Promise<NativeAlarmStatus>;
   triggerAlarm(payload: { alarm: SmartAlarm }): Promise<NativeAlarmStatus>;
   stopRinging(): Promise<NativeAlarmStatus>;
+  snoozeAlarm(payload: { alarmId: string; minutes: number }): Promise<NativeAlarmStatus>;
+  dismissAlarm(payload: { alarmId: string }): Promise<NativeAlarmStatus>;
   saveCustomAudio(payload: {
     key: string;
     fileName: string;
@@ -117,6 +123,15 @@ export async function requestNativeAlarmBatteryOpt(): Promise<NativeAlarmStatus 
   }
 }
 
+export async function requestOverlayPermission(): Promise<NativeAlarmStatus | null> {
+  if (!isNativeAndroidAlarm()) return null;
+  try {
+    return await nativeAlarmPlugin.requestOverlayPermission();
+  } catch {
+    return null;
+  }
+}
+
 export async function testNativeAlarm(alarm: SmartAlarm): Promise<boolean> {
   if (!isNativeAndroidAlarm()) return false;
   try {
@@ -143,6 +158,24 @@ export async function stopNativeAlarm(): Promise<void> {
     await nativeAlarmPlugin.stopRinging();
   } catch {
     // ignore
+  }
+}
+
+export async function snoozeNativeAlarm(alarmId: string, minutes: number): Promise<NativeAlarmStatus | null> {
+  if (!isNativeAndroidAlarm()) return null;
+  try {
+    return await nativeAlarmPlugin.snoozeAlarm({ alarmId, minutes });
+  } catch {
+    return null;
+  }
+}
+
+export async function dismissNativeAlarm(alarmId: string): Promise<NativeAlarmStatus | null> {
+  if (!isNativeAndroidAlarm()) return null;
+  try {
+    return await nativeAlarmPlugin.dismissAlarm({ alarmId });
+  } catch {
+    return null;
   }
 }
 

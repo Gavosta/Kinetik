@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.Random;
 
@@ -31,6 +32,10 @@ import java.util.Random;
  * allows immediate Snooze or Dismiss without unlocking the phone first.
  */
 public class AlarmRingingActivity extends Activity {
+    private static final Handler STATIC_HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile boolean visible = false;
+    private static WeakReference<AlarmRingingActivity> currentInstance = new WeakReference<>(null);
+
     private JSONObject alarm;
     private boolean isTest = false;
     private boolean isSnooze = false;
@@ -45,16 +50,35 @@ public class AlarmRingingActivity extends Activity {
         closeActivityCleanly();
     };
 
+    public static boolean isVisible() {
+        return visible;
+    }
+
+    public static void finishIfOpen() {
+        STATIC_HANDLER.post(() -> {
+            AlarmRingingActivity inst = currentInstance.get();
+            if (inst != null && !inst.isFinishing()) {
+                inst.handledAction = true;
+                inst.closeActivityCleanly();
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        currentInstance = new WeakReference<>(this);
         setVolumeControlStream(AudioManager.STREAM_ALARM);
         configureLockScreenWindow();
         AlarmPlayer.setAutoStopListener(autoStopListener);
         if (!handleIncomingAlarmIntent(getIntent())) {
+            AlarmPlayer.stop();
+            AlarmOverlay.dismiss();
             closeActivityCleanly();
             return;
         }
+        visible = true;
+        AlarmOverlay.dismiss();
         buildUi();
     }
 
@@ -62,22 +86,36 @@ public class AlarmRingingActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        currentInstance = new WeakReference<>(this);
         configureLockScreenWindow();
         handledAction = false;
         if (!handleIncomingAlarmIntent(intent)) {
+            AlarmPlayer.stop();
+            AlarmOverlay.dismiss();
             closeActivityCleanly();
             return;
         }
+        visible = true;
+        AlarmOverlay.dismiss();
         buildUi();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
+        currentInstance = new WeakReference<>(this);
+        AlarmOverlay.dismiss();
         configureLockScreenWindow();
         if (alarm != null && !handledAction) {
             AlarmPlayer.wakeScreen(this);
         }
+    }
+
+    @Override
+    protected void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     @Override
@@ -88,12 +126,18 @@ public class AlarmRingingActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        visible = false;
+        AlarmRingingActivity inst = currentInstance.get();
+        if (inst == this) {
+            currentInstance.clear();
+        }
         cancelHoldTimer();
         AlarmPlayer.clearAutoStopListener(autoStopListener);
         if (isFinishing() && !handledAction && alarm != null) {
             String myId = alarm.optString("id", "alarm");
             if (myId.equals(AlarmPlayer.getActiveAlarmId())) {
                 AlarmPlayer.stop();
+                AlarmOverlay.dismiss();
             }
         }
         super.onDestroy();
@@ -134,8 +178,9 @@ public class AlarmRingingActivity extends Activity {
         }
         if (resolved == null) return false;
 
-        // If a non-snooze alarm was disabled or deleted before firing, exit quietly
-        if (!isTest && !isSnooze && !resolved.optBoolean("enabled", false)) {
+        // If a non-snooze alarm was explicitly disabled in storage before firing (and no snapshot requested it),
+        // still allow showing it only if it is currently playing so the user can always dismiss.
+        if (!isTest && !isSnooze && !resolved.optBoolean("enabled", false) && !AlarmPlayer.isRunning()) {
             return false;
         }
 
