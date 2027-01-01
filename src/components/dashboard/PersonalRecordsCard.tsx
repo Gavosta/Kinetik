@@ -2,13 +2,12 @@ import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
-  CartesianGrid,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getCompactChartWidthClass } from '../../lib/chartUtils';
 import { Check, CheckSquare, Trash2, Trophy, X } from 'lucide-react';
 import type { Exercise, MuscleGroup, UserProfile, WorkoutSession } from '../../types';
 import { MUSCLE_GROUPS } from '../../data/exercises';
@@ -109,12 +108,6 @@ export function PersonalRecordsCard({
       oneRm: kgToUnit(pt.estimated1RM, unit),
     }));
   }, [selected, unit]);
-
-  const chartAvgWeight = useMemo(() => {
-    if (chartData.length < 2) return null;
-    const sum = chartData.reduce((acc, d) => acc + d.weight, 0);
-    return Number((sum / chartData.length).toFixed(1));
-  }, [chartData]);
 
   const recordedSets = useMemo(() => {
     if (!selectedExerciseId) return [];
@@ -450,22 +443,21 @@ export function PersonalRecordsCard({
               </div>
 
               {chartData.length >= 2 ? (
-                <div className="h-[200px] w-full">
+                <div className={`h-[200px] w-full mx-auto ${getCompactChartWidthClass(chartData.length)}`}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -14, bottom: 0 }}>
+                    <AreaChart data={chartData} margin={{ top: 10, right: 6, left: -16, bottom: 0 }}>
                       <defs>
                         <linearGradient id="prGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.26} />
                           <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                       <XAxis
                         dataKey="date"
                         axisLine={false}
                         tickLine={false}
-                        padding={{ left: 10, right: 10 }}
-                        minTickGap={22}
+                        padding={{ left: 4, right: 4 }}
+                        minTickGap={24}
                         interval="preserveStartEnd"
                         tick={{ fontSize: 11, fill: '#6B7280' }}
                       />
@@ -473,23 +465,9 @@ export function PersonalRecordsCard({
                         domain={['dataMin - 2', 'dataMax + 2']}
                         axisLine={false}
                         tickLine={false}
-                        width={42}
+                        width={40}
                         tick={{ fontSize: 11, fill: '#9CA3AF' }}
                       />
-                      {chartAvgWeight !== null && (
-                        <ReferenceLine
-                          y={chartAvgWeight}
-                          stroke="#64748B"
-                          strokeDasharray="4 4"
-                          strokeOpacity={0.55}
-                          label={{
-                            value: `Moy. ${chartAvgWeight}`,
-                            position: 'insideTopRight',
-                            fontSize: 10,
-                            fill: '#64748B',
-                          }}
-                        />
-                      )}
                       <Tooltip
                         cursor={{ stroke: '#0EA5E9', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                         content={({ active, payload }) => {
@@ -515,8 +493,8 @@ export function PersonalRecordsCard({
                         strokeWidth={2.4}
                         fill="url(#prGrad)"
                         dot={
-                          chartData.length <= 28
-                            ? { r: chartData.length <= 12 ? 3.5 : 2.5, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.5 }
+                          chartData.length <= 36
+                            ? { r: chartData.length <= 14 ? 2.8 : 2.1, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.2 }
                             : false
                         }
                         activeDot={{ r: 5.5, fill: '#0284C7', stroke: '#fff', strokeWidth: 2 }}

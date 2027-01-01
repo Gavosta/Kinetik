@@ -2,13 +2,12 @@ import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
-  CartesianGrid,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getCompactChartWidthClass } from '../lib/chartUtils';
 import { Check, Pencil, Plus, Ruler, Trash2, X } from 'lucide-react';
 import type { BodyMeasurementEntry, LengthUnit } from '../types';
 import {
@@ -122,12 +121,6 @@ export function MeasurementsSection({
         value: Number(cmToUnit(e[selectedMetric] as number, lengthUnit).toFixed(1)),
       }));
   }, [entries, selectedMetric, range, lengthUnit]);
-
-  const chartAvg = useMemo(() => {
-    if (chartData.length < 2) return null;
-    const sum = chartData.reduce((acc, pt) => acc + pt.value, 0);
-    return Number((sum / chartData.length).toFixed(1));
-  }, [chartData]);
 
   const metricStats = useMemo(() => {
     const series = [...entries]
@@ -415,22 +408,21 @@ export function MeasurementsSection({
         </div>
 
         {chartData.length >= 2 ? (
-          <div className="h-[240px] w-full">
+          <div className={`h-[240px] w-full mx-auto ${getCompactChartWidthClass(chartData.length)}`}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 12, right: 6, left: -14, bottom: 0 }}>
                 <defs>
                   <linearGradient id="measGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.26} />
                     <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.22)" vertical={false} />
                 <XAxis
                   dataKey="label"
                   axisLine={false}
                   tickLine={false}
-                  padding={{ left: 10, right: 10 }}
-                  minTickGap={22}
+                  padding={{ left: 4, right: 4 }}
+                  minTickGap={24}
                   interval="preserveStartEnd"
                   tick={{ fontSize: 11, fill: '#6B7280' }}
                 />
@@ -438,23 +430,9 @@ export function MeasurementsSection({
                   domain={[(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
                   axisLine={false}
                   tickLine={false}
-                  width={42}
+                  width={40}
                   tick={{ fontSize: 11, fill: '#9CA3AF' }}
                 />
-                {chartAvg !== null && (
-                  <ReferenceLine
-                    y={chartAvg}
-                    stroke="#64748B"
-                    strokeDasharray="4 4"
-                    strokeOpacity={0.55}
-                    label={{
-                      value: `Moy. ${chartAvg} ${unitLabel}`,
-                      position: 'insideTopRight',
-                      fontSize: 10,
-                      fill: '#64748B',
-                    }}
-                  />
-                )}
                 <Tooltip
                   cursor={{ stroke: '#0EA5E9', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                   content={({ active, payload }) => {
@@ -477,8 +455,8 @@ export function MeasurementsSection({
                   strokeWidth={2.4}
                   fill="url(#measGrad)"
                   dot={
-                    chartData.length <= 32
-                      ? { r: chartData.length <= 14 ? 3.5 : 2.5, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.5 }
+                    chartData.length <= 36
+                      ? { r: chartData.length <= 14 ? 2.8 : 2.1, fill: '#0EA5E9', stroke: '#fff', strokeWidth: 1.2 }
                       : false
                   }
                   activeDot={{ r: 5.5, fill: '#0284C7', stroke: '#fff', strokeWidth: 2 }}

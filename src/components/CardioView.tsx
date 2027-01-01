@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
-  CartesianGrid,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -2297,14 +2295,21 @@ export function CardioView({
                 ))}
               </div>
             </div>
-            <div className="h-[230px] w-full">
+            <div
+              className={`h-[230px] w-full mx-auto ${
+                cardioChartDays === 7
+                  ? 'max-w-[400px]'
+                  : cardioChartDays === 14
+                  ? 'max-w-[560px]'
+                  : 'max-w-full'
+              }`}
+            >
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={chartData}
-                  margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
-                  barCategoryGap={cardioChartDays === 7 ? '22%' : cardioChartDays === 14 ? '18%' : '14%'}
+                  margin={{ top: 8, right: 4, left: -18, bottom: 0 }}
+                  barCategoryGap={cardioChartDays === 7 ? '12%' : cardioChartDays === 14 ? '10%' : '8%'}
                 >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                   <XAxis
                     dataKey="label"
                     axisLine={false}
@@ -2316,17 +2321,9 @@ export function CardioView({
                   <YAxis
                     axisLine={false}
                     tickLine={false}
-                    width={36}
+                    width={34}
                     tick={{ fontSize: 11, fill: '#9CA3AF' }}
                   />
-                  {cardioChartAvg !== null && (
-                    <ReferenceLine
-                      y={cardioChartAvg}
-                      stroke="#64748B"
-                      strokeDasharray="4 4"
-                      strokeOpacity={0.55}
-                    />
-                  )}
                   <Tooltip
                     cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                     content={({ active, payload }) => {

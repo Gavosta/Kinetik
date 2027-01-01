@@ -506,6 +506,16 @@ function createMainWindow(startHidden) {
 
   win.removeMenu();
 
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.setZoomFactor(1);
+    void win.webContents.setVisualZoomLevelLimits(1, 1);
+  });
+
+  win.webContents.on('zoom-changed', (event) => {
+    event.preventDefault();
+    win.webContents.setZoomFactor(1);
+  });
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedPopupHost(url)) {
       return {

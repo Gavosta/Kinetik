@@ -2,14 +2,13 @@ import { useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
-  CartesianGrid,
   ReferenceArea,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getCompactChartWidthClass } from '../lib/chartUtils';
 import {
   Bluetooth,
   BluetoothOff,
@@ -661,16 +660,15 @@ export function GlucoseSection({
               </p>
             </div>
           ) : (
-            <div className="h-[280px] w-full">
+            <div className={`h-[280px] w-full mx-auto ${getCompactChartWidthClass(chartData.length)}`}>
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
+                <AreaChart data={chartData} margin={{ top: 12, right: 6, left: -14, bottom: 0 }}>
                   <defs>
                     <linearGradient id="glucoseGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
                       <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                   <ReferenceArea
                     y1={targetLow}
                     y2={refTargetIdeal}
@@ -681,8 +679,8 @@ export function GlucoseSection({
                     dataKey="label"
                     axisLine={false}
                     tickLine={false}
-                    padding={{ left: 10, right: 10 }}
-                    minTickGap={22}
+                    padding={{ left: 4, right: 4 }}
+                    minTickGap={24}
                     interval="preserveStartEnd"
                     tick={{ fontSize: 10, fill: '#6B7280' }}
                   />
@@ -690,7 +688,7 @@ export function GlucoseSection({
                     domain={yDomain}
                     axisLine={false}
                     tickLine={false}
-                    width={42}
+                    width={40}
                     tick={{ fontSize: 11, fill: '#9CA3AF' }}
                   />
                   <Tooltip
@@ -717,44 +715,6 @@ export function GlucoseSection({
                       );
                     }}
                   />
-                  <ReferenceLine
-                    y={targetLow}
-                    stroke="#DC2626"
-                    strokeDasharray="4 4"
-                    strokeOpacity={0.5}
-                    label={{
-                      value: `Bas ${targetLow}`,
-                      position: 'insideBottomRight',
-                      fontSize: 10,
-                      fill: '#DC2626',
-                    }}
-                  />
-                  <ReferenceLine
-                    y={targetHigh}
-                    stroke="#D97706"
-                    strokeDasharray="4 4"
-                    strokeOpacity={0.55}
-                    label={{
-                      value: `Haut ${targetHigh}`,
-                      position: 'insideTopRight',
-                      fontSize: 10,
-                      fill: '#D97706',
-                    }}
-                  />
-                  {chartData.length >= 4 && (
-                    <Area
-                      type="monotone"
-                      dataKey="movingAvg"
-                      stroke="#64748B"
-                      strokeWidth={1.6}
-                      strokeDasharray="4 4"
-                      strokeOpacity={0.65}
-                      fill="none"
-                      dot={false}
-                      activeDot={false}
-                      isAnimationActive={false}
-                    />
-                  )}
                   <Area
                     type="monotone"
                     dataKey="value"
@@ -770,7 +730,7 @@ export function GlucoseSection({
                       };
                       if (typeof cx !== 'number' || typeof cy !== 'number') return <g key={`empty-${cx}-${cy}`} />;
                       if (chartData.length > 50) return <g key={`skip-${payload?.fullDate}-${cx}`} />;
-                      const r = chartData.length <= 16 ? 3.5 : chartData.length <= 32 ? 2.6 : 1.9;
+                      const r = chartData.length <= 16 ? 2.9 : chartData.length <= 32 ? 2.3 : 1.8;
                       return (
                         <circle
                           key={`dot-${payload?.fullDate}-${cx}`}
@@ -779,7 +739,7 @@ export function GlucoseSection({
                           r={r}
                           fill={payload?.dotColor || '#DC3B2A'}
                           stroke="#FFFFFF"
-                          strokeWidth={r > 2 ? 1.5 : 1}
+                          strokeWidth={r > 2 ? 1.2 : 0.9}
                           className="glucose-dot"
                         />
                       );

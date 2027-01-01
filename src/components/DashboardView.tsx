@@ -4,14 +4,13 @@ import {
   AreaChart,
   Bar,
   BarChart,
-  CartesianGrid,
   ReferenceArea,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getCompactChartWidthClass } from '../lib/chartUtils';
 import {
   ArrowDown,
   ArrowRight,
@@ -237,12 +236,6 @@ export function DashboardView({
     return rows;
   }, [weights, profile.unit]);
 
-  const weightChartAvg = useMemo(() => {
-    if (weightChartData.length < 2) return null;
-    const sum = weightChartData.reduce((acc, w) => acc + w.weight, 0);
-    return Number((sum / weightChartData.length).toFixed(1));
-  }, [weightChartData]);
-
   const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
   const latestGlucose = useMemo(() => {
     if (glucose.length === 0) return null;
@@ -277,12 +270,6 @@ export function DashboardView({
         };
       });
   }, [glucose, glucoseUnit]);
-
-  const glucoseChartAvg = useMemo(() => {
-    if (glucoseChartData.length < 2) return null;
-    const sum = glucoseChartData.reduce((acc, g) => acc + g.value, 0);
-    return Number((sum / glucoseChartData.length).toFixed(glucoseUnit === 'mmol/L' ? 1 : 0));
-  }, [glucoseChartData, glucoseUnit]);
 
   const pedometer7d = useMemo(() => {
     const byDate = new Map<string, { steps: number; calories: number; distanceKm: number }>();
@@ -715,22 +702,21 @@ export function DashboardView({
                 </p>
               </div>
             ) : (
-              <div className="flex-1 min-h-[215px]">
+              <div className={`flex-1 min-h-[215px] w-full mx-auto ${getCompactChartWidthClass(weightChartData.length)}`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={weightChartData} margin={{ top: 10, right: 10, left: -14, bottom: 0 }}>
+                  <AreaChart data={weightChartData} margin={{ top: 10, right: 6, left: -16, bottom: 0 }}>
                     <defs>
                       <linearGradient id="dashWtGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
                         <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                     <XAxis
                       dataKey="date"
                       axisLine={false}
                       tickLine={false}
-                      padding={{ left: 10, right: 10 }}
-                      minTickGap={22}
+                      padding={{ left: 4, right: 4 }}
+                      minTickGap={24}
                       interval="preserveStartEnd"
                       tick={{ fontSize: 11, fill: '#6B7280' }}
                     />
@@ -738,23 +724,9 @@ export function DashboardView({
                       domain={[(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
                       axisLine={false}
                       tickLine={false}
-                      width={42}
+                      width={40}
                       tick={{ fontSize: 11, fill: '#9CA3AF' }}
                     />
-                    {weightChartAvg !== null && (
-                      <ReferenceLine
-                        y={weightChartAvg}
-                        stroke="#64748B"
-                        strokeDasharray="4 4"
-                        strokeOpacity={0.55}
-                        label={{
-                          value: `Moy. ${weightChartAvg}`,
-                          position: 'insideTopRight',
-                          fontSize: 10,
-                          fill: '#64748B',
-                        }}
-                      />
-                    )}
                     <Tooltip
                       cursor={{ stroke: '#DC3B2A', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                       content={({ active, payload }) => {
@@ -777,8 +749,8 @@ export function DashboardView({
                       strokeWidth={2.4}
                       fill="url(#dashWtGrad)"
                       dot={
-                        weightChartData.length <= 24
-                          ? { r: weightChartData.length <= 12 ? 3.2 : 2.3, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 1.5 }
+                        weightChartData.length <= 36
+                          ? { r: weightChartData.length <= 14 ? 2.8 : 2.1, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 1.2 }
                           : false
                       }
                       activeDot={{ r: 5, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 2 }}
@@ -996,35 +968,26 @@ export function DashboardView({
                 </p>
               </div>
             ) : (
-              <div className="h-[190px] w-full">
+              <div className={`h-[190px] w-full mx-auto ${getCompactChartWidthClass(glucoseChartData.length)}`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={glucoseChartData} margin={{ top: 10, right: 10, left: -12, bottom: 0 }}>
+                  <AreaChart data={glucoseChartData} margin={{ top: 10, right: 6, left: -14, bottom: 0 }}>
                     <defs>
                       <linearGradient id="dashGluGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.22} />
                         <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                     <ReferenceArea y1={targetLow} y2={targetHigh} fill="#16A34A" fillOpacity={0.08} />
-                    {glucoseChartAvg !== null && (
-                      <ReferenceLine
-                        y={glucoseChartAvg}
-                        stroke="#64748B"
-                        strokeDasharray="4 4"
-                        strokeOpacity={0.55}
-                      />
-                    )}
                     <XAxis
                       dataKey="label"
                       axisLine={false}
                       tickLine={false}
-                      padding={{ left: 10, right: 10 }}
-                      minTickGap={22}
+                      padding={{ left: 4, right: 4 }}
+                      minTickGap={24}
                       interval="preserveStartEnd"
                       tick={{ fontSize: 10, fill: '#6B7280' }}
                     />
-                    <YAxis axisLine={false} tickLine={false} width={38} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
+                    <YAxis axisLine={false} tickLine={false} width={36} tick={{ fontSize: 11, fill: '#9CA3AF' }} />
                     <Tooltip
                       cursor={{ stroke: '#DC3B2A', strokeOpacity: 0.35, strokeWidth: 1.5 }}
                       content={({ active, payload }) => {
@@ -1048,8 +1011,8 @@ export function DashboardView({
                       strokeWidth={2.4}
                       fill="url(#dashGluGrad)"
                       dot={
-                        glucoseChartData.length <= 24
-                          ? { r: glucoseChartData.length <= 14 ? 3 : 2.3, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 1.2 }
+                        glucoseChartData.length <= 36
+                          ? { r: glucoseChartData.length <= 14 ? 2.8 : 2.1, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 1.2 }
                           : false
                       }
                       activeDot={{ r: 5, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 2 }}
@@ -1186,14 +1149,13 @@ export function DashboardView({
             </div>
 
             {pedometer7d.hasAnyData && (
-              <div className="h-[145px] w-full">
+              <div className="h-[145px] w-full max-w-[380px] mx-auto">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={pedometer7d.days}
-                    margin={{ top: 8, right: 6, left: -16, bottom: 0 }}
-                    barCategoryGap="22%"
+                    margin={{ top: 8, right: 4, left: -18, bottom: 0 }}
+                    barCategoryGap="12%"
                   >
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                     <XAxis
                       dataKey="weekdayShort"
                       axisLine={false}
@@ -1203,17 +1165,9 @@ export function DashboardView({
                     <YAxis
                       axisLine={false}
                       tickLine={false}
-                      width={40}
+                      width={38}
                       tick={{ fontSize: 10, fill: '#9CA3AF' }}
                     />
-                    {stepGoal > 0 && pedometer7d.days.some((d) => d.steps >= stepGoal * 0.5) && (
-                      <ReferenceLine
-                        y={stepGoal}
-                        stroke="#16A34A"
-                        strokeDasharray="4 4"
-                        strokeOpacity={0.55}
-                      />
-                    )}
                     <Tooltip
                       cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                       content={({ active, payload }) => {

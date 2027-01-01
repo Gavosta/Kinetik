@@ -2,13 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
-  CartesianGrid,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getCompactChartWidthClass } from '../lib/chartUtils';
 import {
   Bluetooth,
   Check,
@@ -1083,22 +1082,21 @@ export function ScaleView({
                   </p>
                 </div>
               ) : (
-                <div className="h-[250px] w-full">
+                <div className={`h-[250px] w-full mx-auto ${getCompactChartWidthClass(filteredChart.length)}`}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={filteredChart} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
+                    <AreaChart data={filteredChart} margin={{ top: 12, right: 6, left: -14, bottom: 0 }}>
                       <defs>
                         <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
                           <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.22)" />
                       <XAxis
                         dataKey="dateLabel"
                         axisLine={false}
                         tickLine={false}
-                        padding={{ left: 10, right: 10 }}
-                        minTickGap={22}
+                        padding={{ left: 4, right: 4 }}
+                        minTickGap={24}
                         interval="preserveStartEnd"
                         tick={{ fontSize: 11, fill: '#6B7280' }}
                       />
@@ -1106,7 +1104,7 @@ export function ScaleView({
                         domain={[(min: number) => Math.floor(min - 1.5), (max: number) => Math.ceil(max + 1.5)]}
                         axisLine={false}
                         tickLine={false}
-                        width={44}
+                        width={42}
                         tick={{ fontSize: 11, fill: '#9CA3AF' }}
                       />
                       <Tooltip
@@ -1139,32 +1137,6 @@ export function ScaleView({
                           );
                         }}
                       />
-                      <ReferenceLine
-                        y={kgToUnit(profile.targetWeightKg, profile.unit)}
-                        stroke="#64748B"
-                        strokeDasharray="4 4"
-                        strokeOpacity={0.7}
-                        label={{
-                          value: `Cible ${kgToUnit(profile.targetWeightKg, profile.unit)}`,
-                          position: 'insideTopRight',
-                          fontSize: 10,
-                          fill: '#64748B',
-                        }}
-                      />
-                      {filteredChart.length >= 4 && (
-                        <Area
-                          type="monotone"
-                          dataKey="movingAvg"
-                          stroke="#64748B"
-                          strokeWidth={1.6}
-                          strokeDasharray="4 4"
-                          strokeOpacity={0.65}
-                          fill="none"
-                          dot={false}
-                          activeDot={false}
-                          isAnimationActive={false}
-                        />
-                      )}
                       <Area
                         type="monotone"
                         dataKey="weight"
@@ -1173,12 +1145,12 @@ export function ScaleView({
                         fillOpacity={1}
                         fill="url(#weightGrad)"
                         dot={
-                          filteredChart.length <= 36
+                          filteredChart.length <= 40
                             ? {
-                                r: filteredChart.length <= 16 ? 3.2 : 2.3,
+                                r: filteredChart.length <= 16 ? 2.8 : 2.1,
                                 fill: '#DC3B2A',
                                 stroke: '#fff',
-                                strokeWidth: 1.5,
+                                strokeWidth: 1.2,
                               }
                             : false
                         }
