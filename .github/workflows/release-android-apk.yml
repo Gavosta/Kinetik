@@ -387,21 +387,52 @@ jobs:
           ' "${{ steps.version.outputs.version }}"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: Kinetik-${{ steps.version.outputs.tag }}-apk
           path: Kinetik-${{ steps.version.outputs.tag }}.apk
 
       - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Kinetik ${{ steps.version.outputs.tag }}
-          body_path: RELEASE_NOTES.md
-          draft: false
-          prerelease: false
-          make_latest: true
-          files: Kinetik-${{ steps.version.outputs.tag }}.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          APK_FILE: Kinetik-${{ steps.version.outputs.tag }}.apk
+        run: |
+          set -euo pipefail
+          retry() {
+            local max=5 attempt=1 delay=5
+            while true; do
+              if "$@"; then
+                return 0
+              fi
+              if (( attempt >= max )); then
+                echo "Command failed after ${max} attempts: $*"
+                return 1
+              fi
+              echo "Attempt ${attempt}/${max} failed — retrying in ${delay}s..."
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+
+          ensure_release() {
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release edit "$TAG" \
+                --title "Kinetik ${TAG}" \
+                --notes-file RELEASE_NOTES.md \
+                --latest
+            else
+              gh release create "$TAG" \
+                --target "$GITHUB_SHA" \
+                --title "Kinetik ${TAG}" \
+                --notes-file RELEASE_NOTES.md \
+                --latest
+            fi
+          }
+
+          retry ensure_release
+          retry gh release upload "$TAG" "$APK_FILE" --clobber
 
   build-windows:
     needs: [build-and-release]
@@ -442,7 +473,7 @@ jobs:
         run: npx electron-builder --win --x64 --publish never
 
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: Kinetik-${{ needs.build-and-release.outputs.tag }}-windows
           path: |
@@ -451,10 +482,34 @@ jobs:
             release-windows/latest.yml
 
       - name: Attach Windows installer & auto-update files to GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.build-and-release.outputs.tag }}
-          files: |
-            release-windows/Kinetik-Setup-v*.exe
-            release-windows/Kinetik-Setup-v*.exe.blockmap
-            release-windows/latest.yml
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-and-release.outputs.tag }}
+        run: |
+          $files = @(
+            Get-Item "release-windows/Kinetik-Setup-v*.exe" -ErrorAction SilentlyContinue
+            Get-Item "release-windows/Kinetik-Setup-v*.exe.blockmap" -ErrorAction SilentlyContinue
+            Get-Item "release-windows/latest.yml" -ErrorAction SilentlyContinue
+          ) | ForEach-Object { $_.FullName }
+
+          if (-not $files -or $files.Count -eq 0) {
+            Write-Error "No Windows release files found in release-windows/"
+            exit 1
+          }
+
+          $max = 5
+          $delay = 5
+          for ($attempt = 1; $attempt -le $max; $attempt++) {
+            gh release upload $env:TAG @files --clobber
+            if ($LASTEXITCODE -eq 0) {
+              exit 0
+            }
+            if ($attempt -eq $max) {
+              Write-Error "Failed to upload Windows release assets after $max attempts."
+              exit 1
+            }
+            Write-Host "Attempt $attempt/$max failed — retrying in ${delay}s..."
+            Start-Sleep -Seconds $delay
+            $delay *= 2
+          }
