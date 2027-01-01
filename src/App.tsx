@@ -139,6 +139,7 @@ import {
   syncAlarmsToNative,
   syncCustomAudioKeyToNative,
   testNativeAlarm,
+  triggerNativeAlarm,
   type NativeAlarmStatus,
 } from './lib/nativeAlarm';
 import {
@@ -1423,6 +1424,12 @@ export default function App() {
       void deleteCustomAlarmAudio(oldKey);
       void deleteNativeAlarmAudio(oldKey);
     }
+    if (updated.enabled) {
+      const prefix = `${updated.id}::`;
+      for (const key of Array.from(firedAlarmKeysRef.current)) {
+        if (key.startsWith(prefix)) firedAlarmKeysRef.current.delete(key);
+      }
+    }
     setAlarms((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     setDeletedAlarmIds((prev) => {
       if (!(updated.id in prev)) return prev;
@@ -1463,9 +1470,17 @@ export default function App() {
 
   const handleToggleAlarm = (id: string) => {
     setAlarms((prev) =>
-      prev.map((a) =>
-        a.id === id ? { ...a, enabled: !a.enabled, updatedAt: new Date().toISOString() } : a
-      )
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const nextEnabled = !a.enabled;
+        if (nextEnabled) {
+          const prefix = `${id}::`;
+          for (const key of Array.from(firedAlarmKeysRef.current)) {
+            if (key.startsWith(prefix)) firedAlarmKeysRef.current.delete(key);
+          }
+        }
+        return { ...a, enabled: nextEnabled, updatedAt: new Date().toISOString() };
+      })
     );
   };
 
@@ -1635,28 +1650,33 @@ export default function App() {
     let active = true;
 
     const reconcileNativeAlarms = async (shouldSyncAfterAck: boolean) => {
-      const updates = await ackNativeAlarmUpdates();
-      if (!active) return;
       let effectiveAlarms = alarmsRef.current;
-      if (updates.length > 0) {
-        const applied = applyNativeAlarmUpdates(effectiveAlarms, updates);
-        const deletedFromNative = updates.filter((u) => u.action === 'delete' && u.id);
-        if (deletedFromNative.length > 0) {
-          const nowIso = new Date().toISOString();
-          setDeletedAlarmIds((prev) => {
-            const next = { ...prev };
-            for (const upd of deletedFromNative) {
-              next[upd.id] = nowIso;
-            }
-            return next;
-          });
+      try {
+        const updates = await ackNativeAlarmUpdates();
+        if (!active) return;
+        effectiveAlarms = alarmsRef.current;
+        if (updates.length > 0) {
+          const applied = applyNativeAlarmUpdates(effectiveAlarms, updates);
+          const deletedFromNative = updates.filter((u) => u.action === 'delete' && u.id);
+          if (deletedFromNative.length > 0) {
+            const nowIso = new Date().toISOString();
+            setDeletedAlarmIds((prev) => {
+              const next = { ...prev };
+              for (const upd of deletedFromNative) {
+                next[upd.id] = nowIso;
+              }
+              return next;
+            });
+          }
+          if (applied.changed) {
+            effectiveAlarms = applied.alarms;
+            setAlarms(applied.alarms);
+          }
         }
-        if (applied.changed) {
-          effectiveAlarms = applied.alarms;
-          setAlarms(applied.alarms);
-        }
+      } finally {
+        nativeAlarmAckedRef.current = true;
       }
-      nativeAlarmAckedRef.current = true;
+      if (!active) return;
       if (shouldSyncAfterAck) {
         const status = await syncAlarmsToNative(effectiveAlarms);
         if (active && status) setNativeAlarmStatus(status);
@@ -1721,12 +1741,69 @@ export default function App() {
     });
   }, []);
 
-  // JS foreground scheduler (web/iOS/PWA/desktop only — Android APK uses native AlarmManager)
+  // Foreground scheduler: primary engine on web/iOS/PWA/desktop,
+  // and 3-second safety net on Android APK if AlarmManager is delayed while app is open.
   useEffect(() => {
-    if (isNativeAndroidAlarm()) return;
-    const uninstallAutoUnlock = installAlarmAudioAutoUnlock();
+    const isAndroidNative = isNativeAndroidAlarm();
+    const uninstallAutoUnlock = isAndroidNative ? () => {} : installAlarmAudioAutoUnlock();
+    let androidChecking = false;
+
+    const checkNativeForegroundFallback = async () => {
+      if (androidChecking || ringingAlarmRef.current || document.visibilityState === 'hidden') return;
+      const now = new Date();
+      if (now.getSeconds() < 3) return;
+      const todayYmd = toLocalYmd(now);
+      const curTotalMin = now.getHours() * 60 + now.getMinutes();
+
+      const dueAlarm = alarmsRef.current.find((alarm) => {
+        if (!alarm.enabled) return false;
+        if (alarm.lastFiredDate === todayYmd) return false;
+        if (!isAlarmActiveOnDate(alarm, todayYmd)) return false;
+        const { hour, minute } = parseHHMM(alarm.time);
+        if (hour * 60 + minute !== curTotalMin) return false;
+        const fireKey = `${alarm.id}::${todayYmd}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+        return !firedAlarmKeysRef.current.has(fireKey);
+      });
+      if (!dueAlarm) return;
+
+      androidChecking = true;
+      try {
+        // Pull pending native updates first so an alarm dismissed 2s ago does not re-fire
+        const updates = await ackNativeAlarmUpdates();
+        if (updates.length > 0) {
+          const applied = applyNativeAlarmUpdates(alarmsRef.current, updates);
+          if (applied.changed) {
+            setAlarms(applied.alarms);
+          }
+          const alreadyHandled = updates.some(
+            (u) =>
+              u.id === dueAlarm.id &&
+              (u.action === 'delete' || (u.action === 'fired' && u.lastFiredDate === todayYmd))
+          );
+          if (alreadyHandled) return;
+        }
+        const status = await getNativeAlarmStatus();
+        if (status?.ringing) return;
+
+        const { hour, minute } = parseHHMM(dueAlarm.time);
+        const fireKey = `${dueAlarm.id}::${todayYmd}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+        if (firedAlarmKeysRef.current.has(fireKey)) return;
+        firedAlarmKeysRef.current.add(fireKey);
+
+        const started = await triggerNativeAlarm(dueAlarm);
+        if (!started && !ringingAlarmRef.current) {
+          triggerRingingAlarm(dueAlarm, false);
+        }
+      } finally {
+        androidChecking = false;
+      }
+    };
 
     const checkDueAlarms = () => {
+      if (isAndroidNative) {
+        void checkNativeForegroundFallback();
+        return;
+      }
       if (ringingAlarmRef.current) return;
       const now = new Date();
       const nowMs = now.getTime();

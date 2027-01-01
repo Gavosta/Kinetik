@@ -142,12 +142,13 @@ public class AlarmRingingActivity extends Activity {
         alarm = resolved;
         AlarmPlayer.cancelLegacyNotification(this);
 
-        if (!isTest) {
+        boolean scheduleHandled = intent.getBooleanExtra(AlarmScheduler.EXTRA_SCHEDULE_HANDLED, false);
+        if (!isTest && !scheduleHandled) {
             String resolvedId = alarm.optString("id", "");
             if (isSnooze) {
                 AlarmScheduler.clearSnooze(this, resolvedId);
             } else {
-                // Immediately schedule next recurrence so repeating alarms never miss
+                // Fallback when launched directly without going through launchAlarmRinging
                 AlarmScheduler.rescheduleAll(this);
             }
         }

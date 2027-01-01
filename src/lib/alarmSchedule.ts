@@ -197,11 +197,16 @@ export function getNthWeekdayOfMonth(ymd: string): { weekday: number; ordinal: n
 }
 
 export function parseHHMM(time: string): { hour: number; minute: number } {
-  const match = /^(\d{1,2}):(\d{2})$/.exec((time || '').trim());
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec((time || '').trim());
   if (!match) return { hour: 7, minute: 0 };
   const hour = Math.min(23, Math.max(0, parseInt(match[1], 10)));
   const minute = Math.min(59, Math.max(0, parseInt(match[2], 10)));
   return { hour, minute };
+}
+
+export function normalizeAlarmTime(time: string): string {
+  const { hour, minute } = parseHHMM(time);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
 export function normalizeDaysOfWeek(days: number[] | undefined, fallbackDay: number): number[] {

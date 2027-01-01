@@ -22,6 +22,7 @@ import {
   formatAlarmTimeDisplay,
   formatRecurrenceSummary,
   getNextOccurrenceLabel,
+  normalizeAlarmTime,
 } from '../../lib/alarmSchedule';
 import {
   BUILTIN_ALARM_SOUNDS,
@@ -289,6 +290,7 @@ export function AlarmEditorModal({
     cleanupTempUploads(draft.customSoundKey);
     const cleaned: SmartAlarm = {
       ...draft,
+      time: normalizeAlarmTime(draft.time),
       note: draft.note.trim(),
       customSoundKey: draft.customSoundName ? draft.customSoundKey : undefined,
       customSoundName: draft.customSoundName ?? null,
@@ -377,7 +379,9 @@ export function AlarmEditorModal({
                   type="time"
                   value={draft.time}
                   onChange={(e) => {
-                    if (e.target.value) setDraft((prev) => ({ ...prev, time: e.target.value }));
+                    if (e.target.value) {
+                      setDraft((prev) => ({ ...prev, time: normalizeAlarmTime(e.target.value) }));
+                    }
                   }}
                   className="h-11 px-3 rounded-xl border border-[#E5E9F0] bg-[#F7F8FA] text-sm font-medium tabular-nums text-[#111827] focus:outline-none focus:border-teal-600 cursor-pointer"
                 />

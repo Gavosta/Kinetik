@@ -31,6 +31,7 @@ interface KinetikAlarmPlugin {
   requestFullScreenIntentPermission(): Promise<NativeAlarmStatus>;
   requestIgnoreBatteryOptimizations(): Promise<NativeAlarmStatus>;
   testNativeAlarm(payload: { alarm: SmartAlarm }): Promise<NativeAlarmStatus>;
+  triggerAlarm(payload: { alarm: SmartAlarm }): Promise<NativeAlarmStatus>;
   stopRinging(): Promise<NativeAlarmStatus>;
   saveCustomAudio(payload: {
     key: string;
@@ -120,6 +121,16 @@ export async function testNativeAlarm(alarm: SmartAlarm): Promise<boolean> {
   if (!isNativeAndroidAlarm()) return false;
   try {
     await nativeAlarmPlugin.testNativeAlarm({ alarm });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function triggerNativeAlarm(alarm: SmartAlarm): Promise<boolean> {
+  if (!isNativeAndroidAlarm()) return false;
+  try {
+    await nativeAlarmPlugin.triggerAlarm({ alarm });
     return true;
   } catch {
     return false;

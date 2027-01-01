@@ -206,6 +206,24 @@ public class AlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void triggerAlarm(PluginCall call) {
+        Context ctx = getContext();
+        JSObject alarmObj = call.getObject("alarm");
+        if (alarmObj == null) {
+            call.reject("Paramètre alarm manquant");
+            return;
+        }
+        AlarmScheduler.launchAlarmRinging(ctx, alarmObj, false, false);
+        JSONArray alarms = AlarmScheduler.loadAlarms(ctx);
+        int active = 0;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject obj = alarms.optJSONObject(i);
+            if (obj != null && obj.optBoolean("enabled", false)) active++;
+        }
+        call.resolve(buildStatusObject(ctx, active));
+    }
+
+    @PluginMethod
     public void stopRinging(PluginCall call) {
         Context ctx = getContext();
         AlarmScheduler.stopAlarmService(ctx);

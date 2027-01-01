@@ -1,5 +1,6 @@
 package com.kinetik.app;
 
+import android.app.ActivityOptions;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -7,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.PowerManager;
 import android.util.Base64;
 
@@ -42,6 +44,7 @@ public final class AlarmScheduler {
     public static final String EXTRA_ALARM_JSON = "alarm_json";
     public static final String EXTRA_IS_SNOOZE = "is_snooze";
     public static final String EXTRA_IS_TEST = "is_test";
+    public static final String EXTRA_SCHEDULE_HANDLED = "schedule_handled";
     private static final long MS_PER_DAY = 86_400_000L;
 
     private AlarmScheduler() {
@@ -267,14 +270,42 @@ public final class AlarmScheduler {
         return (isSnooze ? "S:" : "A:") + (alarmId == null ? "" : alarmId);
     }
 
-    private static PendingIntent buildActivityTriggerPendingIntent(
+    private static PendingIntent buildBroadcastTriggerPendingIntent(
             Context context,
             JSONObject alarm,
             String alarmId,
             boolean isSnooze,
             int flags
     ) {
+        Intent intent = new Intent(context, AlarmTriggerReceiver.class);
+        intent.setPackage(context.getPackageName());
+        intent.setAction(ACTION_ALARM_TRIGGER);
+        intent.setData(buildAlarmDataUri(alarmId, isSnooze));
+        intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        intent.putExtra(EXTRA_ALARM_ID, alarmId);
+        intent.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+        if (alarm != null) {
+            intent.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+        }
+        int reqCode = requestCodeForAlarm(alarmId, isSnooze);
+        int piFlags = flags;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, reqCode, intent, piFlags);
+    }
+
+    private static PendingIntent buildActivityTriggerPendingIntent(
+            Context context,
+            JSONObject alarm,
+            String alarmId,
+            boolean isSnooze,
+            boolean isTest,
+            boolean scheduleHandled,
+            int flags
+    ) {
         Intent intent = new Intent(context, AlarmRingingActivity.class);
+        intent.setPackage(context.getPackageName());
         intent.setAction(ACTION_ALARM_TRIGGER);
         intent.setData(buildAlarmDataUri(alarmId, isSnooze));
         intent.addFlags(
@@ -285,6 +316,8 @@ public final class AlarmScheduler {
         );
         intent.putExtra(EXTRA_ALARM_ID, alarmId);
         intent.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+        intent.putExtra(EXTRA_IS_TEST, isTest);
+        intent.putExtra(EXTRA_SCHEDULE_HANDLED, scheduleHandled);
         if (alarm != null) {
             intent.putExtra(EXTRA_ALARM_JSON, alarm.toString());
         }
@@ -324,7 +357,15 @@ public final class AlarmScheduler {
     private static void cancelSingleScheduledEntry(AlarmManager am, Context context, String alarmId, boolean isSnooze) {
         if (am == null || alarmId == null || alarmId.isEmpty()) return;
         try {
-            PendingIntent actPi = buildActivityTriggerPendingIntent(context, null, alarmId, isSnooze, PendingIntent.FLAG_NO_CREATE);
+            PendingIntent bcPi = buildBroadcastTriggerPendingIntent(context, null, alarmId, isSnooze, PendingIntent.FLAG_NO_CREATE);
+            if (bcPi != null) {
+                am.cancel(bcPi);
+                bcPi.cancel();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            PendingIntent actPi = buildActivityTriggerPendingIntent(context, null, alarmId, isSnooze, false, false, PendingIntent.FLAG_NO_CREATE);
             if (actPi != null) {
                 am.cancel(actPi);
                 actPi.cancel();
@@ -434,7 +475,7 @@ public final class AlarmScheduler {
         if (alarmId.isEmpty()) return;
 
         long triggerAtMs = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
-        PendingIntent pi = buildActivityTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent pi = buildBroadcastTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
         scheduleExactClock(context, am, triggerAtMs, alarmId, pi);
 
         JSONObject snoozes = loadSnoozes(context);
@@ -473,6 +514,14 @@ public final class AlarmScheduler {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                return;
+            }
+        } catch (SecurityException ignored) {
+        } catch (Exception ignored) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
             } else {
                 am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
@@ -486,10 +535,14 @@ public final class AlarmScheduler {
      * (safe to call on sync, reboot, Direct Boot, unlock, update, or clock change).
      */
     public static int rescheduleAll(Context context) {
+        return rescheduleAllInternal(context, null);
+    }
+
+    private static int rescheduleAllInternal(Context context, String justFiredAlarmId) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return 0;
 
-        // Clean up any pre-update broadcast alarms and prior activity schedules
+        // Clean up any pre-update broadcast alarms and prior activity/broadcast schedules
         cancelLegacyBroadcasts(am, context);
         cancelPreviousScheduledKeys(am, context, true);
 
@@ -504,10 +557,15 @@ public final class AlarmScheduler {
             String id = alarm.optString("id");
             if (id.isEmpty()) continue;
 
-            long nextTriggerMs = computeNextTriggerMs(alarm, nowMs);
-            if (nextTriggerMs <= nowMs) continue;
+            // If an OEM wakes the device a few hundred ms early for this alarm,
+            // advance past the current minute so it does not immediately double-fire.
+            long refNowMs = (justFiredAlarmId != null && justFiredAlarmId.equals(id))
+                    ? nowMs + 65_000L
+                    : nowMs;
+            long nextTriggerMs = computeNextTriggerMs(alarm, refNowMs);
+            if (nextTriggerMs <= refNowMs) continue;
 
-            PendingIntent pi = buildActivityTriggerPendingIntent(context, alarm, id, false, PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent pi = buildBroadcastTriggerPendingIntent(context, alarm, id, false, PendingIntent.FLAG_UPDATE_CURRENT);
             scheduleExactClock(context, am, nextTriggerMs, id, pi);
             nextKeys.add(scheduledEntryKey(id, false));
             scheduledCount++;
@@ -525,7 +583,7 @@ public final class AlarmScheduler {
                 if (triggerAtMs <= nowMs) continue;
                 JSONObject alarm = findAlarmById(context, alarmId);
                 if (alarm == null) continue;
-                PendingIntent snoozePi = buildActivityTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent snoozePi = buildBroadcastTriggerPendingIntent(context, alarm, alarmId, true, PendingIntent.FLAG_UPDATE_CURRENT);
                 scheduleExactClock(context, am, triggerAtMs, alarmId, snoozePi);
                 nextKeys.add(scheduledEntryKey(alarmId, true));
                 try {
@@ -630,38 +688,69 @@ public final class AlarmScheduler {
     }
 
     /**
-     * Wakes the screen and opens AlarmRingingActivity directly with zero notification.
-     * Audio and vibration are started inside AlarmPlayer.
+     * Wakes the screen, starts audio/vibration immediately, and opens AlarmRingingActivity
+     * directly with zero notification. Uses MODE_BACKGROUND_ACTIVITY_START_ALLOWED on
+     * Android 14+ so OEM/BAL policies never block the lock-screen UI.
      */
     public static void launchAlarmRinging(Context context, JSONObject alarm, boolean isTest, boolean isSnooze) {
         if (context == null || alarm == null) return;
         AlarmPlayer.cancelLegacyNotification(context);
+        String alarmId = alarm.optString("id", isTest ? "test" : "alarm");
         if (!isTest) {
-            String alarmId = alarm.optString("id", "");
             if (isSnooze) {
                 clearSnooze(context, alarmId);
             } else {
-                rescheduleAll(context);
+                rescheduleAllInternal(context, alarmId);
             }
         }
         AlarmPlayer.wakeScreen(context);
         AlarmPlayer.start(context, alarm);
+
+        boolean launched = false;
         try {
-            Intent fullScreen = new Intent(context, AlarmRingingActivity.class);
-            fullScreen.setAction(ACTION_ALARM_TRIGGER);
-            fullScreen.setData(buildAlarmDataUri(alarm.optString("id", isTest ? "test" : "alarm"), isSnooze));
-            fullScreen.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            PendingIntent activityPi = buildActivityTriggerPendingIntent(
+                    context,
+                    alarm,
+                    alarmId,
+                    isSnooze,
+                    isTest,
+                    true,
+                    PendingIntent.FLAG_UPDATE_CURRENT
             );
-            fullScreen.putExtra(EXTRA_ALARM_ID, alarm.optString("id", isTest ? "test" : "alarm"));
-            fullScreen.putExtra(EXTRA_ALARM_JSON, alarm.toString());
-            fullScreen.putExtra(EXTRA_IS_TEST, isTest);
-            fullScreen.putExtra(EXTRA_IS_SNOOZE, isSnooze);
-            context.startActivity(fullScreen);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                Bundle opts = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                        .toBundle();
+                activityPi.send(context, 0, null, null, null, null, opts);
+            } else {
+                activityPi.send();
+            }
+            launched = true;
         } catch (Exception ignored) {
+        }
+
+        if (!launched) {
+            try {
+                Intent fullScreen = new Intent(context, AlarmRingingActivity.class);
+                fullScreen.setPackage(context.getPackageName());
+                fullScreen.setAction(ACTION_ALARM_TRIGGER);
+                fullScreen.setData(buildAlarmDataUri(alarmId, isSnooze));
+                fullScreen.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                | Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                );
+                fullScreen.putExtra(EXTRA_ALARM_ID, alarmId);
+                fullScreen.putExtra(EXTRA_ALARM_JSON, alarm.toString());
+                fullScreen.putExtra(EXTRA_IS_TEST, isTest);
+                fullScreen.putExtra(EXTRA_IS_SNOOZE, isSnooze);
+                fullScreen.putExtra(EXTRA_SCHEDULE_HANDLED, true);
+                context.startActivity(fullScreen);
+            } catch (Exception ignored) {
+            }
         }
     }
 

@@ -8,6 +8,8 @@ import {
   formatRecurrenceSummary,
   getNextAlarmOccurrence,
   isAlarmActiveOnDate,
+  normalizeAlarmTime,
+  parseHHMM,
 } from '../lib/alarmSchedule.ts';
 import { applyNativeAlarmUpdates } from '../lib/nativeAlarm.ts';
 import { mergeSyncPayloads } from '../lib/mergeSync.ts';
@@ -329,4 +331,12 @@ test('mergeSyncPayloads respects deletedAlarmIds tombstones and preserves newer 
   assert.equal(payload.deletedAlarmIds?.['alm-del'], '2027-01-01T10:00:00.000Z');
   assert.equal(payload.deletedAlarmIds?.['alm-recreated'], '2027-01-01T09:00:00.000Z');
 });
+
+test('parseHHMM and normalizeAlarmTime handle HH:MM:SS browser values without defaulting to 07:00', () => {
+  assert.deepEqual(parseHHMM('14:35:00'), { hour: 14, minute: 35 });
+  assert.deepEqual(parseHHMM('8:05:12.500'), { hour: 8, minute: 5 });
+  assert.equal(normalizeAlarmTime('21:07:00'), '21:07');
+  assert.equal(normalizeAlarmTime('7:09'), '07:09');
+});
+
 
