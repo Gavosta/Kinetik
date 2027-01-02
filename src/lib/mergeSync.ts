@@ -1,4 +1,4 @@
-import type { DriveSyncPayload } from './googleDriveSync';
+import type { DriveSyncPayload, LivePedometerSyncState } from './googleDriveSync';
 
 export interface MergeSummary {
   addedFromRemote: number;
@@ -70,6 +70,68 @@ function mergeLatestDateMap(
   return merged;
 }
 
+function mergeLivePedometer(
+  local: LivePedometerSyncState | undefined,
+  remote: LivePedometerSyncState | undefined
+): { merged: LivePedometerSyncState | undefined; updatedFromRemote: boolean } {
+  if (!remote || typeof remote.dateYmd !== 'string' || !remote.dateYmd) {
+    return { merged: local, updatedFromRemote: false };
+  }
+  if (!local || typeof local.dateYmd !== 'string' || !local.dateYmd) {
+    return { merged: remote, updatedFromRemote: true };
+  }
+  if (remote.dateYmd > local.dateYmd) {
+    return { merged: remote, updatedFromRemote: true };
+  }
+  if (local.dateYmd > remote.dateYmd) {
+    return { merged: local, updatedFromRemote: false };
+  }
+
+  const localSteps = Math.max(0, Math.round(Number.isFinite(local.steps) ? local.steps : 0));
+  const remoteSteps = Math.max(0, Math.round(Number.isFinite(remote.steps) ? remote.steps : 0));
+  const localElapsed = Math.max(
+    0,
+    Math.round(Number.isFinite(local.elapsedSec) ? local.elapsedSec : 0)
+  );
+  const remoteElapsed = Math.max(
+    0,
+    Math.round(Number.isFinite(remote.elapsedSec) ? remote.elapsedSec : 0)
+  );
+  const steps = Math.max(localSteps, remoteSteps);
+  const elapsedSec = Math.max(localElapsed, remoteElapsed);
+
+  const remoteIsNewer =
+    Boolean(remote.updatedAt) && (!local.updatedAt || remote.updatedAt > local.updatedAt);
+
+  const dailyGoal = remoteIsNewer
+    ? (remote.dailyGoal ?? local.dailyGoal)
+    : (local.dailyGoal ?? remote.dailyGoal);
+  const customStrideM = remoteIsNewer
+    ? (remote.customStrideM !== undefined ? remote.customStrideM : local.customStrideM)
+    : (local.customStrideM !== undefined ? local.customStrideM : remote.customStrideM);
+  const updatedAt = remoteIsNewer ? remote.updatedAt : local.updatedAt;
+
+  const updatedFromRemote =
+    remoteSteps > localSteps ||
+    remoteElapsed > localElapsed ||
+    dailyGoal !== local.dailyGoal ||
+    customStrideM !== local.customStrideM;
+
+  return {
+    merged: {
+      dateYmd: local.dateYmd,
+      steps,
+      elapsedSec,
+      ...(typeof dailyGoal === 'number' && Number.isFinite(dailyGoal) && dailyGoal >= 500
+        ? { dailyGoal: Math.round(dailyGoal) }
+        : {}),
+      ...(customStrideM !== undefined ? { customStrideM } : {}),
+      updatedAt: updatedAt || '',
+    },
+    updatedFromRemote,
+  };
+}
+
 /**
  * Conflict-safe union merge between a local and remote Kinetik sync payload.
  * Never silently drops workouts/cardio/health records created offline on another device.
@@ -84,6 +146,7 @@ export function mergeSyncPayloads(
   const workouts = mergeArrayById(local.workouts ?? [], remote.workouts ?? []);
   const cardio = mergeArrayById(local.cardio ?? [], remote.cardio ?? []);
   const pedometer = mergeArrayById(local.pedometer ?? [], remote.pedometer ?? []);
+  const livePedometer = mergeLivePedometer(local.livePedometer, remote.livePedometer);
   const weights = mergeArrayById(local.weights ?? [], remote.weights ?? []);
   const glucose = mergeArrayById(local.glucose ?? [], remote.glucose ?? []);
   const measurements = mergeArrayById(local.measurements ?? [], remote.measurements ?? []);
@@ -123,6 +186,7 @@ export function mergeSyncPayloads(
     workouts: workouts.merged,
     cardio: cardio.merged,
     pedometer: pedometer.merged,
+    ...(livePedometer.merged ? { livePedometer: livePedometer.merged } : {}),
     weights: weights.merged,
     glucose: glucose.merged,
     measurements: measurements.merged,
@@ -161,7 +225,10 @@ export function mergeSyncPayloads(
   const summary: MergeSummary = {
     addedFromRemote: parts.reduce((acc, p) => acc + p.fromRemote, 0),
     addedFromLocal: parts.reduce((acc, p) => acc + p.fromLocal, 0),
-    updatedFromRemote: parts.reduce((acc, p) => acc + p.updatedRemote, 0) + alarmsRemovedByTombstone,
+    updatedFromRemote:
+      parts.reduce((acc, p) => acc + p.updatedRemote, 0) +
+      alarmsRemovedByTombstone +
+      (livePedometer.updatedFromRemote ? 1 : 0),
     totalRecords:
       workouts.merged.length +
       cardio.merged.length +

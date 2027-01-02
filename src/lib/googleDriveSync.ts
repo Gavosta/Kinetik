@@ -28,6 +28,15 @@ const FOLDER_NAME = 'Kinetik';
 const PHOTOS_FOLDER_NAME = 'photos';
 const SYNC_FILE_NAME = 'kinetik-sync.json';
 
+export interface LivePedometerSyncState {
+  dateYmd: string; // YYYY-MM-DD local date
+  steps: number;
+  elapsedSec: number;
+  dailyGoal?: number;
+  customStrideM?: number | null;
+  updatedAt: string; // ISO
+}
+
 export interface DriveSyncPayload {
   schemaVersion: 1;
   updatedAt: string; // ISO
@@ -36,6 +45,7 @@ export interface DriveSyncPayload {
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   pedometer?: PedometerEntry[];
+  livePedometer?: LivePedometerSyncState;
   weights: WeightEntry[];
   glucose?: GlucoseEntry[];
   measurements?: BodyMeasurementEntry[];
@@ -550,6 +560,7 @@ export function buildSyncPayload(state: {
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   pedometer?: PedometerEntry[];
+  livePedometer?: LivePedometerSyncState;
   weights: WeightEntry[];
   glucose?: GlucoseEntry[];
   measurements?: BodyMeasurementEntry[];
@@ -582,6 +593,7 @@ export function buildSyncPayload(state: {
     workouts: state.workouts,
     cardio: state.cardio,
     pedometer: state.pedometer ?? [],
+    ...(state.livePedometer ? { livePedometer: state.livePedometer } : {}),
     weights: state.weights,
     glucose: state.glucose ?? [],
     measurements: state.measurements ?? [],

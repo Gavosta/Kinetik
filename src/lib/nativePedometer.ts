@@ -41,6 +41,13 @@ export interface KinetikPedometerPlugin {
   requestPermissions(): Promise<NativePedometerState>;
   start(config?: NativePedometerConfig): Promise<NativePedometerState>;
   resetToday(): Promise<NativePedometerState>;
+  restoreToday(payload: {
+    dateYmd: string;
+    steps: number;
+    elapsedSec: number;
+    dailyGoal?: number;
+    strideM?: number;
+  }): Promise<NativePedometerState>;
   clearTransit(): Promise<NativePedometerState>;
   updateConfig(config: NativePedometerConfig): Promise<NativePedometerState>;
   requestIgnoreBatteryOptimizations(): Promise<NativePedometerState>;

@@ -207,6 +207,28 @@ public class PedometerPlugin extends Plugin implements PedometerForegroundServic
     }
 
     @PluginMethod
+    public void restoreToday(PluginCall call) {
+        Context ctx = getContext();
+        String dateYmd = call.getString("dateYmd", "");
+        int steps = call.getInt("steps", 0);
+        int elapsedSec = call.getInt("elapsedSec", 0);
+        int dailyGoal = call.getInt("dailyGoal", 0);
+        float strideM = call.getFloat("strideM", -1f);
+        boolean changed = PedometerForegroundService.restoreTodaySteps(
+                ctx,
+                dateYmd,
+                steps,
+                elapsedSec,
+                dailyGoal,
+                strideM
+        );
+        if (changed && PedometerForegroundService.isServiceRunning()) {
+            launchForegroundService(ctx, PedometerForegroundService.ACTION_REFRESH);
+        }
+        call.resolve(buildJsState(ctx));
+    }
+
+    @PluginMethod
     public void updateConfig(PluginCall call) {
         Context ctx = getContext();
         int dailyGoal = call.getInt("dailyGoal", 10000);

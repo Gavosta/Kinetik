@@ -13,7 +13,7 @@ import type {
   WorkoutTemplate,
 } from '../types';
 import type { DashboardLayoutState } from '../components/dashboard/widgetConfig';
-import type { SyncedSettings } from './googleDriveSync';
+import type { LivePedometerSyncState, SyncedSettings } from './googleDriveSync';
 
 export interface LocalBackupFile {
   app: 'Kinetik';
@@ -24,6 +24,7 @@ export interface LocalBackupFile {
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   pedometer: PedometerEntry[];
+  livePedometer?: LivePedometerSyncState;
   weights: WeightEntry[];
   glucose: GlucoseEntry[];
   measurements: BodyMeasurementEntry[];
@@ -46,6 +47,7 @@ export function buildLocalBackup(state: {
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   pedometer: PedometerEntry[];
+  livePedometer?: LivePedometerSyncState;
   weights: WeightEntry[];
   glucose: GlucoseEntry[];
   measurements: BodyMeasurementEntry[];
@@ -77,6 +79,7 @@ export function buildLocalBackup(state: {
     workouts: state.workouts,
     cardio: state.cardio,
     pedometer: state.pedometer,
+    ...(state.livePedometer ? { livePedometer: state.livePedometer } : {}),
     weights: state.weights,
     glucose: state.glucose,
     measurements: state.measurements,
@@ -131,6 +134,13 @@ export function parseLocalBackup(rawJson: string): LocalBackupFile {
     workouts: Array.isArray(obj.workouts) ? obj.workouts : [],
     cardio: Array.isArray(obj.cardio) ? obj.cardio : [],
     pedometer: Array.isArray(obj.pedometer) ? obj.pedometer : [],
+    ...(obj.livePedometer &&
+    typeof obj.livePedometer === 'object' &&
+    typeof obj.livePedometer.dateYmd === 'string' &&
+    typeof obj.livePedometer.steps === 'number' &&
+    Number.isFinite(obj.livePedometer.steps)
+      ? { livePedometer: obj.livePedometer }
+      : {}),
     weights: Array.isArray(obj.weights) ? obj.weights : [],
     glucose: Array.isArray(obj.glucose) ? obj.glucose : [],
     measurements: Array.isArray(obj.measurements) ? obj.measurements : [],

@@ -2,12 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
+  CartesianGrid,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { getCompactChartWidthClass } from '../lib/chartUtils';
+import {
+  formatWeightTick,
+  getWeightChartWidthClass,
+  getWeightYAxisDomain,
+} from '../lib/chartUtils';
 import {
   Bluetooth,
   Check,
@@ -246,6 +251,11 @@ export function ScaleView({
       };
     });
   }, [sortedAsc, range, profile.unit]);
+
+  const weightYDomain = useMemo(
+    () => getWeightYAxisDomain(filteredChart.map((pt) => pt.weight)),
+    [filteredChart]
+  );
 
   const bmi = latest ? calcBmi(latest.weightKg, profile.heightCm) : 0;
   const totalDelta = latest && first ? latest.weightKg - first.weightKg : 0;
@@ -1082,29 +1092,33 @@ export function ScaleView({
                   </p>
                 </div>
               ) : (
-                <div className={`h-[250px] w-full mx-auto ${getCompactChartWidthClass(filteredChart.length)}`}>
+                <div className={`h-[250px] w-full mx-auto ${getWeightChartWidthClass(filteredChart.length)}`}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={filteredChart} margin={{ top: 12, right: 6, left: -14, bottom: 0 }}>
+                    <AreaChart data={filteredChart} margin={{ top: 10, right: 6, left: -10, bottom: 0 }}>
                       <defs>
                         <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
                           <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
+                      <CartesianGrid stroke="#E5E9F0" strokeDasharray="3 3" vertical={false} />
                       <XAxis
                         dataKey="dateLabel"
                         axisLine={false}
                         tickLine={false}
-                        padding={{ left: 4, right: 4 }}
-                        minTickGap={24}
+                        padding={{ left: 2, right: 2 }}
+                        minTickGap={18}
                         interval="preserveStartEnd"
                         tick={{ fontSize: 11, fill: '#6B7280' }}
                       />
                       <YAxis
-                        domain={[(min: number) => Math.floor(min - 1.5), (max: number) => Math.ceil(max + 1.5)]}
+                        domain={weightYDomain}
+                        tickCount={5}
+                        allowDecimals
+                        tickFormatter={formatWeightTick}
                         axisLine={false}
                         tickLine={false}
-                        width={42}
+                        width={46}
                         tick={{ fontSize: 11, fill: '#9CA3AF' }}
                       />
                       <Tooltip
@@ -1141,13 +1155,13 @@ export function ScaleView({
                         type="monotone"
                         dataKey="weight"
                         stroke="#DC3B2A"
-                        strokeWidth={2.4}
+                        strokeWidth={2.2}
                         fillOpacity={1}
                         fill="url(#weightGrad)"
                         dot={
-                          filteredChart.length <= 40
+                          filteredChart.length <= 60
                             ? {
-                                r: filteredChart.length <= 16 ? 2.8 : 2.1,
+                                r: filteredChart.length <= 16 ? 3 : filteredChart.length <= 32 ? 2.4 : 1.8,
                                 fill: '#DC3B2A',
                                 stroke: '#fff',
                                 strokeWidth: 1.2,

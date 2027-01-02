@@ -539,6 +539,62 @@ public class PedometerForegroundService extends Service implements SensorEventLi
         walkingBoutConfirmed = false;
     }
 
+    public static boolean restoreTodaySteps(
+            Context context,
+            String dateYmd,
+            int restoredSteps,
+            int restoredElapsedSec,
+            int dailyGoal,
+            float strideM
+    ) {
+        String today = getTodayYmd();
+        if (dateYmd == null || !dateYmd.equals(today)) {
+            return false;
+        }
+        SharedPreferences p = getPrefs(context);
+        performStaticRolloverCheck(context, p);
+
+        int currentSteps = p.getInt(KEY_DAILY_STEPS, 0);
+        int currentElapsed = p.getInt(KEY_ACTIVE_SEC, 0);
+        int targetSteps = Math.max(currentSteps, Math.max(0, restoredSteps));
+        int targetElapsed = Math.max(currentElapsed, Math.max(0, restoredElapsedSec));
+
+        boolean stepsChanged = targetSteps > currentSteps;
+        boolean elapsedChanged = targetElapsed > currentElapsed;
+        boolean goalChanged = dailyGoal >= 500 && dailyGoal != p.getInt(KEY_DAILY_GOAL, 10000);
+        float currentStride = p.getFloat(KEY_STRIDE_M, -1f);
+        boolean strideChanged = strideM >= 0.40f && strideM <= 1.40f && Math.abs(strideM - currentStride) > 0.001f;
+
+        if (!stepsChanged && !elapsedChanged && !goalChanged && !strideChanged) {
+            return false;
+        }
+
+        SharedPreferences.Editor ed = p.edit().putString(KEY_DATE_YMD, today);
+        if (stepsChanged) {
+            ed.putInt(KEY_DAILY_STEPS, targetSteps);
+            // Keep KEY_LAST_RAW untouched and realign baseline so future hardware readings
+            // only add new steps taken after the restore.
+            if (p.getBoolean(KEY_HAS_BASELINE, false)) {
+                long lastRaw = p.getLong(KEY_LAST_RAW, -1L);
+                if (lastRaw >= 0L) {
+                    ed.putLong(KEY_BASELINE_RAW, lastRaw - targetSteps);
+                }
+            }
+        }
+        if (elapsedChanged) {
+            ed.putInt(KEY_ACTIVE_SEC, targetElapsed);
+        }
+        if (goalChanged) {
+            ed.putInt(KEY_DAILY_GOAL, dailyGoal);
+        }
+        if (strideChanged) {
+            ed.putFloat(KEY_STRIDE_M, strideM);
+        }
+        ed.apply();
+        notifyListener();
+        return true;
+    }
+
     public static void acknowledgeRollovers(Context context, JSONArray datesToRemove) {
         if (datesToRemove == null || datesToRemove.length() == 0) return;
         SharedPreferences p = getPrefs(context);

@@ -201,3 +201,79 @@ test('exercises delta storage keeps custom exercises and overrides without dupli
   assert.equal(restoredBuiltIn?.lastPerformedAt, '2026-12-28T18:00:00Z');
   assert.ok(restored.some((e) => e.id === 'custom-test-exercise'));
 });
+
+test('mergeSyncPayloads preserves live today steps after reinstall and ignores older days', () => {
+  const localFreshInstall: DriveSyncPayload = {
+    schemaVersion: 1,
+    updatedAt: '2027-01-01T16:00:00Z',
+    profile: baseProfile,
+    bookmarks: [],
+    workouts: [],
+    cardio: [],
+    pedometer: [],
+    livePedometer: {
+      dateYmd: '2027-01-01',
+      steps: 0,
+      elapsedSec: 0,
+      dailyGoal: 10000,
+      customStrideM: null,
+      updatedAt: '',
+    },
+    weights: [],
+    photos: [],
+    customExercises: [],
+    exerciseLastPerformed: {},
+  };
+  const remoteBackup: DriveSyncPayload = {
+    ...localFreshInstall,
+    updatedAt: '2027-01-01T15:30:00Z',
+    livePedometer: {
+      dateYmd: '2027-01-01',
+      steps: 6420,
+      elapsedSec: 3910,
+      dailyGoal: 12000,
+      customStrideM: 0.78,
+      updatedAt: '2027-01-01T15:30:00Z',
+    },
+  };
+
+  const mergedSameDay = mergeSyncPayloads(localFreshInstall, remoteBackup);
+  assert.equal(mergedSameDay.payload.livePedometer?.steps, 6420);
+  assert.equal(mergedSameDay.payload.livePedometer?.elapsedSec, 3910);
+  assert.equal(mergedSameDay.payload.livePedometer?.dailyGoal, 12000);
+  assert.equal(mergedSameDay.payload.livePedometer?.customStrideM, 0.78);
+  assert.equal(mergedSameDay.summary.updatedFromRemote, 1);
+
+  const remoteYesterday: DriveSyncPayload = {
+    ...remoteBackup,
+    livePedometer: {
+      dateYmd: '2026-12-31',
+      steps: 9100,
+      elapsedSec: 5200,
+      dailyGoal: 12000,
+      customStrideM: 0.78,
+      updatedAt: '2026-12-31T23:50:00Z',
+    },
+  };
+  const mergedDifferentDay = mergeSyncPayloads(localFreshInstall, remoteYesterday);
+  assert.equal(mergedDifferentDay.payload.livePedometer?.dateYmd, '2027-01-01');
+  assert.equal(mergedDifferentDay.payload.livePedometer?.steps, 0);
+  assert.equal(mergedDifferentDay.summary.updatedFromRemote, 0);
+
+  const localHigherSteps: DriveSyncPayload = {
+    ...localFreshInstall,
+    livePedometer: {
+      dateYmd: '2027-01-01',
+      steps: 7100,
+      elapsedSec: 4100,
+      dailyGoal: 10000,
+      customStrideM: null,
+      updatedAt: '2027-01-01T16:10:00Z',
+    },
+  };
+  const mergedLocalAhead = mergeSyncPayloads(localHigherSteps, remoteBackup);
+  assert.equal(mergedLocalAhead.payload.livePedometer?.steps, 7100);
+  assert.equal(mergedLocalAhead.payload.livePedometer?.elapsedSec, 4100);
+  assert.equal(mergedLocalAhead.payload.livePedometer?.dailyGoal, 10000);
+  assert.equal(mergedLocalAhead.summary.updatedFromRemote, 0);
+});

@@ -4,13 +4,19 @@ import {
   AreaChart,
   Bar,
   BarChart,
+  CartesianGrid,
   ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { getCompactChartWidthClass } from '../lib/chartUtils';
+import {
+  formatWeightTick,
+  getCompactChartWidthClass,
+  getWeightChartWidthClass,
+  getWeightYAxisDomain,
+} from '../lib/chartUtils';
 import {
   ArrowDown,
   ArrowRight,
@@ -235,6 +241,11 @@ export function DashboardView({
       }));
     return rows;
   }, [weights, profile.unit]);
+
+  const weightYDomain = useMemo(
+    () => getWeightYAxisDomain(weightChartData.map((pt) => pt.weight)),
+    [weightChartData]
+  );
 
   const glucoseUnit: GlucoseUnit = profile.glucoseUnit || 'mmol/L';
   const latestGlucose = useMemo(() => {
@@ -702,29 +713,33 @@ export function DashboardView({
                 </p>
               </div>
             ) : (
-              <div className={`flex-1 min-h-[215px] w-full mx-auto ${getCompactChartWidthClass(weightChartData.length)}`}>
+              <div className={`flex-1 min-h-[215px] w-full mx-auto ${getWeightChartWidthClass(weightChartData.length)}`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={weightChartData} margin={{ top: 10, right: 6, left: -16, bottom: 0 }}>
+                  <AreaChart data={weightChartData} margin={{ top: 8, right: 6, left: -10, bottom: 0 }}>
                     <defs>
                       <linearGradient id="dashWtGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
                         <stop offset="95%" stopColor="#DC3B2A" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
+                    <CartesianGrid stroke="#E5E9F0" strokeDasharray="3 3" vertical={false} />
                     <XAxis
                       dataKey="date"
                       axisLine={false}
                       tickLine={false}
-                      padding={{ left: 4, right: 4 }}
-                      minTickGap={24}
+                      padding={{ left: 2, right: 2 }}
+                      minTickGap={18}
                       interval="preserveStartEnd"
                       tick={{ fontSize: 11, fill: '#6B7280' }}
                     />
                     <YAxis
-                      domain={[(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
+                      domain={weightYDomain}
+                      tickCount={5}
+                      allowDecimals
+                      tickFormatter={formatWeightTick}
                       axisLine={false}
                       tickLine={false}
-                      width={40}
+                      width={44}
                       tick={{ fontSize: 11, fill: '#9CA3AF' }}
                     />
                     <Tooltip
@@ -746,11 +761,16 @@ export function DashboardView({
                       type="monotone"
                       dataKey="weight"
                       stroke="#DC3B2A"
-                      strokeWidth={2.4}
+                      strokeWidth={2.2}
                       fill="url(#dashWtGrad)"
                       dot={
-                        weightChartData.length <= 36
-                          ? { r: weightChartData.length <= 14 ? 2.8 : 2.1, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 1.2 }
+                        weightChartData.length <= 60
+                          ? {
+                              r: weightChartData.length <= 14 ? 3 : weightChartData.length <= 30 ? 2.4 : 1.8,
+                              fill: '#DC3B2A',
+                              stroke: '#fff',
+                              strokeWidth: 1.2,
+                            }
                           : false
                       }
                       activeDot={{ r: 5, fill: '#DC3B2A', stroke: '#fff', strokeWidth: 2 }}

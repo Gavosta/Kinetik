@@ -196,11 +196,14 @@ import {
 } from './lib/bluetoothGlucose';
 import { isNativeBluetoothPlatform, type DiscoveredBleDevice } from './lib/nativeBluetooth';
 import {
+  applySyncedLivePedometer,
   getLivePedometerStrideM,
+  getLivePedometerSyncState,
   registerPedometerMetricsEstimator,
   registerPedometerRolloverHandler,
   shouldAutoResumePedometer,
   startLivePedometer,
+  subscribeLivePedometer,
   syncNativePedometerProfile,
 } from './lib/pedometerSensor';
 import { estimatePedometerMetrics } from './components/PedometerSection';
@@ -354,6 +357,12 @@ export default function App() {
   const pendingResyncRef = useRef(false);
   const pendingSyncAfterSignInRef = useRef(false);
   const hasAutoPulledOnLaunchRef = useRef(false);
+  const lastUploadedLiveRef = useRef<{
+    dateYmd: string;
+    steps: number;
+    dailyGoal: number;
+    customStrideM: number | null;
+  } | null>(null);
   const latestUploadRef = useRef<
     (opts?: {
       silent?: boolean;
@@ -2074,6 +2083,7 @@ export default function App() {
           workouts,
           cardio,
           pedometer,
+          livePedometer: getLivePedometerSyncState(),
           weights,
           glucose,
           measurements,
@@ -2136,6 +2146,9 @@ export default function App() {
                 setTemplates(merged.templates ?? []);
                 if (Array.isArray(merged.alarms)) setAlarms(merged.alarms);
                 setBookmarks(merged.bookmarks);
+                if (merged.livePedometer) {
+                  await applySyncedLivePedometer(merged.livePedometer);
+                }
                 mergeNote =
                   summary.addedFromRemote > 0
                     ? ` · fusion intelligente (${summary.addedFromRemote} ajout${summary.addedFromRemote > 1 ? 's' : ''})`
@@ -2148,6 +2161,14 @@ export default function App() {
         }
 
         const meta = await uploadSyncPayload(token, payloadToUpload, targetFileId);
+        if (payloadToUpload.livePedometer) {
+          lastUploadedLiveRef.current = {
+            dateYmd: payloadToUpload.livePedometer.dateYmd,
+            steps: payloadToUpload.livePedometer.steps,
+            dailyGoal: payloadToUpload.livePedometer.dailyGoal ?? 10000,
+            customStrideM: payloadToUpload.livePedometer.customStrideM ?? null,
+          };
+        }
         const cacheSnapMeta = await saveCacheSnapshot({
           profile: payloadToUpload.profile,
           exercises,
@@ -2273,6 +2294,7 @@ export default function App() {
           workouts,
           cardio,
           pedometer,
+          livePedometer: getLivePedometerSyncState(),
           weights,
           glucose,
           measurements,
@@ -2362,6 +2384,17 @@ export default function App() {
           if (layoutChanged) setDashboardLayout(nextDashboardLayout);
           if (settingsChanged) applySyncedSettings(merged.settings);
           if (exercisesChanged) setExercises(nextExercises);
+        }
+        if (merged.livePedometer) {
+          await applySyncedLivePedometer(merged.livePedometer);
+          if (remotePayload.livePedometer) {
+            lastUploadedLiveRef.current = {
+              dateYmd: remotePayload.livePedometer.dateYmd,
+              steps: remotePayload.livePedometer.steps,
+              dailyGoal: remotePayload.livePedometer.dailyGoal ?? 10000,
+              customStrideM: remotePayload.livePedometer.customStrideM ?? null,
+            };
+          }
         }
 
         const cacheSnapMeta = await saveCacheSnapshot({
@@ -2587,6 +2620,15 @@ export default function App() {
       if (Array.isArray(payload.pedometer)) {
         setPedometer(nextPedometer);
       }
+      if (payload.livePedometer) {
+        await applySyncedLivePedometer(payload.livePedometer);
+        lastUploadedLiveRef.current = {
+          dateYmd: payload.livePedometer.dateYmd,
+          steps: payload.livePedometer.steps,
+          dailyGoal: payload.livePedometer.dailyGoal ?? 10000,
+          customStrideM: payload.livePedometer.customStrideM ?? null,
+        };
+      }
       setWeights(nextWeights);
       if (Array.isArray(payload.glucose)) {
         setGlucose(nextGlucose);
@@ -2693,6 +2735,7 @@ export default function App() {
       workouts,
       cardio,
       pedometer,
+      livePedometer: getLivePedometerSyncState(),
       weights,
       glucose,
       measurements,
@@ -2720,6 +2763,7 @@ export default function App() {
         workouts,
         cardio,
         pedometer,
+        livePedometer: getLivePedometerSyncState(),
         weights,
         glucose,
         measurements,
@@ -2742,6 +2786,7 @@ export default function App() {
         workouts: parsed.workouts,
         cardio: parsed.cardio,
         pedometer: parsed.pedometer,
+        ...(parsed.livePedometer ? { livePedometer: parsed.livePedometer } : {}),
         weights: parsed.weights,
         glucose: parsed.glucose,
         measurements: parsed.measurements,
@@ -2763,6 +2808,9 @@ export default function App() {
       setWorkouts(merged.workouts);
       setCardio(merged.cardio);
       setPedometer(merged.pedometer ?? []);
+      if (merged.livePedometer) {
+        await applySyncedLivePedometer(merged.livePedometer);
+      }
       setWeights(merged.weights);
       setGlucose(merged.glucose ?? []);
       setMeasurements(merged.measurements ?? []);
@@ -2844,6 +2892,64 @@ export default function App() {
     }, 900);
     return () => window.clearTimeout(timer);
   }, [isOnline, drivePrefs.pendingSync, drivePrefs.autoSync, googleToken, driveRemoteFile]);
+
+  // Periodically auto-sync today's live pedometer steps without spamming Drive on every step
+  useEffect(() => {
+    if (!drivePrefs.autoSync || !googleToken || !driveRemoteFile || !isOnline) {
+      return;
+    }
+    let timer: number | null = null;
+    const scheduleUpload = (delayMs: number) => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void latestUploadRef.current({ silent: true });
+      }, delayMs);
+    };
+
+    const unsubscribe = subscribeLivePedometer((snap) => {
+      const prev = lastUploadedLiveRef.current;
+      const stride = snap.customStrideM ?? null;
+      if (!prev) {
+        if (snap.steps > 0) {
+          scheduleUpload(4000);
+        }
+        return;
+      }
+      const configChanged =
+        prev.dateYmd !== snap.dateYmd ||
+        prev.dailyGoal !== snap.dailyGoal ||
+        prev.customStrideM !== stride;
+      const stepsDelta = Math.abs(snap.steps - prev.steps);
+      if (configChanged) {
+        scheduleUpload(3000);
+      } else if (stepsDelta >= 50) {
+        scheduleUpload(12000);
+      }
+    });
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') return;
+      const snap = getLivePedometerSyncState();
+      const prev = lastUploadedLiveRef.current;
+      if (
+        !prev ||
+        prev.dateYmd !== snap.dateYmd ||
+        prev.steps !== snap.steps ||
+        prev.dailyGoal !== snap.dailyGoal ||
+        prev.customStrideM !== (snap.customStrideM ?? null)
+      ) {
+        void latestUploadRef.current({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [drivePrefs.autoSync, googleToken, driveRemoteFile, isOnline]);
 
   const hasOngoingSession = Boolean(workoutStartedAt);
 

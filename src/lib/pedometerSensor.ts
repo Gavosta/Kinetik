@@ -7,6 +7,7 @@ import {
   getNativePedometerPlugin,
   type NativePedometerState,
 } from './nativePedometer';
+import type { LivePedometerSyncState } from './googleDriveSync';
 
 export type PedometerSensitivity = 'low' | 'normal' | 'high';
 
@@ -62,6 +63,7 @@ interface PersistedPedometerState {
   lastRolledOverDateYmd: string | null;
   notificationsEnabled: boolean;
   autoKeepActive: boolean;
+  updatedAt?: string;
 }
 
 const STORAGE_KEY = 'kinetik_live_pedometer_v1';
@@ -155,6 +157,7 @@ function loadPersisted(): PersistedPedometerState {
         typeof parsed.lastRolledOverDateYmd === 'string' ? parsed.lastRolledOverDateYmd : null,
       notificationsEnabled: Boolean(parsed.notificationsEnabled),
       autoKeepActive: true,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
     };
   } catch {
     return fallback;
@@ -181,6 +184,7 @@ let customStrideM: number | null = initial.customStrideM;
 let startedAt = initial.startedAt;
 let notificationsEnabled = initial.notificationsEnabled;
 let autoKeepActive = initial.autoKeepActive;
+let lastUpdatedAt = initial.updatedAt || '';
 let inTransit = false;
 let transitType: 'vehicle' | 'bicycle' | 'none' = 'none';
 let batteryOptimizationIgnored = true;
@@ -290,6 +294,10 @@ function getSnapshot(): LivePedometerSnapshot {
   };
 }
 
+function markLiveUpdated(): void {
+  lastUpdatedAt = new Date().toISOString();
+}
+
 function persistCurrent(): void {
   savePersisted({
     steps,
@@ -302,6 +310,7 @@ function persistCurrent(): void {
     lastRolledOverDateYmd,
     notificationsEnabled,
     autoKeepActive,
+    updatedAt: lastUpdatedAt,
   });
 }
 
@@ -452,6 +461,7 @@ function handleCandidateStep(now: number): void {
         commitStep(ts);
       }
       pendingSteps = 0;
+      markLiveUpdated();
       persistCurrent();
       syncPersistentNotification();
       emit();
@@ -460,7 +470,10 @@ function handleCandidateStep(now: number): void {
     }
   } else {
     commitStep(now);
-    if (steps % 5 === 0) persistCurrent();
+    if (steps % 5 === 0) {
+      markLiveUpdated();
+      persistCurrent();
+    }
     syncPersistentNotification();
     emit();
   }
@@ -669,7 +682,7 @@ function stopTimerAndListener(): void {
   void releaseWakeLock();
 }
 
-function applyNativeState(st: NativePedometerState): void {
+function applyNativeState(st: NativePedometerState, preserveUpdatedAt = false): void {
   if (!st.available) {
     nativeModeActive = false;
     nativeSensorType = 'none';
@@ -701,12 +714,27 @@ function applyNativeState(st: NativePedometerState): void {
   nativeLastStepsForCadence = st.steps;
   nativeLastStepsTs = now;
 
-  steps = Math.max(0, Math.round(st.steps || 0));
-  elapsedSec = Math.max(0, Math.round(st.elapsedSec || 0));
-  dateYmd = st.dateYmd || getTodayYmd();
-  if (typeof st.dailyGoal === 'number' && st.dailyGoal >= 500) {
-    dailyGoal = Math.round(st.dailyGoal);
+  const nextSteps = Math.max(0, Math.round(st.steps || 0));
+  const nextElapsed = Math.max(0, Math.round(st.elapsedSec || 0));
+  const nextDateYmd = st.dateYmd || getTodayYmd();
+  const nextGoal =
+    typeof st.dailyGoal === 'number' && st.dailyGoal >= 500
+      ? Math.round(st.dailyGoal)
+      : dailyGoal;
+  if (
+    !preserveUpdatedAt &&
+    (nextSteps !== steps ||
+      nextElapsed !== elapsedSec ||
+      nextDateYmd !== dateYmd ||
+      nextGoal !== dailyGoal)
+  ) {
+    markLiveUpdated();
   }
+
+  steps = nextSteps;
+  elapsedSec = nextElapsed;
+  dateYmd = nextDateYmd;
+  dailyGoal = nextGoal;
   autoKeepActive = true;
   notificationsEnabled = Boolean(st.running) && st.notificationPermissionGranted !== false;
   gaitConfirmed = Boolean(st.gaitConfirmed);
@@ -850,6 +878,7 @@ export function setLivePedometerStrideM(strideM: number | null): void {
   } else {
     return;
   }
+  markLiveUpdated();
   persistCurrent();
   if (nativeModeActive && nativePlugin) {
     void nativePlugin
@@ -1070,7 +1099,10 @@ export async function startLivePedometer(): Promise<void> {
       if (delta >= 1) {
         elapsedSec += delta;
         lastTickTs += delta * 1000;
-        if (elapsedSec % 10 === 0) persistCurrent();
+        if (elapsedSec % 10 === 0) {
+          markLiveUpdated();
+          persistCurrent();
+        }
         syncPersistentNotification();
         emit();
       }
@@ -1115,6 +1147,7 @@ export function resetLivePedometer(): void {
   lastCandidateTs = 0;
   rejectedCount = 0;
   resetGaitBuffer(false);
+  markLiveUpdated();
   persistCurrent();
   syncPersistentNotification(true);
   emit();
@@ -1132,6 +1165,7 @@ export function clearLivePedometerTransit(): void {
 export function setLivePedometerGoal(goal: number): void {
   if (!Number.isFinite(goal) || goal < 500 || goal > 100000) return;
   dailyGoal = Math.round(goal);
+  markLiveUpdated();
   persistCurrent();
   emit();
   if (nativeModeActive && nativePlugin) {
@@ -1157,4 +1191,109 @@ export function setLivePedometerSensitivity(next: PedometerSensitivity): void {
 
 export function shouldAutoResumePedometer(): boolean {
   return !nativeModeActive && autoKeepActive && isMotionSupported();
+}
+
+export function getLivePedometerSyncState(): LivePedometerSyncState {
+  checkAndRolloverPedometerDay();
+  return {
+    dateYmd,
+    steps: Math.max(0, Math.round(steps)),
+    elapsedSec: Math.max(0, Math.round(elapsedSec)),
+    dailyGoal,
+    customStrideM,
+    updatedAt: lastUpdatedAt,
+  };
+}
+
+export async function applySyncedLivePedometer(
+  synced: LivePedometerSyncState | undefined
+): Promise<boolean> {
+  if (!synced || typeof synced !== 'object' || typeof synced.dateYmd !== 'string') {
+    return false;
+  }
+  if (nativePlugin) {
+    await ensureNativeBridge();
+  }
+  checkAndRolloverPedometerDay();
+
+  const today = getTodayYmd();
+  if (synced.dateYmd !== today) {
+    return false;
+  }
+
+  const incomingSteps = Math.max(0, Math.round(Number.isFinite(synced.steps) ? synced.steps : 0));
+  const incomingElapsed = Math.max(
+    0,
+    Math.round(Number.isFinite(synced.elapsedSec) ? synced.elapsedSec : 0)
+  );
+  const nextSteps = Math.max(steps, incomingSteps);
+  const nextElapsed = Math.max(elapsedSec, incomingElapsed);
+  const remoteIsNewer =
+    Boolean(synced.updatedAt) && (!lastUpdatedAt || synced.updatedAt > lastUpdatedAt);
+
+  const validGoal =
+    typeof synced.dailyGoal === 'number' &&
+    Number.isFinite(synced.dailyGoal) &&
+    synced.dailyGoal >= 500
+      ? Math.round(synced.dailyGoal)
+      : undefined;
+  const applyGoal = Boolean(validGoal && remoteIsNewer && validGoal !== dailyGoal);
+  const validStride =
+    typeof synced.customStrideM === 'number' &&
+    Number.isFinite(synced.customStrideM) &&
+    synced.customStrideM >= 0.4 &&
+    synced.customStrideM <= 1.4
+      ? Number(synced.customStrideM.toFixed(3))
+      : undefined;
+  const applyStride = Boolean(
+    validStride !== undefined && remoteIsNewer && validStride !== customStrideM
+  );
+
+  const stepsChanged = nextSteps > steps;
+  const elapsedChanged = nextElapsed > elapsedSec;
+
+  if (!stepsChanged && !elapsedChanged && !applyGoal && !applyStride) {
+    return false;
+  }
+
+  if (nativeModeActive && nativePlugin) {
+    try {
+      if (applyStride && validStride !== undefined) {
+        customStrideM = validStride;
+      }
+      if (synced.updatedAt && (!lastUpdatedAt || synced.updatedAt > lastUpdatedAt)) {
+        lastUpdatedAt = synced.updatedAt;
+      }
+      const st = await nativePlugin.restoreToday({
+        dateYmd: today,
+        steps: nextSteps,
+        elapsedSec: nextElapsed,
+        ...(applyGoal && validGoal ? { dailyGoal: validGoal } : {}),
+        ...(applyStride && validStride !== undefined ? { strideM: validStride } : {}),
+      });
+      applyNativeState(st, true);
+      return true;
+    } catch {
+      // fall through to local state update
+    }
+  }
+
+  steps = nextSteps;
+  elapsedSec = nextElapsed;
+  if (applyGoal && validGoal) {
+    dailyGoal = validGoal;
+  }
+  if (applyStride && validStride !== undefined) {
+    customStrideM = validStride;
+  }
+  if (synced.updatedAt && (!lastUpdatedAt || synced.updatedAt > lastUpdatedAt)) {
+    lastUpdatedAt = synced.updatedAt;
+  }
+  if (status === 'idle' && (steps > 0 || elapsedSec > 0) && isMotionSupported()) {
+    status = 'paused';
+  }
+  persistCurrent();
+  syncPersistentNotification(true);
+  emit();
+  return true;
 }
