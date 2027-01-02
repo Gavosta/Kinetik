@@ -475,3 +475,109 @@ html.dark .recharts-reference-line text {
   }
 }
 
+/* Daily psychological thought lightbulb (transparent background, glowing daily when unread) */
+@keyframes daily-bulb-halo-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes daily-bulb-icon-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.55)) drop-shadow(0 0 9px rgba(251, 191, 36, 0.35));
+  }
+  50% {
+    filter: drop-shadow(0 0 7px rgba(245, 158, 11, 0.85)) drop-shadow(0 0 15px rgba(253, 224, 71, 0.6));
+  }
+}
+
+.daily-bulb-halo {
+  background: radial-gradient(
+    circle,
+    rgba(253, 224, 71, 0.65) 0%,
+    rgba(251, 191, 36, 0.28) 48%,
+    rgba(251, 191, 36, 0) 76%
+  );
+  animation: daily-bulb-halo-pulse 2.4s ease-in-out infinite;
+}
+
+.daily-bulb-lit {
+  animation: daily-bulb-icon-glow 2.4s ease-in-out infinite;
+}
+
+.daily-bulb-read {
+  opacity: 0.58;
+  filter: grayscale(0.28) saturate(0.75);
+  transition: opacity 200ms ease, filter 200ms ease, transform 200ms ease;
+}
+
+.daily-bulb-btn:hover .daily-bulb-read {
+  opacity: 0.92;
+  filter: grayscale(0) saturate(1);
+}
+
+/* Keep the black-outlined bulb crisp against dark headers */
+html.dark .daily-bulb-halo {
+  background: radial-gradient(
+    circle,
+    rgba(253, 224, 71, 0.72) 0%,
+    rgba(251, 191, 36, 0.32) 48%,
+    rgba(251, 191, 36, 0) 76%
+  );
+}
+
+html.dark .daily-bulb-lit {
+  filter: drop-shadow(0 0 6px rgba(254, 240, 138, 0.85)) drop-shadow(0 0 14px rgba(245, 158, 11, 0.65));
+}
+
+html.dark .daily-bulb-read {
+  opacity: 0.72;
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.55)) saturate(0.8);
+}
+
+/* Warm textured cream paper modal matching the editorial quote aesthetic */
+.paper-thought-card {
+  background-color: #f3ede0;
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(255, 252, 244, 0.72) 0%, transparent 55%),
+    radial-gradient(ellipse at 85% 88%, rgba(214, 199, 171, 0.38) 0%, transparent 55%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(130, 112, 82, 0.024) 0px,
+      rgba(130, 112, 82, 0.024) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(130, 112, 82, 0.02) 0px,
+      rgba(130, 112, 82, 0.02) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+}
+
+.thought-serif {
+  font-family: "Lora", Georgia, Cambria, "Times New Roman", serif;
+}
+
+.thought-highlight {
+  background: linear-gradient(
+    102deg,
+    rgba(250, 224, 108, 0.25) 0%,
+    rgba(252, 223, 99, 0.78) 6%,
+    rgba(250, 220, 92, 0.72) 94%,
+    rgba(250, 224, 108, 0.3) 100%
+  );
+  color: inherit;
+  padding: 0.04em 0.18em;
+  margin: 0 -0.06em;
+  border-radius: 0.22em 0.35em 0.18em 0.28em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}

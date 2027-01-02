@@ -107,6 +107,14 @@ const AlarmsView = lazy(() =>
 const AlarmRingingModal = lazy(() =>
   import('./components/alarms/AlarmRingingModal').then((m) => ({ default: m.AlarmRingingModal }))
 );
+const DailyThoughtModal = lazy(() =>
+  import('./components/DailyThoughtModal').then((m) => ({ default: m.DailyThoughtModal }))
+);
+import {
+  getLocalDateKey,
+  hasReadDailyThoughtToday,
+  markDailyThoughtReadToday,
+} from './data/dailyThoughts';
 import {
   createDefaultAlarm,
   formatAlarmTimeDisplay,
@@ -335,6 +343,35 @@ export default function App() {
 
   // Google Drive-only sync state (access token kept strictly in memory)
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [dailyThoughtOpen, setDailyThoughtOpen] = useState(false);
+  const [dailyThoughtRead, setDailyThoughtRead] = useState<boolean>(() =>
+    hasReadDailyThoughtToday()
+  );
+  const [dailyThoughtDayKey, setDailyThoughtDayKey] = useState<string>(() => getLocalDateKey());
+
+  // Automatically re-illuminate the lightbulb when a new calendar day begins
+  useEffect(() => {
+    const syncDay = () => {
+      const todayKey = getLocalDateKey();
+      if (todayKey !== dailyThoughtDayKey) {
+        setDailyThoughtDayKey(todayKey);
+        setDailyThoughtRead(hasReadDailyThoughtToday());
+      }
+    };
+    const interval = window.setInterval(syncDay, 60_000);
+    document.addEventListener('visibilitychange', syncDay);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncDay);
+    };
+  }, [dailyThoughtDayKey]);
+
+  const handleOpenDailyThought = useCallback(() => {
+    setDailyThoughtOpen(true);
+    markDailyThoughtReadToday();
+    setDailyThoughtRead(true);
+    setDailyThoughtDayKey(getLocalDateKey());
+  }, []);
   const [googleUser, setGoogleUser] = useState<GoogleDriveUser | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [driveSigningIn, setDriveSigningIn] = useState(false);
@@ -3015,9 +3052,40 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: PWA install & primary action */}
+          {/* Zone 3: PWA install, daily thought bulb & primary action */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={handleOpenDailyThought}
+              aria-label={
+                dailyThoughtRead
+                  ? 'Pensée psychologique du jour'
+                  : 'Nouvelle pensée psychologique du jour'
+              }
+              title={
+                dailyThoughtRead
+                  ? 'Revoir la pensée du jour'
+                  : 'Une nouvelle pensée du jour vous attend'
+              }
+              className="daily-bulb-btn relative w-9 h-9 sm:w-10 sm:h-10 bg-transparent border-0 p-0 inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-full transition-transform active:scale-95 hover:scale-105"
+            >
+              {!dailyThoughtRead && (
+                <span
+                  aria-hidden="true"
+                  className="daily-bulb-halo absolute -inset-1 rounded-full pointer-events-none"
+                />
+              )}
+              <img
+                src="/assets/daily-thought-bulb.png"
+                alt=""
+                width={38}
+                height={38}
+                className={`relative w-8 h-8 sm:w-9 sm:h-9 object-contain select-none pointer-events-none ${
+                  dailyThoughtRead ? 'daily-bulb-read' : 'daily-bulb-lit'
+                }`}
+              />
+            </button>
             <button
               type="button"
               onClick={handleStartWorkout}
@@ -3405,6 +3473,13 @@ export default function App() {
             timeFormat={profile.timeFormat ?? '24h'}
             onSnooze={handleSnoozeAlarm}
             onDismiss={handleDismissAlarm}
+          />
+        )}
+
+        {dailyThoughtOpen && (
+          <DailyThoughtModal
+            isOpen={dailyThoughtOpen}
+            onClose={() => setDailyThoughtOpen(false)}
           />
         )}
       </Suspense>
