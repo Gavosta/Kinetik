@@ -10,7 +10,6 @@ import {
 } from 'recharts';
 import {
   formatWeightTick,
-  getWeightChartWidthClass,
   getWeightYAxisDomain,
 } from '../lib/chartUtils';
 import {
@@ -1092,9 +1091,9 @@ export function ScaleView({
                   </p>
                 </div>
               ) : (
-                <div className={`h-[250px] w-full mx-auto ${getWeightChartWidthClass(filteredChart.length)}`}>
+                <div className="h-[280px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={filteredChart} margin={{ top: 10, right: 6, left: -10, bottom: 0 }}>
+                    <AreaChart data={filteredChart} margin={{ top: 12, right: 12, left: 4, bottom: 8 }}>
                       <defs>
                         <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#DC3B2A" stopOpacity={0.24} />
@@ -1102,15 +1101,7 @@ export function ScaleView({
                         </linearGradient>
                       </defs>
                       <CartesianGrid stroke="#E5E9F0" strokeDasharray="3 3" vertical={false} />
-                      <XAxis
-                        dataKey="dateLabel"
-                        axisLine={false}
-                        tickLine={false}
-                        padding={{ left: 2, right: 2 }}
-                        minTickGap={18}
-                        interval="preserveStartEnd"
-                        tick={{ fontSize: 11, fill: '#6B7280' }}
-                      />
+                      <XAxis dataKey="dateLabel" hide />
                       <YAxis
                         domain={weightYDomain}
                         tickCount={5}
@@ -1118,8 +1109,9 @@ export function ScaleView({
                         tickFormatter={formatWeightTick}
                         axisLine={false}
                         tickLine={false}
-                        width={46}
-                        tick={{ fontSize: 11, fill: '#9CA3AF' }}
+                        tickMargin={8}
+                        width={52}
+                        tick={{ fontSize: 12, fill: '#4B5563', fontWeight: 500 }}
                       />
                       <Tooltip
                         cursor={{ stroke: '#DC3B2A', strokeOpacity: 0.35, strokeWidth: 1.5 }}
@@ -1155,16 +1147,16 @@ export function ScaleView({
                         type="monotone"
                         dataKey="weight"
                         stroke="#DC3B2A"
-                        strokeWidth={2.2}
+                        strokeWidth={2.5}
                         fillOpacity={1}
                         fill="url(#weightGrad)"
                         dot={
                           filteredChart.length <= 60
                             ? {
-                                r: filteredChart.length <= 16 ? 3 : filteredChart.length <= 32 ? 2.4 : 1.8,
+                                r: filteredChart.length <= 16 ? 3.5 : filteredChart.length <= 32 ? 2.8 : 2,
                                 fill: '#DC3B2A',
                                 stroke: '#fff',
-                                strokeWidth: 1.2,
+                                strokeWidth: 1.4,
                               }
                             : false
                         }
